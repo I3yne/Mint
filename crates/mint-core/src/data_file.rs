@@ -51,6 +51,12 @@ fn is_struct_boundary(ts: &[&crate::lexer::Token<'_>], at: usize) -> bool {
             .is_some_and(|colon| colon.span.line == tok.span.line && colon.text == ":")
 }
 pub fn parse(path: &Path, source: &str) -> Result<DataFile> {
+    let (file, errors) = parse_recovering(path, source)?;
+    errors.finish()?;
+    Ok(file)
+}
+
+pub fn parse_recovering(path: &Path, source: &str) -> Result<(DataFile, Diagnostics)> {
     let tokens = tokenize(path, source)?;
     let ts: Vec<_> = tokens
         .iter()
@@ -95,64 +101,96 @@ pub fn parse(path: &Path, source: &str) -> Result<DataFile> {
     let mut members = Vec::new();
     let mut names = BTreeSet::new();
     let mut ending = None;
+    let mut errors = Diagnostics::default();
     let mut i = header_stop;
+    let recover_struct_member = |from: usize| -> usize {
+        let mut pos = crate::skeleton::advance_line(&ts, from);
+        while pos < ts.len() {
+            let balanced =
+                crate::skeleton::delimiter_state(&ts[from..pos]).is_ok_and(|u| u.is_none());
+            let looks_like_member = balanced
+                && valid_identifier(ts[pos].text)
+                && !crate::skeleton::is_continuation_token(ts[pos - 1].text)
+                && !crate::skeleton::is_continuation_token(ts[pos].text);
+            if (is_struct_boundary(&ts, pos) && (ts[pos].span.column == 1 || balanced))
+                || looks_like_member
+            {
+                break;
+            }
+            pos = crate::skeleton::advance_line(&ts, pos);
+        }
+        pos
+    };
     while i < ts.len() {
         let line_stop = crate::skeleton::advance_line(&ts, i);
         if ts[i].text == "end" {
             if line_stop != i + 1 {
-                return Err(invalid(
+                errors.extend(invalid(
                     path,
                     source,
                     ts[i + 1].span.clone(),
                     "unexpected code after end",
                     "put end on its own line",
                 ));
+                ending = Some(ts[i].span.end);
+                i = line_stop;
+                continue;
             }
             if ending.is_some() {
-                return Err(invalid(
+                errors.extend(invalid(
                     path,
                     source,
                     ts[i].span.clone(),
                     "extra end",
                     "remove this end",
                 ));
+                i = line_stop;
+                continue;
             }
             ending = Some(ts[i].span.end);
             i = line_stop;
             continue;
         }
         if ending.is_some() {
-            return Err(invalid(
+            errors.extend(invalid(
                 path,
                 source,
                 ts[i].span.clone(),
                 "code after data declaration",
                 "remove the extra code or use a separate file",
             ));
+            break;
         }
         let name = ts[i].text;
         if !valid_identifier(name)
             || full_moon::parse(&format!("local {name} = nil")).is_err()
             || !names.insert(name.to_owned())
         {
-            return Err(invalid(
+            errors.extend(invalid(
                 path,
                 source,
                 ts[i].span.clone(),
                 "invalid or duplicate member name",
                 "use a unique identifier",
             ));
+            i = match kind {
+                DataKind::Enum => line_stop,
+                DataKind::Struct => recover_struct_member(i),
+            };
+            continue;
         }
         match kind {
             DataKind::Enum => {
                 if line_stop != i + 1 {
-                    return Err(invalid(
+                    errors.extend(invalid(
                         path,
                         source,
                         ts[i].span.clone(),
                         "enum members must be bare names",
                         "write one member per line",
                     ));
+                    i = line_stop;
+                    continue;
                 }
                 members.push(DataMember {
                     name: name.into(),
@@ -166,42 +204,50 @@ pub fn parse(path: &Path, source: &str) -> Result<DataFile> {
             }
             DataKind::Struct => {
                 if i + 1 >= line_stop || ts[i + 1].text != ":" {
-                    return Err(invalid(
+                    errors.extend(invalid(
                         path,
                         source,
                         ts[i].span.clone(),
                         "struct member needs a type",
                         "write name: Type or name: Type = default",
                     ));
+                    i = recover_struct_member(i);
+                    continue;
                 }
                 let after_colon = i + 2;
                 let mut probe = if after_colon >= line_stop {
                     if after_colon < ts.len() && !is_struct_boundary(&ts, after_colon) {
                         crate::skeleton::advance_line(&ts, after_colon)
                     } else {
-                        return Err(invalid(
+                        errors.extend(invalid(
                             path,
                             source,
                             ts[i].span.clone(),
                             "incomplete struct member",
                             "supply a type and optional default expression",
                         ));
+                        i = line_stop;
+                        continue;
                     }
                 } else {
                     line_stop
                 };
                 let mut accepted: Option<usize> = None;
+                let mut unclosed_swallowed_end = false;
+                let mut had_delim_err = false;
                 loop {
                     let slice = &ts[after_colon..probe];
                     match crate::skeleton::delimiter_state(slice) {
                         Err(bad) => {
-                            return Err(invalid(
+                            errors.extend(invalid(
                                 path,
                                 source,
                                 bad.span.clone(),
                                 "mismatched closing delimiter in struct member",
                                 "match every '(', '{', and '['",
                             ));
+                            had_delim_err = true;
+                            break;
                         }
                         Ok(None) if !slice.is_empty() => {
                             let decl_slice = &source[ts[i + 1].span.start..ts[probe - 1].span.end];
@@ -228,13 +274,15 @@ pub fn parse(path: &Path, source: &str) -> Result<DataFile> {
                                     && crate::skeleton::delimiter_state(rest_before_end)
                                         .map_or(true, |u| u.is_some()))
                             {
-                                return Err(invalid(
+                                errors.extend(invalid(
                                     path,
                                     source,
                                     unclosed.span.clone(),
                                     format!("unclosed '{}' in struct member", unclosed.text),
                                     "close every '(', '{', and '[' in the struct member",
                                 ));
+                                unclosed_swallowed_end = true;
+                                break;
                             }
                         }
                     }
@@ -243,27 +291,39 @@ pub fn parse(path: &Path, source: &str) -> Result<DataFile> {
                     }
                     probe = crate::skeleton::advance_line(&ts, probe);
                 }
+                if unclosed_swallowed_end {
+                    ending = Some(source.len());
+                    break;
+                }
+                if had_delim_err {
+                    i = recover_struct_member(i);
+                    continue;
+                }
                 let Some(decl_stop) = accepted else {
-                    return Err(invalid(
+                    errors.extend(invalid(
                         path,
                         source,
                         ts[i].span.clone(),
                         "incomplete struct member",
                         "supply a valid Luau type and optional default expression",
                     ));
+                    i = recover_struct_member(i);
+                    continue;
                 };
                 let tail = &ts[after_colon..decl_stop];
                 let eq = crate::skeleton::top_level_eq(tail);
                 let type_tokens = &tail[..eq.unwrap_or(tail.len())];
                 let default_tokens = eq.map(|n| &tail[n + 1..]);
                 if type_tokens.is_empty() || default_tokens.is_some_and(|s| s.is_empty()) {
-                    return Err(invalid(
+                    errors.extend(invalid(
                         path,
                         source,
                         ts[i].span.clone(),
                         "incomplete struct member",
                         "supply a type and default expression",
                     ));
+                    i = decl_stop;
+                    continue;
                 }
                 members.push(DataMember {
                     name: name.into(),
@@ -277,17 +337,21 @@ pub fn parse(path: &Path, source: &str) -> Result<DataFile> {
             }
         }
     }
-    let end = ending.ok_or_else(|| {
-        invalid(
-            path,
-            source,
-            first[0].span.clone(),
-            "unterminated data declaration",
-            "add end on its own line",
-        )
-    })?;
-    if members.is_empty() {
-        return Err(invalid(
+    let end = match ending {
+        Some(end) => end,
+        None => {
+            errors.extend(invalid(
+                path,
+                source,
+                first[0].span.clone(),
+                "unterminated data declaration",
+                "add end on its own line",
+            ));
+            source.len()
+        }
+    };
+    if members.is_empty() && errors.0.is_empty() {
+        errors.extend(invalid(
             path,
             source,
             first[0].span.clone(),
@@ -295,12 +359,15 @@ pub fn parse(path: &Path, source: &str) -> Result<DataFile> {
             "add at least one member",
         ));
     }
-    Ok(DataFile {
-        name: first[1].text.into(),
-        kind,
-        members,
-        span: Span::new(source, first[0].span.start, end),
-    })
+    Ok((
+        DataFile {
+            name: first[1].text.into(),
+            kind,
+            members,
+            span: Span::new(source, first[0].span.start, end),
+        },
+        errors,
+    ))
 }
 #[cfg(test)]
 mod tests {

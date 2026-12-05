@@ -269,7 +269,7 @@ pub struct Server {
     lifecycle: Lifecycle,
     pub(super) encoding: Encoding,
     pub(super) options: Options,
-    client: Client,
+    pub(super) client: Client,
     /// The editor takes snippets in completion items.
     pub(super) snippets: bool,
     watch_registration: bool,

@@ -174,6 +174,7 @@ pub(super) fn emit_basic_with_types(
             "wait for the full component emitter",
         ));
     }
+    let mut component_errors = Diagnostics::default();
     let mut reactive = Vec::new();
     let mut enum_reactive = Vec::new();
     for field in schema.fields.iter().filter(|f| f.reactive) {
@@ -187,7 +188,7 @@ pub(super) fn emit_basic_with_types(
             "number" | "string" | "boolean" | "Vector2" | "Vector3"
         ) && !enums.iter().any(|(name, _)| name == ty.trim())
         {
-            return Err(err(
+            component_errors.extend(err(
                 path,
                 source,
                 Span::line(source, field.line),
@@ -195,6 +196,7 @@ pub(super) fn emit_basic_with_types(
                 format!("reactive field '{}' has an unsupported type", field.name),
                 "use a supported reactive type",
             ));
+            continue;
         }
         reactive.push(field.name.clone());
         if enums.iter().any(|(name, _)| name == ty.trim()) {
@@ -270,8 +272,15 @@ pub(super) fn emit_basic_with_types(
                 let b = decl.range.start + source[decl.range.clone()].rfind(value).unwrap_or(0);
                 (value.as_str(), b, field.line)
             };
-            let r = resolve_expression(path, source, base, init_line, raw_val, &context)?;
-            Some(mangle_expression(path, &r, schema, component_name)?)
+            match resolve_expression(path, source, base, init_line, raw_val, &context)
+                .and_then(|r| mangle_expression(path, &r, schema, component_name))
+            {
+                Ok(mangled) => Some(mangled),
+                Err(e) => {
+                    component_errors.extend(e);
+                    Some("nil".to_owned())
+                }
+            }
         } else {
             None
         };
@@ -328,241 +337,254 @@ pub(super) fn emit_basic_with_types(
     let mut fn_epilogues: std::collections::BTreeMap<String, super::MultilineFnEpilogue> =
         std::collections::BTreeMap::new();
     for (function_index, f) in class.functions.iter().enumerate() {
-        let params = f
-            .params
-            .iter()
-            .map(|p| ParamSpec {
-                name: p.name.clone(),
-                source_location: None,
-            })
-            .collect::<Vec<_>>();
-        let is_phase = f.handler
-            && crate::schedule::event_kind(&f.name) == Some(crate::schedule::EventKind::Phase);
-        let function_context = ResolveContext {
-            static_context: is_phase,
-            ..context
-        };
-        let mut lowered = prepass::transform(path, &source[f.body.clone()], source, f.body.start)?;
-        let visible_types = visible_narrow_types(class, source, f.header.start, narrow_types);
-        let (narrowing, _) = crate::body::spike::narrowing_edits(&lowered, &params, &visible_types);
-        lowered.append_edits(narrowing);
-        let (wrapped, body_edits) = resolve_body_with_context_edits(
-            &format!("\n{}", lowered.text),
-            &function_context,
-            &params,
-            f.line,
-        )
-        .map_err(|errors| {
-            Diagnostics(
-                errors
-                    .into_iter()
-                    .map(|d| {
-                        Diagnostic::error(
-                            d.code,
-                            path,
-                            source,
-                            Span::at_line_column(source, d.location.line, d.location.column),
-                            d.message,
-                            "correct the component body",
-                        )
-                    })
-                    .collect(),
-            )
-        })?;
-        let prefix = format!(
-            "{}local function __mint_body({}) ",
-            "\n".repeat(f.line.saturating_sub(1)),
-            f.params
+        let outcome: Result<()> = (|| {
+            let params = f
+                .params
                 .iter()
-                .map(|p| p.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-        let mut body = wrapped
-            .strip_prefix(&prefix)
-            .and_then(|s| s.strip_suffix("\nend\n"))
-            .and_then(|s| s.strip_prefix('\n'))
-            .invariant("resolver wrapper")
-            .to_owned();
-        let mut mapping = (0..lowered.text.len())
-            .map(|at| f.body.start + lowered.original_offset(at))
-            .collect::<Vec<_>>();
-        for edit in body_edits.iter().rev() {
-            let start = edit.start - 1;
-            let end = edit.end - 1;
-            mapping.splice(
-                start..end,
-                std::iter::repeat_n(
-                    f.body.start + lowered.original_offset(start),
-                    edit.replacement.len(),
-                ),
-            );
-        }
-        let inserts = crate::body::reactive::instrument(&body, &reactive, &enum_reactive, debug)
-            .map_err(|(at, dynamic)| {
-                let original = mapping.get(at).copied().unwrap_or(f.body.start);
-                err(
-                    path,
-                    source,
-                    Span::new(source, original, original + 1),
-                    if dynamic { "MINT0722" } else { "MINT0720" },
-                    "unsupported reactive component assignment",
-                    "use a single named field assignment",
+                .map(|p| ParamSpec {
+                    name: p.name.clone(),
+                    source_location: None,
+                })
+                .collect::<Vec<_>>();
+            let is_phase = f.handler
+                && crate::schedule::event_kind(&f.name) == Some(crate::schedule::EventKind::Phase);
+            let function_context = ResolveContext {
+                static_context: is_phase,
+                ..context
+            };
+            let mut lowered =
+                prepass::transform(path, &source[f.body.clone()], source, f.body.start)?;
+            let visible_types = visible_narrow_types(class, source, f.header.start, narrow_types);
+            let (narrowing, _) =
+                crate::body::spike::narrowing_edits(&lowered, &params, &visible_types);
+            lowered.append_edits(narrowing);
+            let (wrapped, body_edits) = resolve_body_with_context_edits(
+                &format!("\n{}", lowered.text),
+                &function_context,
+                &params,
+                f.line,
+            )
+            .map_err(|errors| {
+                Diagnostics(
+                    errors
+                        .into_iter()
+                        .map(|d| {
+                            Diagnostic::error(
+                                d.code,
+                                path,
+                                source,
+                                Span::at_line_column(source, d.location.line, d.location.column),
+                                d.message,
+                                "correct the component body",
+                            )
+                        })
+                        .collect(),
                 )
             })?;
-        for insert in inserts.into_iter().rev() {
-            let original = mapping.get(insert.offset).copied().unwrap_or(f.body.end);
-            body.insert_str(insert.offset, &insert.text);
-            mapping.splice(
-                insert.offset..insert.offset,
-                std::iter::repeat_n(original, insert.text.len()),
+            let prefix = format!(
+                "{}local function __mint_body({}) ",
+                "\n".repeat(f.line.saturating_sub(1)),
+                f.params
+                    .iter()
+                    .map(|p| p.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             );
-        }
-        let replacements = private_accesses(path, &body, schema, component_name)?;
-        for (start, end, replacement) in replacements.into_iter().rev() {
-            body.replace_range(start..end, &replacement);
-            let original = mapping.get(start).copied().unwrap_or(f.body.start);
-            mapping.splice(start..end, std::iter::repeat_n(original, replacement.len()));
-        }
-        edits.push(Edit {
-            start: f.body.start,
-            end: f.body.end,
-            text: body,
-            mapping: Some(mapping),
-        });
-        let mut effective_params = f.params.clone();
-        if f.handler
-            && crate::schedule::event_kind(&f.name) == Some(crate::schedule::EventKind::RunService)
-        {
-            for (parameter, ty) in effective_params
-                .iter_mut()
-                .zip(crate::schedule::event_parameter_types(&f.name))
-            {
-                if parameter.type_name.is_none() {
-                    parameter.type_name = Some(ty);
-                }
+            let mut body = wrapped
+                .strip_prefix(&prefix)
+                .and_then(|s| s.strip_suffix("\nend\n"))
+                .and_then(|s| s.strip_prefix('\n'))
+                .invariant("resolver wrapper")
+                .to_owned();
+            let mut mapping = (0..lowered.text.len())
+                .map(|at| f.body.start + lowered.original_offset(at))
+                .collect::<Vec<_>>();
+            for edit in body_edits.iter().rev() {
+                let start = edit.start - 1;
+                let end = edit.end - 1;
+                mapping.splice(
+                    start..end,
+                    std::iter::repeat_n(
+                        f.body.start + lowered.original_offset(start),
+                        edit.replacement.len(),
+                    ),
+                );
             }
-        } else if f.handler
-            && let Some(signal) = schema.signals.iter().find(|signal| signal.name == f.name)
-        {
-            for (parameter, original) in effective_params.iter_mut().zip(&signal.params) {
-                if parameter.type_name.is_none() {
-                    parameter.type_name = original.type_name.clone();
-                }
-            }
-        }
-        let target = if is_phase {
-            let callback = format!("__phase_{function_index}");
-            phases.push((f.name.clone(), callback.clone()));
-            format!("__component.{callback}")
-        } else if f.handler
-            && crate::schedule::event_kind(&f.name) == Some(crate::schedule::EventKind::RunService)
-        {
-            let name = format!("__on_{function_index}");
-            scheduled.push((f.name.clone(), name.clone()));
-            format!("__component.{name}")
-        } else if f.handler {
-            let name = format!("__on_{function_index}");
-            let signal = schema.signals.iter().any(|signal| signal.name == f.name);
-            let target = if signal {
-                format!("self.{}", f.name)
-            } else {
-                let base = f.header.start + source[f.header.clone()].find(&f.name).unwrap_or(0);
-                let target_line = Span::new(source, base, base).line;
-                let resolved =
-                    resolve_expression(path, source, base, target_line, &f.name, &context)?;
-                mangle_expression(path, &resolved, schema, component_name)?
-            };
-            let callback = if let Some(field) = schema
-                .fields
-                .iter()
-                .find(|field| field.reactive && reactive_signal_name(&field.name) == f.name)
-            {
-                format!(
-                    "(self :: any).__reactive_{} = true; local ok, problem = pcall(__component.{name}, self, ...); (self :: any).__reactive_{} = nil; if not ok then error(problem, 0) end",
-                    field.name, field.name
-                )
-            } else {
-                format!("__component.{name}(self, ...)")
-            };
-            connections.push(format!("    do local generation = rawget(self :: any, \"__mintGeneration\"); self.maid:Connect(({target} :: any), function(...) if rawget(self :: any, \"__destroyed\") or rawget(self :: any, \"__destroying\") or rawget(self :: any, \"__mintGeneration\") ~= generation then return end; {callback} end) end\n"));
-            format!("__component.{name}")
-        } else if f.kind == MethodKind::Private {
-            f.name.clone()
-        } else {
-            format!("__component.{}", f.name)
-        };
-        if !source[f.header.clone()].contains('\n') {
-            let signature = signature_decl(&effective_params);
-            let comma = if signature.is_empty() { "" } else { ", " };
-            let ret = f
-                .returns
-                .as_ref()
-                .map(|s| format!(": {s}"))
-                .unwrap_or_default();
-            let mut defaults = String::new();
-            let mut search_offset = 0;
-            for (i, p) in f.params.iter().enumerate() {
-                if let Some(value) = &p.default {
-                    let (raw_val, base, def_line) = if let Some(dr) =
-                        f.param_spans.get(i).and_then(|ps| ps.default_range.clone())
-                    {
-                        (
-                            &source[dr.clone()],
-                            dr.start,
-                            Span::new(source, dr.start, dr.start).line,
+            let inserts =
+                crate::body::reactive::instrument(&body, &reactive, &enum_reactive, debug)
+                    .map_err(|(at, dynamic)| {
+                        let original = mapping.get(at).copied().unwrap_or(f.body.start);
+                        err(
+                            path,
+                            source,
+                            Span::new(source, original, original + 1),
+                            if dynamic { "MINT0722" } else { "MINT0720" },
+                            "unsupported reactive component assignment",
+                            "use a single named field assignment",
                         )
-                    } else {
-                        let header = &source[f.header.clone()];
-                        let found = header[search_offset..]
-                            .find(value)
-                            .map(|n| n + search_offset)
-                            .unwrap_or(0);
-                        search_offset = found + value.len();
-                        (value.as_str(), f.header.start + found, f.line)
-                    };
+                    })?;
+            for insert in inserts.into_iter().rev() {
+                let original = mapping.get(insert.offset).copied().unwrap_or(f.body.end);
+                body.insert_str(insert.offset, &insert.text);
+                mapping.splice(
+                    insert.offset..insert.offset,
+                    std::iter::repeat_n(original, insert.text.len()),
+                );
+            }
+            let replacements = private_accesses(path, &body, schema, component_name)?;
+            for (start, end, replacement) in replacements.into_iter().rev() {
+                body.replace_range(start..end, &replacement);
+                let original = mapping.get(start).copied().unwrap_or(f.body.start);
+                mapping.splice(start..end, std::iter::repeat_n(original, replacement.len()));
+            }
+            edits.push(Edit {
+                start: f.body.start,
+                end: f.body.end,
+                text: body,
+                mapping: Some(mapping),
+            });
+            let mut effective_params = f.params.clone();
+            if f.handler
+                && crate::schedule::event_kind(&f.name)
+                    == Some(crate::schedule::EventKind::RunService)
+            {
+                for (parameter, ty) in effective_params
+                    .iter_mut()
+                    .zip(crate::schedule::event_parameter_types(&f.name))
+                {
+                    if parameter.type_name.is_none() {
+                        parameter.type_name = Some(ty);
+                    }
+                }
+            } else if f.handler
+                && let Some(signal) = schema.signals.iter().find(|signal| signal.name == f.name)
+            {
+                for (parameter, original) in effective_params.iter_mut().zip(&signal.params) {
+                    if parameter.type_name.is_none() {
+                        parameter.type_name = original.type_name.clone();
+                    }
+                }
+            }
+            let target = if is_phase {
+                let callback = format!("__phase_{function_index}");
+                phases.push((f.name.clone(), callback.clone()));
+                format!("__component.{callback}")
+            } else if f.handler
+                && crate::schedule::event_kind(&f.name)
+                    == Some(crate::schedule::EventKind::RunService)
+            {
+                let name = format!("__on_{function_index}");
+                scheduled.push((f.name.clone(), name.clone()));
+                format!("__component.{name}")
+            } else if f.handler {
+                let name = format!("__on_{function_index}");
+                let signal = schema.signals.iter().any(|signal| signal.name == f.name);
+                let target = if signal {
+                    format!("self.{}", f.name)
+                } else {
+                    let base = f.header.start + source[f.header.clone()].find(&f.name).unwrap_or(0);
+                    let target_line = Span::new(source, base, base).line;
                     let resolved =
-                        resolve_expression(path, source, base, def_line, raw_val, &context)?;
-                    let resolved = mangle_expression(path, &resolved, schema, component_name)?;
-                    let arg = argument_name(&f.params, i);
-                    let ty = p.type_name.as_deref().unwrap_or("any");
-                    defaults.push_str(&format!(
+                        resolve_expression(path, source, base, target_line, &f.name, &context)?;
+                    mangle_expression(path, &resolved, schema, component_name)?
+                };
+                let callback = if let Some(field) = schema
+                    .fields
+                    .iter()
+                    .find(|field| field.reactive && reactive_signal_name(&field.name) == f.name)
+                {
+                    format!(
+                        "(self :: any).__reactive_{} = true; local ok, problem = pcall(__component.{name}, self, ...); (self :: any).__reactive_{} = nil; if not ok then error(problem, 0) end",
+                        field.name, field.name
+                    )
+                } else {
+                    format!("__component.{name}(self, ...)")
+                };
+                connections.push(format!("    do local generation = rawget(self :: any, \"__mintGeneration\"); self.maid:Connect(({target} :: any), function(...) if rawget(self :: any, \"__destroyed\") or rawget(self :: any, \"__destroying\") or rawget(self :: any, \"__mintGeneration\") ~= generation then return end; {callback} end) end\n"));
+                format!("__component.{name}")
+            } else if f.kind == MethodKind::Private {
+                f.name.clone()
+            } else {
+                format!("__component.{}", f.name)
+            };
+            if !source[f.header.clone()].contains('\n') {
+                let signature = signature_decl(&effective_params);
+                let comma = if signature.is_empty() { "" } else { ", " };
+                let ret = f
+                    .returns
+                    .as_ref()
+                    .map(|s| format!(": {s}"))
+                    .unwrap_or_default();
+                let mut defaults = String::new();
+                let mut search_offset = 0;
+                for (i, p) in f.params.iter().enumerate() {
+                    if let Some(value) = &p.default {
+                        let (raw_val, base, def_line) = if let Some(dr) =
+                            f.param_spans.get(i).and_then(|ps| ps.default_range.clone())
+                        {
+                            (
+                                &source[dr.clone()],
+                                dr.start,
+                                Span::new(source, dr.start, dr.start).line,
+                            )
+                        } else {
+                            let header = &source[f.header.clone()];
+                            let found = header[search_offset..]
+                                .find(value)
+                                .map(|n| n + search_offset)
+                                .unwrap_or(0);
+                            search_offset = found + value.len();
+                            (value.as_str(), f.header.start + found, f.line)
+                        };
+                        let resolved =
+                            resolve_expression(path, source, base, def_line, raw_val, &context)?;
+                        let resolved = mangle_expression(path, &resolved, schema, component_name)?;
+                        let arg = argument_name(&f.params, i);
+                        let ty = p.type_name.as_deref().unwrap_or("any");
+                        defaults.push_str(&format!(
                         " if {arg} == nil then {arg} = {resolved} end; local {}: {ty} = {arg} :: {ty}",
                         p.name
                     ));
+                    }
+                }
+                edits.push(Edit {
+                    start: f.header.start,
+                    end: f.header.end,
+                    text: if is_phase {
+                        format!("function {target}({signature}){ret}{defaults}")
+                    } else {
+                        format!("function {target}(self: any{comma}{signature}){ret}{defaults}")
+                    },
+                    mapping: None,
+                });
+            } else {
+                let self_ty = if is_phase { None } else { Some("any") };
+                let (edit, fn_epi) = super::build_multiline_fn_header(
+                    source,
+                    function_index,
+                    f,
+                    &effective_params,
+                    &target,
+                    self_ty,
+                    "",
+                    |raw, base, def_line| {
+                        let resolved =
+                            resolve_expression(path, source, base, def_line, raw, &context)?;
+                        mangle_expression(path, &resolved, schema, component_name)
+                    },
+                )?;
+                edits.push(edit);
+                if !f.handler {
+                    fn_epilogues.insert(f.name.clone(), fn_epi);
                 }
             }
-            edits.push(Edit {
-                start: f.header.start,
-                end: f.header.end,
-                text: if is_phase {
-                    format!("function {target}({signature}){ret}{defaults}")
-                } else {
-                    format!("function {target}(self: any{comma}{signature}){ret}{defaults}")
-                },
-                mapping: None,
-            });
-        } else {
-            let self_ty = if is_phase { None } else { Some("any") };
-            let (edit, fn_epi) = super::build_multiline_fn_header(
-                source,
-                function_index,
-                f,
-                &effective_params,
-                &target,
-                self_ty,
-                "",
-                |raw, base, def_line| {
-                    let resolved = resolve_expression(path, source, base, def_line, raw, &context)?;
-                    mangle_expression(path, &resolved, schema, component_name)
-                },
-            )?;
-            edits.push(edit);
-            if !f.handler {
-                fn_epilogues.insert(f.name.clone(), fn_epi);
-            }
+            Ok(())
+        })();
+        if let Err(e) = outcome {
+            component_errors.extend(e);
         }
     }
+    component_errors.finish()?;
     edits.sort_by_key(|edit| edit.start);
     if edits.windows(2).any(|w| w[0].end > w[1].start) {
         return Err(err(

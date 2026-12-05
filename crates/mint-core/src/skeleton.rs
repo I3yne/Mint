@@ -946,18 +946,132 @@ pub fn parse_class_with_plugins(
     default_side: Option<Side>,
     plugins: &crate::plugins::PluginSet,
 ) -> Result<ParsedClass> {
-    crate::memo::class(path, source, default_side, || {
-        parse_class_uncached(path, source, default_side, plugins)
-    })
+    let (parsed, errors) = parse_class_recovering(path, source, default_side, plugins)?;
+    errors.finish()?;
+    Ok(parsed)
 }
 
-fn parse_class_uncached(
+fn is_recovery_decl_head(ts: &[&Token<'_>], at: usize) -> bool {
+    if is_member_decl_start(ts, at) {
+        return true;
+    }
+    let Some(tok) = ts.get(at) else {
+        return false;
+    };
+    if tok.span.column != 1 {
+        return false;
+    }
+    let same_line_next = ts
+        .get(at + 1)
+        .filter(|n| n.span.line == tok.span.line)
+        .map(|n| n.text);
+    matches!(
+        tok.text,
+        "var"
+            | "func"
+            | "signal"
+            | "requires"
+            | "private"
+            | "static"
+            | "override"
+            | "reactive"
+            | "@"
+            | "local"
+            | "const"
+    ) && same_line_next != Some("=")
+}
+
+fn recover_after_decl_error(ts: &[&Token<'_>], start: usize) -> usize {
+    let mut kw = start;
+    while kw + 1 < ts.len()
+        && ts[kw].text == "@"
+        && (kw == start || ts[kw].span.line == ts[kw - 1].span.line)
+    {
+        if ts[kw + 1].span.line != ts[kw].span.line {
+            break;
+        }
+        kw += 2;
+        if kw < ts.len() && ts[kw].text == "(" && ts[kw].span.line == ts[kw - 1].span.line {
+            let mut depth = 0i32;
+            while kw < ts.len() {
+                match ts[kw].text {
+                    "(" | "{" | "[" => depth += 1,
+                    ")" | "}" | "]" => {
+                        depth -= 1;
+                        if depth == 0 {
+                            kw += 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                kw += 1;
+            }
+        }
+    }
+    while kw < ts.len() && matches!(ts[kw].text, "private" | "static" | "override" | "reactive") {
+        kw += 1;
+    }
+    if kw < ts.len() && matches!(ts[kw].text, "func" | "on") {
+        return block_end(ts, kw + 1).map_or(ts.len(), |end| end + 1);
+    }
+    if kw + 1 < ts.len()
+        && matches!(ts[kw].text, "local" | "const")
+        && ts[kw + 1].text == "function"
+    {
+        return block_end(ts, kw + 2).map_or(ts.len(), |end| end + 1);
+    }
+    let started_as_decl = is_recovery_decl_head(ts, start);
+    let mut pos = advance_line(ts, start);
+    while pos < ts.len() {
+        match delimiter_state(&ts[start..pos]) {
+            Ok(None) => {
+                if is_recovery_decl_head(ts, pos) {
+                    break;
+                }
+                if !started_as_decl
+                    && !is_continuation_token(ts[pos - 1].text)
+                    && ts[pos - 1].text != "="
+                    && !is_continuation_token(ts[pos].text)
+                {
+                    break;
+                }
+            }
+            Ok(Some(_)) => {
+                if ts[pos].span.column == 1 && is_member_decl_start(ts, pos) {
+                    break;
+                }
+            }
+            Err(_) => {
+                if is_recovery_decl_head(ts, pos) {
+                    break;
+                }
+            }
+        }
+        pos = advance_line(ts, pos);
+    }
+    pos
+}
+
+pub fn parse_class_recovering(
     path: &Path,
     source: &str,
     default_side: Option<Side>,
     plugins: &crate::plugins::PluginSet,
-) -> Result<ParsedClass> {
-    let mut header = crate::parser::parse_header_with_plugins(path, source, default_side, plugins)?;
+) -> Result<(ParsedClass, Diagnostics)> {
+    crate::memo::class(path, source, default_side, plugins.plugins.len(), || {
+        parse_class_recovering_uncached(path, source, default_side, plugins)
+    })
+}
+
+fn parse_class_recovering_uncached(
+    path: &Path,
+    source: &str,
+    default_side: Option<Side>,
+    plugins: &crate::plugins::PluginSet,
+) -> Result<(ParsedClass, Diagnostics)> {
+    let (mut header, mut errors) =
+        crate::parser::parse_header_recovering(path, source, default_side, plugins)?;
     if header.kind != FileKind::Class {
         return Err(diag(
             path,
@@ -981,327 +1095,407 @@ fn parse_class_uncached(
     let mut requirement_ranges = Vec::new();
     while i < ts.len() {
         let start = i;
-        let current_line = ts[i].span.line;
-        let mut annotations = std::mem::take(&mut pending_annotations);
-        let mut annotation_args = std::mem::take(&mut pending_args);
-        while i + 1 < ts.len()
-            && ts[i].text == "@"
-            && (i == start || ts[i].span.line == ts[i - 1].span.line)
-        {
-            if ts[i + 1].span.line != ts[i].span.line {
-                break;
-            }
-            let name = ts[i + 1].text;
-            if name != "ready" && plugins.annotation(name).is_none() {
-                let (code, fix) = if matches!(name, "remote" | "replicated" | "component" | "bind")
-                {
-                    ("MINT0121", "enable the required plugin in mint.config")
-                } else {
-                    ("MINT0120", "remove or correct the annotation")
-                };
-                return Err(Diagnostic::error(
-                    code,
-                    path,
-                    source,
-                    ts[i + 1].span.clone(),
-                    format!("unsupported annotation '@{name}'"),
-                    fix,
-                )
-                .into());
-            }
-            if annotations.iter().any(|a| a == name) {
-                return Err(diag(
-                    path,
-                    source,
-                    ts[i].span.clone(),
-                    "duplicate annotation",
-                    "use an annotation only once",
-                ));
-            }
-            annotations.push(name.to_owned());
-            i += 2;
-            let (args, next) = crate::plugins::annotation_args(path, source, &ts, i, ts.len())?;
-            if name == "ready" && next != i {
-                return Err(Diagnostic::error(
-                    "MINT0120",
-                    path,
-                    source,
-                    ts[i].span.clone(),
-                    "@ready does not take arguments",
-                    "remove the arguments",
-                )
-                .into());
-            }
-            annotation_args.insert(name.to_owned(), args);
-            i = next;
-        }
-        if i > start && (i >= ts.len() || ts[i].span.line > ts[i - 1].span.line) {
-            pending_annotations = annotations;
-            pending_args = annotation_args;
-            annotation_ranges.push(ts[start].span.start..tok_line_end(source, ts[i - 1]));
-            continue;
-        }
-        let line_stop = advance_line(&ts, i);
-        let mut modifiers = vec![];
-        while i < line_stop && matches!(ts[i].text, "private" | "static" | "override" | "reactive")
-        {
-            modifiers.push(ts[i].text);
-            i += 1;
-        }
-        if i >= line_stop {
-            return Err(diag(
-                path,
-                source,
-                ts[start].span.clone(),
-                "missing declaration after modifier",
-                "write var or func after modifiers",
-            ));
-        }
-        let kind = ts[i].text;
-        for annotation in &annotations {
-            if let Some(owner) = plugins.annotation(annotation) {
-                let valid = (owner.target == "field" && kind == "var")
-                    || (owner.target == "func" && kind == "func");
-                if !valid {
+        let step_res: Result<usize> = (|| {
+            let mut i = start;
+            let current_line = ts[i].span.line;
+            let mut annotations = std::mem::take(&mut pending_annotations);
+            let mut annotation_args = std::mem::take(&mut pending_args);
+            while i + 1 < ts.len()
+                && ts[i].text == "@"
+                && (i == start || ts[i].span.line == ts[i - 1].span.line)
+            {
+                if ts[i + 1].span.line != ts[i].span.line {
+                    break;
+                }
+                let name = ts[i + 1].text;
+                if name != "ready" && plugins.annotation(name).is_none() {
+                    let (code, fix) =
+                        if matches!(name, "remote" | "replicated" | "component" | "bind") {
+                            ("MINT0121", "enable the required plugin in mint.config")
+                        } else {
+                            ("MINT0120", "remove or correct the annotation")
+                        };
+                    return Err(Diagnostic::error(
+                        code,
+                        path,
+                        source,
+                        ts[i + 1].span.clone(),
+                        format!("unsupported annotation '@{name}'"),
+                        fix,
+                    )
+                    .into());
+                }
+                if annotations.iter().any(|a| a == name) {
+                    return Err(diag(
+                        path,
+                        source,
+                        ts[i].span.clone(),
+                        "duplicate annotation",
+                        "use an annotation only once",
+                    ));
+                }
+                annotations.push(name.to_owned());
+                i += 2;
+                let (args, next) = crate::plugins::annotation_args(path, source, &ts, i, ts.len())?;
+                if name == "ready" && next != i {
                     return Err(Diagnostic::error(
                         "MINT0120",
                         path,
                         source,
-                        ts[start].span.clone(),
-                        format!(
-                            "annotation '@{annotation}' targets {} declarations",
-                            owner.target
-                        ),
-                        "move the annotation to the correct declaration",
+                        ts[i].span.clone(),
+                        "@ready does not take arguments",
+                        "remove the arguments",
                     )
                     .into());
                 }
+                annotation_args.insert(name.to_owned(), args);
+                i = next;
             }
-        }
-        let valid_mods = match kind {
-            "var" => {
-                let mut last = 0;
-                modifiers.iter().all(|m| {
-                    let n = match *m {
-                        "private" => 1,
-                        "static" => 2,
-                        "reactive" => 3,
-                        _ => 0,
-                    };
-                    let ok = n > last;
-                    last = n;
-                    ok
-                })
+            if i > start && (i >= ts.len() || ts[i].span.line > ts[i - 1].span.line) {
+                pending_annotations = annotations;
+                pending_args = annotation_args;
+                annotation_ranges.push(ts[start].span.start..tok_line_end(source, ts[i - 1]));
+                return Ok(i);
             }
-            "func" => {
-                modifiers.len() <= 1
-                    && modifiers
-                        .iter()
-                        .all(|m| matches!(*m, "private" | "static" | "override"))
+            let line_stop = advance_line(&ts, i);
+            let mut modifiers = vec![];
+            while i < line_stop
+                && matches!(ts[i].text, "private" | "static" | "override" | "reactive")
+            {
+                modifiers.push(ts[i].text);
+                i += 1;
             }
-            "signal" | "on" => modifiers.is_empty(),
-            _ => modifiers.is_empty(),
-        };
-        if !valid_mods {
-            return Err(diag(
-                path,
-                source,
-                ts[start].span.clone(),
-                "invalid modifier order",
-                "use annotations, private, static, reactive, then var or func",
-            ));
-        }
-        if kind == "requires" {
-            if !modifiers.is_empty() || !annotations.is_empty() {
+            if i >= line_stop {
                 return Err(diag(
                     path,
                     source,
                     ts[start].span.clone(),
-                    "requirements cannot have modifiers or annotations",
-                    "write requires var or requires func",
+                    "missing declaration after modifier",
+                    "write var or func after modifiers",
                 ));
             }
-            let head_rest = &ts[i + 1..line_stop];
-            if head_rest.len() < 2
-                || !matches!(head_rest[0].text, "var" | "func")
-                || !valid_identifier(head_rest[1].text)
-            {
+            let kind = ts[i].text;
+            for annotation in &annotations {
+                if let Some(owner) = plugins.annotation(annotation) {
+                    let valid = (owner.target == "field" && kind == "var")
+                        || (owner.target == "func" && kind == "func");
+                    if !valid {
+                        return Err(Diagnostic::error(
+                            "MINT0120",
+                            path,
+                            source,
+                            ts[start].span.clone(),
+                            format!(
+                                "annotation '@{annotation}' targets {} declarations",
+                                owner.target
+                            ),
+                            "move the annotation to the correct declaration",
+                        )
+                        .into());
+                    }
+                }
+            }
+            let valid_mods = match kind {
+                "var" => {
+                    let mut last = 0;
+                    modifiers.iter().all(|m| {
+                        let n = match *m {
+                            "private" => 1,
+                            "static" => 2,
+                            "reactive" => 3,
+                            _ => 0,
+                        };
+                        let ok = n > last;
+                        last = n;
+                        ok
+                    })
+                }
+                "func" => {
+                    modifiers.len() <= 1
+                        && modifiers
+                            .iter()
+                            .all(|m| matches!(*m, "private" | "static" | "override"))
+                }
+                "signal" | "on" => modifiers.is_empty(),
+                _ => modifiers.is_empty(),
+            };
+            if !valid_mods {
                 return Err(diag(
                     path,
                     source,
-                    ts[i].span.clone(),
-                    "invalid component requirement",
-                    "write requires var name: Type or requires func name(...)",
+                    ts[start].span.clone(),
+                    "invalid modifier order",
+                    "use annotations, private, static, reactive, then var or func",
                 ));
             }
-            let req_kind_tok = ts[i + 1];
-            let req_name_tok = ts[i + 2];
-            let name = req_name_tok.text;
-            if !names.insert(name.to_owned()) {
-                return Err(diag(
-                    path,
-                    source,
-                    req_name_tok.span.clone(),
-                    format!("duplicate member '{name}'"),
-                    "rename one declaration",
-                ));
-            }
-            let (req_stop, requirement_kind, type_name, params, returns) =
-                if req_kind_tok.text == "var" {
-                    if i + 3 >= line_stop || ts[i + 3].text != ":" {
-                        return Err(diag(
-                            path,
-                            source,
-                            req_kind_tok.span.clone(),
-                            "required field needs a type and no initializer",
-                            "write requires var name: Type",
-                        ));
-                    }
-                    let (stop, ty, _) = scan_type_tail(
+            if kind == "requires" {
+                if !modifiers.is_empty() || !annotations.is_empty() {
+                    return Err(diag(
                         path,
                         source,
-                        &ts,
-                        i + 4,
-                        req_kind_tok.span.clone(),
-                        "required field needs a type and no initializer",
-                        "write requires var name: Type",
-                    )?;
-                    if top_level_eq(&ts[i + 4..stop]).is_some() {
-                        return Err(diag(
-                            path,
-                            source,
-                            req_kind_tok.span.clone(),
-                            "required field needs a type and no initializer",
-                            "write requires var name: Type",
-                        ));
-                    }
-                    (
-                        stop,
-                        crate::schema::RequirementKind::Var,
-                        Some(ty),
-                        vec![],
-                        None,
-                    )
-                } else {
-                    if i + 3 >= line_stop || ts[i + 3].text != "(" {
-                        return Err(diag(
-                            path,
-                            source,
-                            req_kind_tok.span.clone(),
-                            "required function needs a signature",
-                            "write requires func name(args): ReturnType",
-                        ));
-                    }
-                    let open = i + 3;
-                    let close = scan_balanced_parens(
+                        ts[start].span.clone(),
+                        "requirements cannot have modifiers or annotations",
+                        "write requires var or requires func",
+                    ));
+                }
+                let head_rest = &ts[i + 1..line_stop];
+                if head_rest.len() < 2
+                    || !matches!(head_rest[0].text, "var" | "func")
+                    || !valid_identifier(head_rest[1].text)
+                {
+                    return Err(diag(
                         path,
                         source,
-                        &ts,
-                        open,
-                        "unterminated required function",
-                        "close the parameter list",
-                    )?;
-                    let params = parameters(path, source, &ts[open + 1..close])?;
-                    if params
-                        .iter()
-                        .any(|param| param.type_name.is_none() || param.default.is_some())
-                    {
-                        return Err(diag(
-                            path,
-                            source,
-                            req_kind_tok.span.clone(),
-                            "required function parameters must have types and no defaults",
-                            "write requires func name(arg: Type)",
-                        ));
-                    }
-                    let close_line_stop = advance_line(&ts, close);
-                    let (stop, returns) = if close + 1 == close_line_stop {
-                        (close_line_stop, None)
-                    } else if ts[close + 1].text == ":" {
-                        let (ret_stop, ret_ty, _) = scan_return_type_tail(
-                            path,
-                            source,
-                            &ts,
-                            close + 2,
-                            ts[close].span.clone(),
-                            "invalid required function return type",
-                            "write requires func name(...): Type",
-                        )?;
-                        if ret_stop != advance_line(&ts, ret_stop - 1) {
+                        ts[i].span.clone(),
+                        "invalid component requirement",
+                        "write requires var name: Type or requires func name(...)",
+                    ));
+                }
+                let req_kind_tok = ts[i + 1];
+                let req_name_tok = ts[i + 2];
+                let name = req_name_tok.text;
+                if !names.insert(name.to_owned()) {
+                    return Err(diag(
+                        path,
+                        source,
+                        req_name_tok.span.clone(),
+                        format!("duplicate member '{name}'"),
+                        "rename one declaration",
+                    ));
+                }
+                let (req_stop, requirement_kind, type_name, params, returns) =
+                    if req_kind_tok.text == "var" {
+                        if i + 3 >= line_stop || ts[i + 3].text != ":" {
                             return Err(diag(
                                 path,
                                 source,
-                                ts[ret_stop].span.clone(),
+                                req_kind_tok.span.clone(),
+                                "required field needs a type and no initializer",
+                                "write requires var name: Type",
+                            ));
+                        }
+                        let (stop, ty, _) = scan_type_tail(
+                            path,
+                            source,
+                            &ts,
+                            i + 4,
+                            req_kind_tok.span.clone(),
+                            "required field needs a type and no initializer",
+                            "write requires var name: Type",
+                        )?;
+                        if top_level_eq(&ts[i + 4..stop]).is_some() {
+                            return Err(diag(
+                                path,
+                                source,
+                                req_kind_tok.span.clone(),
+                                "required field needs a type and no initializer",
+                                "write requires var name: Type",
+                            ));
+                        }
+                        (
+                            stop,
+                            crate::schema::RequirementKind::Var,
+                            Some(ty),
+                            vec![],
+                            None,
+                        )
+                    } else {
+                        if i + 3 >= line_stop || ts[i + 3].text != "(" {
+                            return Err(diag(
+                                path,
+                                source,
+                                req_kind_tok.span.clone(),
+                                "required function needs a signature",
+                                "write requires func name(args): ReturnType",
+                            ));
+                        }
+                        let open = i + 3;
+                        let close = scan_balanced_parens(
+                            path,
+                            source,
+                            &ts,
+                            open,
+                            "unterminated required function",
+                            "close the parameter list",
+                        )?;
+                        let params = parameters(path, source, &ts[open + 1..close])?;
+                        if params
+                            .iter()
+                            .any(|param| param.type_name.is_none() || param.default.is_some())
+                        {
+                            return Err(diag(
+                                path,
+                                source,
+                                req_kind_tok.span.clone(),
+                                "required function parameters must have types and no defaults",
+                                "write requires func name(arg: Type)",
+                            ));
+                        }
+                        let close_line_stop = advance_line(&ts, close);
+                        let (stop, returns) = if close + 1 == close_line_stop {
+                            (close_line_stop, None)
+                        } else if ts[close + 1].text == ":" {
+                            let (ret_stop, ret_ty, _) = scan_return_type_tail(
+                                path,
+                                source,
+                                &ts,
+                                close + 2,
+                                ts[close].span.clone(),
+                                "invalid required function return type",
+                                "write requires func name(...): Type",
+                            )?;
+                            if ret_stop != advance_line(&ts, ret_stop - 1) {
+                                return Err(diag(
+                                    path,
+                                    source,
+                                    ts[ret_stop].span.clone(),
+                                    "invalid required function return type",
+                                    "write requires func name(...): Type",
+                                ));
+                            }
+                            (ret_stop, Some(ret_ty))
+                        } else {
+                            return Err(diag(
+                                path,
+                                source,
+                                ts[close].span.clone(),
                                 "invalid required function return type",
                                 "write requires func name(...): Type",
                             ));
-                        }
-                        (ret_stop, Some(ret_ty))
+                        };
+                        (
+                            stop,
+                            crate::schema::RequirementKind::Func,
+                            None,
+                            params,
+                            returns,
+                        )
+                    };
+                header
+                    .schema
+                    .requirements
+                    .push(crate::schema::ComponentRequirement {
+                        name: name.to_owned(),
+                        kind: requirement_kind,
+                        type_name,
+                        params,
+                        returns,
+                        line: current_line,
+                        column: req_name_tok.span.column,
+                    });
+                requirement_ranges
+                    .push(ts[start].span.start..line_end(source, ts[req_stop - 1].span.start));
+                return Ok(req_stop);
+            }
+            if kind == "has" {
+                if !modifiers.is_empty()
+                    || !annotations.is_empty()
+                    || i + 3 >= line_stop
+                    || !valid_identifier(ts[i + 1].text)
+                    || ts[i + 2].text != ":"
+                    || ts[i + 3].text != "="
+                {
+                    return Err(diag(
+                        path,
+                        source,
+                        ts[i].span.clone(),
+                        "invalid owned field",
+                        "write has name := expression, optionally followed by delegates Method",
+                    ));
+                }
+                let name = ts[i + 1].text;
+                if !names.insert(name.to_owned()) {
+                    return Err(diag(
+                        path,
+                        source,
+                        ts[i + 1].span.clone(),
+                        format!("duplicate member '{name}'"),
+                        "rename one declaration",
+                    ));
+                }
+                let expr_start = i + 4;
+                let mut probe = if expr_start >= line_stop {
+                    if expr_start < ts.len() && !is_member_decl_start(&ts, expr_start) {
+                        advance_line(&ts, expr_start)
                     } else {
                         return Err(diag(
                             path,
                             source,
-                            ts[close].span.clone(),
-                            "invalid required function return type",
-                            "write requires func name(...): Type",
+                            ts[i].span.clone(),
+                            "owned field needs an initializer",
+                            "provide an object expression",
                         ));
-                    };
-                    (
-                        stop,
-                        crate::schema::RequirementKind::Func,
-                        None,
-                        params,
-                        returns,
-                    )
-                };
-            header
-                .schema
-                .requirements
-                .push(crate::schema::ComponentRequirement {
-                    name: name.to_owned(),
-                    kind: requirement_kind,
-                    type_name,
-                    params,
-                    returns,
-                    line: current_line,
-                    column: req_name_tok.span.column,
-                });
-            requirement_ranges
-                .push(ts[start].span.start..line_end(source, ts[req_stop - 1].span.start));
-            i = req_stop;
-            continue;
-        }
-        if kind == "has" {
-            if !modifiers.is_empty()
-                || !annotations.is_empty()
-                || i + 3 >= line_stop
-                || !valid_identifier(ts[i + 1].text)
-                || ts[i + 2].text != ":"
-                || ts[i + 3].text != "="
-            {
-                return Err(diag(
-                    path,
-                    source,
-                    ts[i].span.clone(),
-                    "invalid owned field",
-                    "write has name := expression, optionally followed by delegates Method",
-                ));
-            }
-            let name = ts[i + 1].text;
-            if !names.insert(name.to_owned()) {
-                return Err(diag(
-                    path,
-                    source,
-                    ts[i + 1].span.clone(),
-                    format!("duplicate member '{name}'"),
-                    "rename one declaration",
-                ));
-            }
-            let expr_start = i + 4;
-            let mut probe = if expr_start >= line_stop {
-                if expr_start < ts.len() && !is_member_decl_start(&ts, expr_start) {
-                    advance_line(&ts, expr_start)
+                    }
                 } else {
+                    line_stop
+                };
+                let mut accepted_has: Option<(usize, usize, Option<usize>)> = None;
+                loop {
+                    let mut depth = 0i32;
+                    let mut delegates_at = None;
+                    for (position, token) in ts.iter().enumerate().take(probe).skip(expr_start) {
+                        match token.text {
+                            "(" | "[" | "{" => depth += 1,
+                            ")" | "]" | "}" => depth -= 1,
+                            "delegates"
+                                if depth == 0
+                                    && position > expr_start
+                                    && !matches!(ts[position - 1].text, "." | ":") =>
+                            {
+                                delegates_at = Some(position);
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                    let expr_end = delegates_at.unwrap_or(probe);
+                    match delimiter_state(&ts[expr_start..expr_end]) {
+                        Err(bad) => {
+                            return Err(diag(
+                                path,
+                                source,
+                                bad.span.clone(),
+                                "mismatched closing delimiter in owned field",
+                                "match every '(', '{', and '['",
+                            ));
+                        }
+                        Ok(None) if expr_end > expr_start => {
+                            let expr_text = text(source, &ts[expr_start..expr_end]);
+                            if is_single_luau_stmt(&format!("local __mint_has = {expr_text}")) {
+                                accepted_has = Some((probe, expr_end, delegates_at));
+                                let continues = delegates_at.is_none()
+                                    && probe < ts.len()
+                                    && (ts[probe].text == "delegates"
+                                        || is_continuation_token(ts[probe].text))
+                                    && !is_member_decl_start(&ts, probe);
+                                if !continues {
+                                    break;
+                                }
+                            }
+                        }
+                        Ok(None) => {}
+                        Ok(Some(unclosed)) => {
+                            if probe >= ts.len()
+                                || (is_member_decl_start(&ts, probe)
+                                    && delimiter_state(&ts[expr_start..])
+                                        .map_or(true, |u| u.is_some()))
+                            {
+                                return Err(diag(
+                                    path,
+                                    source,
+                                    unclosed.span.clone(),
+                                    format!("unclosed '{}' in owned field", unclosed.text),
+                                    "close every '(', '{', and '[' in the expression",
+                                ));
+                            }
+                        }
+                    }
+                    if probe >= ts.len() {
+                        break;
+                    }
+                    probe = advance_line(&ts, probe);
+                }
+                let Some((has_stop, end, delegates_at)) = accepted_has else {
                     return Err(diag(
                         path,
                         source,
@@ -1309,508 +1503,438 @@ fn parse_class_uncached(
                         "owned field needs an initializer",
                         "provide an object expression",
                     ));
-                }
-            } else {
-                line_stop
-            };
-            let mut accepted_has: Option<(usize, usize, Option<usize>)> = None;
-            loop {
-                let mut depth = 0i32;
-                let mut delegates_at = None;
-                for (position, token) in ts.iter().enumerate().take(probe).skip(expr_start) {
-                    match token.text {
-                        "(" | "[" | "{" => depth += 1,
-                        ")" | "]" | "}" => depth -= 1,
-                        "delegates"
-                            if depth == 0
-                                && position > expr_start
-                                && !matches!(ts[position - 1].text, "." | ":") =>
-                        {
-                            delegates_at = Some(position);
-                            break;
-                        }
-                        _ => {}
-                    }
-                }
-                let expr_end = delegates_at.unwrap_or(probe);
-                match delimiter_state(&ts[expr_start..expr_end]) {
-                    Err(bad) => {
+                };
+                let init_tokens = &ts[expr_start..end];
+                let initializer = text(source, init_tokens);
+                let init_range = token_range(init_tokens);
+                let mut delegates = Vec::new();
+                if let Some(position) = delegates_at {
+                    let list = &ts[position + 1..has_stop];
+                    if list.is_empty()
+                        || list.len().is_multiple_of(2)
+                        || list.iter().enumerate().any(|(n, token)| {
+                            if n % 2 == 0 {
+                                !valid_identifier(token.text)
+                            } else {
+                                token.text != ","
+                            }
+                        })
+                    {
                         return Err(diag(
                             path,
                             source,
-                            bad.span.clone(),
-                            "mismatched closing delimiter in owned field",
-                            "match every '(', '{', and '['",
+                            ts[position].span.clone(),
+                            "invalid delegation list",
+                            "write delegates Add, Remove",
                         ));
                     }
-                    Ok(None) if expr_end > expr_start => {
-                        let expr_text = text(source, &ts[expr_start..expr_end]);
-                        if is_single_luau_stmt(&format!("local __mint_has = {expr_text}")) {
-                            accepted_has = Some((probe, expr_end, delegates_at));
-                            let continues = delegates_at.is_none()
-                                && probe < ts.len()
-                                && (ts[probe].text == "delegates"
-                                    || is_continuation_token(ts[probe].text))
+                    for token in list.iter().step_by(2) {
+                        if !names.insert(token.text.to_owned()) {
+                            return Err(diag(
+                                path,
+                                source,
+                                token.span.clone(),
+                                format!("duplicate member '{}'", token.text),
+                                "rename or remove the delegation",
+                            ));
+                        }
+                        delegates.push(token.text.to_owned());
+                    }
+                }
+                header.schema.owned_fields.push(crate::schema::OwnedField {
+                    name: name.to_owned(),
+                    delegates,
+                    line: current_line,
+                    column: ts[i + 1].span.column,
+                });
+                header.schema.fields.push(Field {
+                    name: name.into(),
+                    type_name: None,
+                    private: false,
+                    is_static: false,
+                    reactive: false,
+                    ready: false,
+                    annotations,
+                    annotation_args,
+                    line: current_line,
+                    replication_index: None,
+                    inferred_type: crate::codegen::infer_type(&initializer, &[], &[]),
+                });
+                fields.push(FieldDecl {
+                    name: name.into(),
+                    initializer: Some(initializer),
+                    inferred: true,
+                    type_range: None,
+                    init_range,
+                    synthetic: false,
+                    range: ts[start].span.start..tok_line_end(source, ts[has_stop - 1]),
+                });
+                return Ok(has_stop);
+            }
+            if kind == "var" {
+                if i + 1 >= line_stop || !valid_identifier(ts[i + 1].text) {
+                    return Err(diag(
+                        path,
+                        source,
+                        ts[i].span.clone(),
+                        "field requires a name",
+                        "write var name: Type = value",
+                    ));
+                }
+                let name = ts[i + 1].text;
+                if !names.insert(name.to_owned()) {
+                    return Err(diag(
+                        path,
+                        source,
+                        ts[i + 1].span.clone(),
+                        format!("duplicate member '{name}'"),
+                        "rename one declaration",
+                    ));
+                }
+                let (var_stop, inferred, type_name, type_range, initializer, init_range) =
+                    scan_var_tail(path, source, &ts, i, line_stop)?;
+                header.schema.fields.push(Field {
+                    name: name.into(),
+                    type_name,
+                    private: modifiers.contains(&"private"),
+                    is_static: modifiers.contains(&"static"),
+                    reactive: modifiers.contains(&"reactive"),
+                    ready: annotations.iter().any(|a| a == "ready"),
+                    annotations,
+                    annotation_args,
+                    line: current_line,
+                    replication_index: None,
+                    inferred_type: initializer
+                        .as_deref()
+                        .and_then(|value| crate::codegen::infer_type(value, &[], &[])),
+                });
+                fields.push(FieldDecl {
+                    name: name.into(),
+                    initializer,
+                    inferred,
+                    type_range,
+                    init_range,
+                    synthetic: false,
+                    range: ts[start].span.start..tok_line_end(source, ts[var_stop - 1]),
+                });
+                return Ok(var_stop);
+            }
+            if matches!(kind, "func" | "signal" | "on") {
+                if annotations.iter().any(|annotation| annotation == "ready")
+                    || (kind != "func" && !annotations.is_empty())
+                {
+                    return Err(diag(
+                        path,
+                        source,
+                        ts[start].span.clone(),
+                        "@ready only applies to var",
+                        "remove the annotation or apply it to a field",
+                    ));
+                }
+                // An on-target may itself call a function, e.g. getSource().Changed(...).
+                // Scan on the declaration line, allowing balanced (...) inside an on-target
+                // to span lines, and take the last top-level '(' as the parameter list.
+                let mut parameter_open = None;
+                let mut pos = i + 1;
+                let mut scan_line_stop = line_stop;
+                while pos < scan_line_stop {
+                    if ts[pos].text == "(" {
+                        parameter_open = Some(pos);
+                        if kind != "on" {
+                            break;
+                        }
+                        let close_target_call = scan_balanced_parens(
+                            path,
+                            source,
+                            &ts,
+                            pos,
+                            "unterminated parameter list",
+                            "close the parentheses with ')'",
+                        )?;
+                        pos = close_target_call + 1;
+                        scan_line_stop = advance_line(&ts, close_target_call);
+                        continue;
+                    }
+                    if ts[pos].text == ":" {
+                        break;
+                    }
+                    pos += 1;
+                }
+                let open = parameter_open.ok_or_else(|| {
+                    diag(
+                        path,
+                        source,
+                        ts[i].span.clone(),
+                        "missing parameter list",
+                        "add parentheses to the declaration",
+                    )
+                })?;
+                let name = compact_text(source, &ts[i + 1..open]);
+                if (kind != "on" && !valid_identifier(&name)) || name.is_empty() {
+                    return Err(diag(
+                        path,
+                        source,
+                        ts[i].span.clone(),
+                        "invalid declaration name",
+                        "supply a valid name",
+                    ));
+                }
+                if kind != "on" && !names.insert(name.clone()) {
+                    return Err(diag(
+                        path,
+                        source,
+                        ts[i].span.clone(),
+                        format!("duplicate member '{name}'"),
+                        "rename one declaration",
+                    ));
+                }
+                let close = scan_balanced_parens(
+                    path,
+                    source,
+                    &ts,
+                    open,
+                    "unterminated parameter list",
+                    "close the parentheses with ')'",
+                )?;
+                let (params, param_spans) =
+                    parameters_with_spans(path, source, &ts[open + 1..close])?;
+                let close_line_stop = advance_line(&ts, close);
+                if kind == "signal" {
+                    if close + 1 != close_line_stop {
+                        return Err(diag(
+                            path,
+                            source,
+                            ts[close].span.clone(),
+                            "unexpected tokens after signal",
+                            "remove trailing tokens",
+                        ));
+                    }
+                    signal_ranges.push(Some(
+                        ts[start].span.start..line_end(source, ts[close].span.start),
+                    ));
+                    signal_param_spans.push(param_spans);
+                    header.schema.signals.push(Signal {
+                        name,
+                        params,
+                        line: current_line,
+                    });
+                    return Ok(close_line_stop);
+                }
+                let (header_stop, returns, return_range) =
+                    if kind == "func" && close + 1 < close_line_stop && ts[close + 1].text == ":" {
+                        let (ret_stop, ret_ty, ret_range) = scan_return_type_tail(
+                            path,
+                            source,
+                            &ts,
+                            close + 2,
+                            ts[close + 1].span.clone(),
+                            "incomplete return type annotation",
+                            "write a Luau return type after ':'",
+                        )?;
+                        let ret_line_stop = advance_line(&ts, ret_stop - 1);
+                        if ret_stop < ret_line_stop {
+                            return Err(diag(
+                                path,
+                                source,
+                                ts[ret_stop].span.clone(),
+                                "body must start on a new line",
+                                "put the function body on the next line",
+                            ));
+                        }
+                        (ret_stop, Some(ret_ty), Some(ret_range))
+                    } else if kind == "func" && close + 1 < close_line_stop {
+                        return Err(diag(
+                            path,
+                            source,
+                            ts[close + 1].span.clone(),
+                            "body must start on a new line",
+                            "put the function body on the next line",
+                        ));
+                    } else {
+                        (close_line_stop, None, None)
+                    };
+                let end = block_end(&ts, header_stop).ok_or_else(|| {
+                    diag(
+                        path,
+                        source,
+                        ts[i].span.clone(),
+                        "unterminated function or handler",
+                        "add an end for this declaration",
+                    )
+                })?;
+                let method_kind = if modifiers.contains(&"private") {
+                    MethodKind::Private
+                } else if modifiers.contains(&"static") {
+                    MethodKind::Static
+                } else if modifiers.contains(&"override") {
+                    MethodKind::Override
+                } else {
+                    MethodKind::Public
+                };
+                if kind == "func"
+                    && header.schema.is_system()
+                    && method_kind == MethodKind::Override
+                {
+                    return Err(Diagnostic::error(
+                        "MINT1408",
+                        path,
+                        source,
+                        ts[start].span.clone(),
+                        "a System has no superclass method to override",
+                        "remove override or use an ordinary class",
+                    )
+                    .into());
+                }
+                if kind == "func" {
+                    header.schema.methods.push(Method {
+                        name: name.clone(),
+                        kind: method_kind,
+                        params: params.clone(),
+                        returns: returns.clone(),
+                        annotations: annotations.clone(),
+                        annotation_args: annotation_args.clone(),
+                        line: current_line,
+                        remote: None,
+                    });
+                } else {
+                    let order = order_clause(path, source, &ts[close + 1..close_line_stop])?;
+                    header.schema.ons.push(Handler {
+                        target: name.clone(),
+                        params: params.clone(),
+                        order,
+                        line: current_line,
+                    });
+                }
+                let header_last_tok = ts[header_stop - 1];
+                let header_end = tok_line_end(source, header_last_tok);
+                let body_start = if source.as_bytes().get(header_end) == Some(&b'\n') {
+                    header_end + 1
+                } else {
+                    header_end
+                };
+                let header_end_line = Span::new(source, header_end, header_end).line;
+                functions.push(FunctionDecl {
+                    name,
+                    kind: method_kind,
+                    params,
+                    param_spans,
+                    returns,
+                    return_range,
+                    header: ts[start].span.start..header_end,
+                    body: body_start..ts[end].span.start,
+                    end: ts[end].span.start..ts[end].span.end,
+                    line: header_end_line,
+                    handler: kind == "on",
+                });
+                return Ok(end + 1);
+            }
+            if matches!(kind, "local" | "const") && annotations.iter().any(|a| a == "ready") {
+                return Err(Diagnostic::error(
+                    "MINT0502",
+                    path,
+                    source,
+                    ts[start].span.clone(),
+                    "@ready applies only to fields",
+                    "replace local with var or remove @ready",
+                )
+                .into());
+            }
+            if !modifiers.is_empty() || !annotations.is_empty() {
+                return Err(diag(
+                    path,
+                    source,
+                    ts[start].span.clone(),
+                    "unexpected modifiers",
+                    "place modifiers before var or func",
+                ));
+            }
+            if matches!(kind, "local" | "const" | "type" | "export") {
+                let start_byte = ts[start].span.start;
+                let mut probe = line_stop;
+                let mut accepted = None;
+                loop {
+                    let (check_end, end_byte) = if probe > start {
+                        (ts[probe - 1].span.end, tok_line_end(source, ts[probe - 1]))
+                    } else {
+                        let le = line_end(source, start_byte);
+                        (le, le)
+                    };
+                    let slice = &source[start_byte..check_end];
+                    match delimiter_state(&ts[start..probe]) {
+                        Err(bad) => {
+                            return Err(diag(
+                                path,
+                                source,
+                                bad.span.clone(),
+                                "mismatched closing delimiter in top-level Luau declaration",
+                                "match every '(', '{', and '['",
+                            ));
+                        }
+                        Ok(None) if is_single_luau_stmt(slice) => {
+                            accepted = Some((probe, end_byte));
+                            let continues = probe < ts.len()
+                                && is_continuation_token(ts[probe].text)
                                 && !is_member_decl_start(&ts, probe);
                             if !continues {
                                 break;
                             }
                         }
-                    }
-                    Ok(None) => {}
-                    Ok(Some(unclosed)) => {
-                        if probe >= ts.len()
-                            || (is_member_decl_start(&ts, probe)
-                                && delimiter_state(&ts[expr_start..]).map_or(true, |u| u.is_some()))
-                        {
-                            return Err(diag(
-                                path,
-                                source,
-                                unclosed.span.clone(),
-                                format!("unclosed '{}' in owned field", unclosed.text),
-                                "close every '(', '{', and '[' in the expression",
-                            ));
+                        Ok(None) => {}
+                        Ok(Some(unclosed)) => {
+                            if probe >= ts.len()
+                                || (is_member_decl_start(&ts, probe)
+                                    && delimiter_state(&ts[start..]).map_or(true, |u| u.is_some()))
+                            {
+                                return Err(diag(
+                                    path,
+                                    source,
+                                    unclosed.span.clone(),
+                                    format!(
+                                        "unclosed '{}' in top-level Luau declaration",
+                                        unclosed.text
+                                    ),
+                                    "close every '(', '{', and '[' in the declaration",
+                                ));
+                            }
                         }
                     }
-                }
-                if probe >= ts.len() {
-                    break;
-                }
-                probe = advance_line(&ts, probe);
-            }
-            let Some((has_stop, end, delegates_at)) = accepted_has else {
-                return Err(diag(
-                    path,
-                    source,
-                    ts[i].span.clone(),
-                    "owned field needs an initializer",
-                    "provide an object expression",
-                ));
-            };
-            let init_tokens = &ts[expr_start..end];
-            let initializer = text(source, init_tokens);
-            let init_range = token_range(init_tokens);
-            let mut delegates = Vec::new();
-            if let Some(position) = delegates_at {
-                let list = &ts[position + 1..has_stop];
-                if list.is_empty()
-                    || list.len().is_multiple_of(2)
-                    || list.iter().enumerate().any(|(n, token)| {
-                        if n % 2 == 0 {
-                            !valid_identifier(token.text)
-                        } else {
-                            token.text != ","
-                        }
-                    })
-                {
-                    return Err(diag(
-                        path,
-                        source,
-                        ts[position].span.clone(),
-                        "invalid delegation list",
-                        "write delegates Add, Remove",
-                    ));
-                }
-                for token in list.iter().step_by(2) {
-                    if !names.insert(token.text.to_owned()) {
-                        return Err(diag(
-                            path,
-                            source,
-                            token.span.clone(),
-                            format!("duplicate member '{}'", token.text),
-                            "rename or remove the delegation",
-                        ));
-                    }
-                    delegates.push(token.text.to_owned());
-                }
-            }
-            header.schema.owned_fields.push(crate::schema::OwnedField {
-                name: name.to_owned(),
-                delegates,
-                line: current_line,
-                column: ts[i + 1].span.column,
-            });
-            header.schema.fields.push(Field {
-                name: name.into(),
-                type_name: None,
-                private: false,
-                is_static: false,
-                reactive: false,
-                ready: false,
-                annotations,
-                annotation_args,
-                line: current_line,
-                replication_index: None,
-                inferred_type: crate::codegen::infer_type(&initializer, &[], &[]),
-            });
-            fields.push(FieldDecl {
-                name: name.into(),
-                initializer: Some(initializer),
-                inferred: true,
-                type_range: None,
-                init_range,
-                synthetic: false,
-                range: ts[start].span.start..tok_line_end(source, ts[has_stop - 1]),
-            });
-            i = has_stop;
-            continue;
-        }
-        if kind == "var" {
-            if i + 1 >= line_stop || !valid_identifier(ts[i + 1].text) {
-                return Err(diag(
-                    path,
-                    source,
-                    ts[i].span.clone(),
-                    "field requires a name",
-                    "write var name: Type = value",
-                ));
-            }
-            let name = ts[i + 1].text;
-            if !names.insert(name.to_owned()) {
-                return Err(diag(
-                    path,
-                    source,
-                    ts[i + 1].span.clone(),
-                    format!("duplicate member '{name}'"),
-                    "rename one declaration",
-                ));
-            }
-            let (var_stop, inferred, type_name, type_range, initializer, init_range) =
-                scan_var_tail(path, source, &ts, i, line_stop)?;
-            header.schema.fields.push(Field {
-                name: name.into(),
-                type_name,
-                private: modifiers.contains(&"private"),
-                is_static: modifiers.contains(&"static"),
-                reactive: modifiers.contains(&"reactive"),
-                ready: annotations.iter().any(|a| a == "ready"),
-                annotations,
-                annotation_args,
-                line: current_line,
-                replication_index: None,
-                inferred_type: initializer
-                    .as_deref()
-                    .and_then(|value| crate::codegen::infer_type(value, &[], &[])),
-            });
-            fields.push(FieldDecl {
-                name: name.into(),
-                initializer,
-                inferred,
-                type_range,
-                init_range,
-                synthetic: false,
-                range: ts[start].span.start..tok_line_end(source, ts[var_stop - 1]),
-            });
-            i = var_stop;
-            continue;
-        }
-        if matches!(kind, "func" | "signal" | "on") {
-            if annotations.iter().any(|annotation| annotation == "ready")
-                || (kind != "func" && !annotations.is_empty())
-            {
-                return Err(diag(
-                    path,
-                    source,
-                    ts[start].span.clone(),
-                    "@ready only applies to var",
-                    "remove the annotation or apply it to a field",
-                ));
-            }
-            // An on-target may itself call a function, e.g. getSource().Changed(...).
-            // Scan on the declaration line, allowing balanced (...) inside an on-target
-            // to span lines, and take the last top-level '(' as the parameter list.
-            let mut parameter_open = None;
-            let mut pos = i + 1;
-            let mut scan_line_stop = line_stop;
-            while pos < scan_line_stop {
-                if ts[pos].text == "(" {
-                    parameter_open = Some(pos);
-                    if kind != "on" {
+                    if probe >= ts.len() {
                         break;
                     }
-                    let close_target_call = scan_balanced_parens(
+                    probe = advance_line(&ts, probe);
+                }
+                let (next, end_byte) = accepted.ok_or_else(|| {
+                    diag(
                         path,
                         source,
-                        &ts,
-                        pos,
-                        "unterminated parameter list",
-                        "close the parentheses with ')'",
-                    )?;
-                    pos = close_target_call + 1;
-                    scan_line_stop = advance_line(&ts, close_target_call);
-                    continue;
-                }
-                if ts[pos].text == ":" {
-                    break;
-                }
-                pos += 1;
+                        ts[start].span.clone(),
+                        "invalid or unterminated top-level Luau declaration",
+                        "complete the local or type declaration; move executable code into a func",
+                    )
+                })?;
+                passthrough.push(start_byte..end_byte);
+                return Ok(next);
             }
-            let open = parameter_open.ok_or_else(|| {
-                diag(
-                    path,
-                    source,
-                    ts[i].span.clone(),
-                    "missing parameter list",
-                    "add parentheses to the declaration",
-                )
-            })?;
-            let name = compact_text(source, &ts[i + 1..open]);
-            if (kind != "on" && !valid_identifier(&name)) || name.is_empty() {
-                return Err(diag(
-                    path,
-                    source,
-                    ts[i].span.clone(),
-                    "invalid declaration name",
-                    "supply a valid name",
-                ));
-            }
-            if kind != "on" && !names.insert(name.clone()) {
-                return Err(diag(
-                    path,
-                    source,
-                    ts[i].span.clone(),
-                    format!("duplicate member '{name}'"),
-                    "rename one declaration",
-                ));
-            }
-            let close = scan_balanced_parens(
+            Err(Diagnostic::error(
+                "MINT0102",
                 path,
                 source,
-                &ts,
-                open,
-                "unterminated parameter list",
-                "close the parentheses with ')'",
-            )?;
-            let (params, param_spans) = parameters_with_spans(path, source, &ts[open + 1..close])?;
-            let close_line_stop = advance_line(&ts, close);
-            if kind == "signal" {
-                if close + 1 != close_line_stop {
-                    return Err(diag(
-                        path,
-                        source,
-                        ts[close].span.clone(),
-                        "unexpected tokens after signal",
-                        "remove trailing tokens",
-                    ));
-                }
-                signal_ranges.push(Some(
-                    ts[start].span.start..line_end(source, ts[close].span.start),
-                ));
-                signal_param_spans.push(param_spans);
-                header.schema.signals.push(Signal {
-                    name,
-                    params,
-                    line: current_line,
-                });
-                i = close_line_stop;
-                continue;
-            }
-            let (header_stop, returns, return_range) =
-                if kind == "func" && close + 1 < close_line_stop && ts[close + 1].text == ":" {
-                    let (ret_stop, ret_ty, ret_range) = scan_return_type_tail(
-                        path,
-                        source,
-                        &ts,
-                        close + 2,
-                        ts[close + 1].span.clone(),
-                        "incomplete return type annotation",
-                        "write a Luau return type after ':'",
-                    )?;
-                    let ret_line_stop = advance_line(&ts, ret_stop - 1);
-                    if ret_stop < ret_line_stop {
-                        return Err(diag(
-                            path,
-                            source,
-                            ts[ret_stop].span.clone(),
-                            "body must start on a new line",
-                            "put the function body on the next line",
-                        ));
-                    }
-                    (ret_stop, Some(ret_ty), Some(ret_range))
-                } else if kind == "func" && close + 1 < close_line_stop {
-                    return Err(diag(
-                        path,
-                        source,
-                        ts[close + 1].span.clone(),
-                        "body must start on a new line",
-                        "put the function body on the next line",
-                    ));
-                } else {
-                    (close_line_stop, None, None)
-                };
-            let end = block_end(&ts, header_stop).ok_or_else(|| {
-                diag(
-                    path,
-                    source,
-                    ts[i].span.clone(),
-                    "unterminated function or handler",
-                    "add an end for this declaration",
-                )
-            })?;
-            let method_kind = if modifiers.contains(&"private") {
-                MethodKind::Private
-            } else if modifiers.contains(&"static") {
-                MethodKind::Static
-            } else if modifiers.contains(&"override") {
-                MethodKind::Override
-            } else {
-                MethodKind::Public
-            };
-            if kind == "func" && header.schema.is_system() && method_kind == MethodKind::Override {
-                return Err(Diagnostic::error(
-                    "MINT1408",
-                    path,
-                    source,
-                    ts[start].span.clone(),
-                    "a System has no superclass method to override",
-                    "remove override or use an ordinary class",
-                )
-                .into());
-            }
-            if kind == "func" {
-                header.schema.methods.push(Method {
-                    name: name.clone(),
-                    kind: method_kind,
-                    params: params.clone(),
-                    returns: returns.clone(),
-                    annotations: annotations.clone(),
-                    annotation_args: annotation_args.clone(),
-                    line: current_line,
-                    remote: None,
-                });
-            } else {
-                let order = order_clause(path, source, &ts[close + 1..close_line_stop])?;
-                header.schema.ons.push(Handler {
-                    target: name.clone(),
-                    params: params.clone(),
-                    order,
-                    line: current_line,
-                });
-            }
-            let header_last_tok = ts[header_stop - 1];
-            let header_end = tok_line_end(source, header_last_tok);
-            let body_start = if source.as_bytes().get(header_end) == Some(&b'\n') {
-                header_end + 1
-            } else {
-                header_end
-            };
-            let header_end_line = Span::new(source, header_end, header_end).line;
-            functions.push(FunctionDecl {
-                name,
-                kind: method_kind,
-                params,
-                param_spans,
-                returns,
-                return_range,
-                header: ts[start].span.start..header_end,
-                body: body_start..ts[end].span.start,
-                end: ts[end].span.start..ts[end].span.end,
-                line: header_end_line,
-                handler: kind == "on",
-            });
-            i = end + 1;
-            continue;
-        }
-        if matches!(kind, "local" | "const") && annotations.iter().any(|a| a == "ready") {
-            return Err(Diagnostic::error(
-                "MINT0502",
-                path,
-                source,
-                ts[start].span.clone(),
-                "@ready applies only to fields",
-                "replace local with var or remove @ready",
+                ts[i].span.clone(),
+                "code outside func",
+                "move this statement into a func or use a top-level local",
             )
-            .into());
-        }
-        if !modifiers.is_empty() || !annotations.is_empty() {
-            return Err(diag(
-                path,
-                source,
-                ts[start].span.clone(),
-                "unexpected modifiers",
-                "place modifiers before var or func",
-            ));
-        }
-        if matches!(kind, "local" | "const" | "type" | "export") {
-            let start_byte = ts[start].span.start;
-            let mut probe = line_stop;
-            let mut accepted = None;
-            loop {
-                let (check_end, end_byte) = if probe > start {
-                    (ts[probe - 1].span.end, tok_line_end(source, ts[probe - 1]))
-                } else {
-                    let le = line_end(source, start_byte);
-                    (le, le)
-                };
-                let slice = &source[start_byte..check_end];
-                match delimiter_state(&ts[start..probe]) {
-                    Err(bad) => {
-                        return Err(diag(
-                            path,
-                            source,
-                            bad.span.clone(),
-                            "mismatched closing delimiter in top-level Luau declaration",
-                            "match every '(', '{', and '['",
-                        ));
-                    }
-                    Ok(None) if is_single_luau_stmt(slice) => {
-                        accepted = Some((probe, end_byte));
-                        let continues = probe < ts.len()
-                            && is_continuation_token(ts[probe].text)
-                            && !is_member_decl_start(&ts, probe);
-                        if !continues {
-                            break;
-                        }
-                    }
-                    Ok(None) => {}
-                    Ok(Some(unclosed)) => {
-                        if probe >= ts.len()
-                            || (is_member_decl_start(&ts, probe)
-                                && delimiter_state(&ts[start..]).map_or(true, |u| u.is_some()))
-                        {
-                            return Err(diag(
-                                path,
-                                source,
-                                unclosed.span.clone(),
-                                format!(
-                                    "unclosed '{}' in top-level Luau declaration",
-                                    unclosed.text
-                                ),
-                                "close every '(', '{', and '[' in the declaration",
-                            ));
-                        }
-                    }
-                }
-                if probe >= ts.len() {
-                    break;
-                }
-                probe = advance_line(&ts, probe);
+            .into())
+        })();
+        match step_res {
+            Ok(next_i) => i = next_i,
+            Err(step_err) => {
+                errors.extend(step_err);
+                i = recover_after_decl_error(&ts, start);
             }
-            let (next, end_byte) = accepted.ok_or_else(|| {
-                diag(
-                    path,
-                    source,
-                    ts[start].span.clone(),
-                    "invalid or unterminated top-level Luau declaration",
-                    "complete the local or type declaration; move executable code into a func",
-                )
-            })?;
-            passthrough.push(start_byte..end_byte);
-            i = next;
-            continue;
         }
-        return Err(Diagnostic::error(
-            "MINT0102",
-            path,
-            source,
-            ts[i].span.clone(),
-            "code outside func",
-            "move this statement into a func or use a top-level local",
-        )
-        .into());
     }
     if !pending_annotations.is_empty() {
-        return Err(diag(
+        errors.extend(diag(
             path,
             source,
             Span::new(source, source.len(), source.len()),
@@ -1836,26 +1960,26 @@ fn parse_class_uncached(
         );
         let span = Span::new(source, decl.range.start, decl.range.end);
         if field.is_static && !header.schema.is_system() {
-            return Err(Diagnostic::error(
+            errors.push(Diagnostic::error(
                 "MINT0721",
                 path,
                 source,
                 span,
                 "reactive fields must be instance fields",
                 "remove static or reactive",
-            )
-            .into());
+            ));
+            continue;
         }
         if !names.insert(signal_name.clone()) {
-            return Err(Diagnostic::error(
+            errors.push(Diagnostic::error(
                 "MINT0101",
                 path,
                 source,
                 span,
                 format!("reactive signal '{signal_name}' conflicts with another member"),
                 "rename the field or conflicting member",
-            )
-            .into());
+            ));
+            continue;
         }
         let inferred = decl
             .initializer
@@ -1911,16 +2035,17 @@ fn parse_class_uncached(
         {
             header.schema.uses_maid = true;
         }
-        let tokens = tokenize(path, body)?;
-        let tokens = tokens
-            .iter()
-            .filter(|t| !t.trivia && !t.text.is_empty())
-            .collect::<Vec<_>>();
-        if tokens
-            .windows(3)
-            .any(|t| t[0].text == "self" && t[1].text == "." && t[2].text == "maid")
-        {
-            header.schema.uses_maid = true;
+        if let Ok(tokens) = tokenize(path, body) {
+            let tokens = tokens
+                .iter()
+                .filter(|t| !t.trivia && !t.text.is_empty())
+                .collect::<Vec<_>>();
+            if tokens
+                .windows(3)
+                .any(|t| t[0].text == "self" && t[1].text == "." && t[2].text == "maid")
+            {
+                header.schema.uses_maid = true;
+            }
         }
     }
     for (field, metadata) in fields
@@ -1935,29 +2060,33 @@ fn parse_class_uncached(
             {
                 header.schema.uses_maid = true;
             }
-            let tokens = tokenize(path, value)?;
-            let tokens = tokens
-                .iter()
-                .filter(|t| !t.trivia && !t.text.is_empty())
-                .collect::<Vec<_>>();
-            if tokens
-                .windows(3)
-                .any(|t| t[0].text == "self" && t[1].text == "." && t[2].text == "maid")
-            {
-                header.schema.uses_maid = true;
+            if let Ok(tokens) = tokenize(path, value) {
+                let tokens = tokens
+                    .iter()
+                    .filter(|t| !t.trivia && !t.text.is_empty())
+                    .collect::<Vec<_>>();
+                if tokens
+                    .windows(3)
+                    .any(|t| t[0].text == "self" && t[1].text == "." && t[2].text == "maid")
+                {
+                    header.schema.uses_maid = true;
+                }
             }
         }
     }
-    Ok(ParsedClass {
-        header,
-        fields,
-        functions,
-        signal_ranges,
-        signal_param_spans,
-        passthrough,
-        annotation_ranges,
-        requirement_ranges,
-    })
+    Ok((
+        ParsedClass {
+            header,
+            fields,
+            functions,
+            signal_ranges,
+            signal_param_spans,
+            passthrough,
+            annotation_ranges,
+            requirement_ranges,
+        },
+        errors,
+    ))
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 use crate::invariant::Invariant;
 use crate::{
     config::valid_identifier,
-    diagnostics::{Diagnostic, Result, Span},
+    diagnostics::{Diagnostic, Diagnostics, Result, Span},
     lexer::tokenize,
     schema::Parameter,
 };
@@ -29,6 +29,12 @@ pub struct InterfaceFile {
 }
 
 pub fn parse(path: &Path, source: &str) -> Result<InterfaceFile> {
+    let (file, errors) = parse_recovering(path, source)?;
+    errors.finish()?;
+    Ok(file)
+}
+
+pub fn parse_recovering(path: &Path, source: &str) -> Result<(InterfaceFile, Diagnostics)> {
     let tokens = tokenize(path, source)?;
     let ts: Vec<_> = tokens
         .iter()
@@ -56,10 +62,30 @@ pub fn parse(path: &Path, source: &str) -> Result<InterfaceFile> {
     let mut members = Vec::new();
     let mut names = BTreeSet::new();
     let mut end_range = None;
+    let mut errors = Diagnostics::default();
     let mut i = header_stop;
+    let recover_iface_member = |member_start: usize, after_tok: usize| -> usize {
+        let mut pos = crate::skeleton::advance_line(&ts, after_tok);
+        while pos < ts.len() {
+            let stop = crate::skeleton::advance_line(&ts, pos);
+            let is_end = ts[pos].text == "end" && stop == pos + 1;
+            let is_sig = matches!(ts[pos].text, "func" | "signal");
+            if is_end
+                || (is_sig
+                    && (ts[pos].span.column == 1
+                        || crate::skeleton::delimiter_state(&ts[member_start..pos])
+                            .is_ok_and(|u| u.is_none())))
+            {
+                break;
+            }
+            pos = stop;
+        }
+        pos
+    };
     while i < ts.len() {
         if end_range.is_some() {
-            return Err(err(ts[i].span.clone(), "code after interface end").into());
+            errors.push(err(ts[i].span.clone(), "code after interface end"));
+            break;
         }
         let line_stop = crate::skeleton::advance_line(&ts, i);
         if line_stop == i + 1 && ts[i].text == "end" {
@@ -72,57 +98,82 @@ pub fn parse(path: &Path, source: &str) -> Result<InterfaceFile> {
             || !valid_identifier(ts[i + 1].text)
             || ts[i + 2].text != "("
         {
-            return Err(err(
+            errors.push(err(
                 ts[i].span.clone(),
                 "interface allows only func and signal signatures",
-            )
-            .into());
+            ));
+            i = recover_iface_member(i, i);
+            continue;
         }
         if !names.insert(ts[i + 1].text) {
-            return Err(err(ts[i + 1].span.clone(), "duplicate interface member").into());
+            errors.push(err(ts[i + 1].span.clone(), "duplicate interface member"));
+            i = recover_iface_member(i, i);
+            continue;
         }
-        let close = crate::skeleton::scan_balanced_parens(
+        let close = match crate::skeleton::scan_balanced_parens(
             path,
             source,
             &ts,
             i + 2,
             "unterminated interface parameters",
             "use interface Name with typed func/signal signatures and a closing end",
-        )?;
+        ) {
+            Ok(close) => close,
+            Err(diag) => {
+                errors.extend(diag);
+                let next = recover_iface_member(i, i);
+                if next >= ts.len() || ts[next].text == "end" {
+                    end_range = Some(source.len()..source.len());
+                    break;
+                }
+                i = next;
+                continue;
+            }
+        };
         let (params, param_spans) =
-            crate::skeleton::parameters_with_spans(path, source, &ts[i + 3..close])?;
+            match crate::skeleton::parameters_with_spans(path, source, &ts[i + 3..close]) {
+                Ok(ok) => ok,
+                Err(diag) => {
+                    errors.extend(diag);
+                    i = recover_iface_member(i, close);
+                    continue;
+                }
+            };
         if params
             .iter()
             .any(|param| param.type_name.is_none() || param.default.is_some())
         {
-            return Err(err(
+            errors.push(err(
                 ts[i].span.clone(),
                 "interface parameters must have types and no defaults",
-            )
-            .into());
+            ));
+            i = recover_iface_member(i, close);
+            continue;
         }
         let close_line_stop = crate::skeleton::advance_line(&ts, close);
         let (decl_stop, returns, return_range) = if close + 1 == close_line_stop {
             (close_line_stop, None, None)
         } else {
             if ts[i].text == "signal" || ts[close + 1].text != ":" {
-                return Err(err(
+                errors.push(err(
                     ts[close + 1].span.clone(),
                     "invalid interface return annotation",
-                )
-                .into());
+                ));
+                i = recover_iface_member(i, close);
+                continue;
             }
             if close + 2 >= ts.len()
                 || (ts[close + 2].text == "end"
                     && crate::skeleton::advance_line(&ts, close + 2) == close + 3)
             {
-                return Err(err(
+                errors.push(err(
                     ts[close + 1].span.clone(),
                     "invalid interface return annotation",
-                )
-                .into());
+                ));
+                i = recover_iface_member(i, close);
+                continue;
             }
-            let (ret_stop, ret_ty, ret_range) = crate::skeleton::scan_return_type_tail(
+            let (ret_stop, ret_ty, ret_range) = match crate::skeleton::scan_return_type_tail(
                 path,
                 source,
                 &ts,
@@ -130,25 +181,46 @@ pub fn parse(path: &Path, source: &str) -> Result<InterfaceFile> {
                 ts[close + 1].span.clone(),
                 "invalid interface return annotation",
                 "use interface Name with typed func/signal signatures and a closing end",
-            )?;
+            ) {
+                Ok(ok) => ok,
+                Err(diag) => {
+                    errors.extend(diag);
+                    let next = recover_iface_member(i, close);
+                    if next >= ts.len() || ts[next].text == "end" {
+                        end_range = Some(source.len()..source.len());
+                        break;
+                    }
+                    i = next;
+                    continue;
+                }
+            };
             if ret_stop != crate::skeleton::advance_line(&ts, ret_stop - 1) {
-                return Err(err(
+                errors.push(err(
                     ts[ret_stop].span.clone(),
                     "invalid interface return annotation",
-                )
-                .into());
+                ));
+                i = recover_iface_member(i, ret_stop.saturating_sub(1));
+                continue;
             }
             (ret_stop, Some(ret_ty), Some(ret_range))
         };
+        let mut bad_type = false;
         for ty in params.iter().filter_map(|param| param.type_name.as_deref()) {
             if !crate::skeleton::is_valid_luau_type(ty) {
-                return Err(err(ts[i].span.clone(), "invalid interface type annotation").into());
+                errors.push(err(ts[i].span.clone(), "invalid interface type annotation"));
+                bad_type = true;
+                break;
             }
         }
         if let Some(ret) = returns.as_deref()
             && !crate::skeleton::is_valid_luau_return_type(ret)
         {
-            return Err(err(ts[i].span.clone(), "invalid interface type annotation").into());
+            errors.push(err(ts[i].span.clone(), "invalid interface type annotation"));
+            bad_type = true;
+        }
+        if bad_type {
+            i = decl_stop;
+            continue;
         }
         members.push(InterfaceMember {
             name: ts[i + 1].text.to_owned(),
@@ -162,16 +234,23 @@ pub fn parse(path: &Path, source: &str) -> Result<InterfaceFile> {
         });
         i = decl_stop;
     }
-    let Some(end_range) = end_range else {
-        return Err(err(first[0].span.clone(), "interface is missing end").into());
+    let end_range = match end_range {
+        Some(range) => range,
+        None => {
+            errors.push(err(first[0].span.clone(), "interface is missing end"));
+            source.len()..source.len()
+        }
     };
-    Ok(InterfaceFile {
-        name: first[1].text.to_owned(),
-        members,
-        header_range,
-        end_range,
-        span: first[1].span.clone(),
-    })
+    Ok((
+        InterfaceFile {
+            name: first[1].text.to_owned(),
+            members,
+            header_range,
+            end_range,
+            span: first[1].span.clone(),
+        },
+        errors,
+    ))
 }
 
 /// Emit an interface module independently of host classes. Imported signature

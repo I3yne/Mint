@@ -2970,10 +2970,10 @@ Verification: `cargo test -p mint-core --lib complete` (14 tests: one-name form 
 - [x] M1.4 Un-ignore M1 red tests, add tests covering every `ROUND15_SYNTAX.md` table row, record `D205` in `docs/DECISIONS.md`, and pass `scripts/check-all.sh`.
 
 ## R15 M2 Show every independent error at once
-- [ ] M2.1 Intra-file declaration-boundary recovery in `skeleton.rs`, `data_file.rs`, and `interface_file.rs` (one mistake = one error; record any cases that still stop at first error and why in `docs/ROUND15_FINDINGS.md`).
-- [ ] M2.2 Intra-file semantic/codegen error collection so multiple independent field/signature/body errors in one file surface in a single pass of `mint check` and `mint lsp`.
-- [ ] M2.3 Ensure the type-checking pause notice explicitly states what is paused and why when Mint compilation fails.
-- [ ] M2.4 Un-ignore M2 red tests, add multi-error LSP + `mint check --message-format json` tests, update docs/decisions, and pass `scripts/check-all.sh`.
+- [x] M2.1 Intra-file declaration-boundary recovery in `skeleton.rs`, `parser.rs`, `data_file.rs`, and `interface_file.rs` (one mistake = one error; explicit stop-early cases recorded in `docs/ROUND15_FINDINGS.md` and `D206`).
+- [x] M2.2 Intra-file semantic/codegen error collection across `project_loader.rs`, `codegen.rs`, `codegen/system.rs`, and `codegen/component.rs` so multiple independent header/field/signature/body errors in one file surface in a single pass of `mint check` and `mint lsp` without false `MINT0320` cascades on partially-parsed classes (`D206`).
+- [x] M2.3 Ensure the `type-checking-paused` notice anchors on the first non-empty line (never hidden on a blank line 1), explicitly states that Luau type checking is paused and why (`[CODE] MESSAGE`), and attaches `relatedInformation` links when supported by the client.
+- [x] M2.4 Un-ignore `obs2_*`, add multi-error LSP + `mint check --message-format json` tests (`m2_single_file_mixed_*`, `m2_semantic_only_*`, `m2_struct_and_interface_*`, `m2_lsp_paused_notice_*`), record `D206` in `docs/DECISIONS.md`, and pass `scripts/check-all.sh`.
 
 ## R15 M3 Mint-native diagnostics, routed Luau diagnostics, and `luauDiagnostics` setting
 - [ ] M3.1 Fast Mint-native checks on unsaved text without a build for what Mint knows with certainty (`definite`/`probable`/`possible`), recording implemented vs left-out candidates in `docs/DECISIONS.md`.

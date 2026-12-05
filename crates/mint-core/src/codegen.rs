@@ -1639,6 +1639,7 @@ pub fn compile_project(
             "remove override or extend a class with this method",
         ));
     }
+    let mut function_errors = Diagnostics::default();
     for (field, metadata) in class
         .fields
         .iter()
@@ -1646,7 +1647,7 @@ pub fn compile_project(
         .filter(|(_, f)| f.ready)
     {
         if metadata.is_static || field.initializer.is_none() {
-            return Err(err(
+            function_errors.extend(err(
                 path,
                 source,
                 Span::new(source, field.range.start, field.range.end),
@@ -1693,7 +1694,7 @@ pub fn compile_project(
                         reference.location.line.saturating_sub(init.line).max(1),
                         reference.location.column,
                     );
-                    return Err(err(
+                    function_errors.extend(err(
                         path,
                         source,
                         span,
@@ -1714,7 +1715,7 @@ pub fn compile_project(
                 && triple[1].text == "."
                 && ready_names.iter().any(|name| name == triple[2].text)
             {
-                return Err(err(
+                function_errors.extend(err(
                     path,
                     source,
                     Span::new(
@@ -1737,7 +1738,7 @@ pub fn compile_project(
                 .iter()
                 .any(|f| matches!(f.name.as_str(), "_ready" | "_destroy")))
     {
-        return Err(err(
+        function_errors.extend(err(
             path,
             source,
             Span::new(source, 0, 0),
@@ -1762,7 +1763,7 @@ pub fn compile_project(
                 .as_ref()
                 .is_some_and(|runtime| runtime.enums.iter().any(|(name, _)| name == ty.trim()))
         }) {
-            return Err(err(
+            function_errors.extend(err(
                 path,
                 source,
                 Span::line(source, field.line),
@@ -1772,33 +1773,34 @@ pub fn compile_project(
             ));
         }
     }
-    if let Some(field) = class.fields.iter().find(|field| {
-        matches!(
-            field.name.as_str(),
-            "new"
-                | "is"
-                | "cast"
-                | "Destroy"
-                | "HasTag"
-                | "AddTag"
-                | "RemoveTag"
-                | "maid"
-                | "__fields"
-                | "__ownedFields"
-                | "__implements"
-                | "__methods"
-                | "__parent"
-                | "__index"
-                | "__pool"
-                | "__mintGeneration"
-                | "__mintReadyThread"
-                | "__mintPluginDestroying"
-                | "__plugin_init"
-                | "__plugin_ready"
-                | "__plugin_destroy"
-        )
+    for field in class.fields.iter().filter(|field| {
+        !field.synthetic
+            && matches!(
+                field.name.as_str(),
+                "new"
+                    | "is"
+                    | "cast"
+                    | "Destroy"
+                    | "HasTag"
+                    | "AddTag"
+                    | "RemoveTag"
+                    | "maid"
+                    | "__fields"
+                    | "__ownedFields"
+                    | "__implements"
+                    | "__methods"
+                    | "__parent"
+                    | "__index"
+                    | "__pool"
+                    | "__mintGeneration"
+                    | "__mintReadyThread"
+                    | "__mintPluginDestroying"
+                    | "__plugin_init"
+                    | "__plugin_ready"
+                    | "__plugin_destroy"
+            )
     }) {
-        return Err(err(
+        function_errors.extend(err(
             path,
             source,
             Span::new(source, field.range.start, field.range.end),
@@ -1824,15 +1826,19 @@ pub fn compile_project(
                 .any(|owned| owned.name == field.name && owned.delegates.is_empty())
                 .then(|| "any".to_owned())
         });
-        let Some(ty) = ty else {
-            return Err(err(
-                path,
-                source,
-                Span::new(source, decl.range.start, decl.range.end),
-                "MINT0401",
-                format!("cannot infer type of '{}'", field.name),
-                "write an explicit type annotation",
-            ));
+        let ty = match ty {
+            Some(ty) => ty,
+            None => {
+                function_errors.extend(err(
+                    path,
+                    source,
+                    Span::new(source, decl.range.start, decl.range.end),
+                    "MINT0401",
+                    format!("cannot infer type of '{}'", field.name),
+                    "write an explicit type annotation",
+                ));
+                "any".to_owned()
+            }
         };
         types.push(ty);
     }
@@ -2051,7 +2057,7 @@ pub fn compile_project(
                 &[],
                 first_line.saturating_sub(1),
             ) {
-                return Err(Diagnostics(
+                function_errors.extend(Diagnostics(
                     errors
                         .into_iter()
                         .map(|d| {
@@ -2127,12 +2133,12 @@ pub fn compile_project(
         .filter(|m| matches!(m.kind, MethodKind::Private))
         .map(|m| m.name.clone())
         .collect::<Vec<_>>();
-    if let Some(method) = class
+    for method in class
         .functions
         .iter()
-        .find(|f| matches!(f.kind, MethodKind::Private) && file_locals.contains(&f.name))
+        .filter(|f| matches!(f.kind, MethodKind::Private) && file_locals.contains(&f.name))
     {
-        return Err(err(
+        function_errors.extend(err(
             path,
             source,
             Span::new(source, method.header.start, method.header.end),
@@ -2222,7 +2228,7 @@ pub fn compile_project(
             ..static_context
         };
         if !source[field.range.clone()].contains('\n') {
-            let text = if metadata.ready {
+            let text = if metadata.ready && field.initializer.is_some() {
                 let value = field
                     .initializer
                     .as_deref()
@@ -2234,7 +2240,13 @@ pub fn compile_project(
                     ..field_context
                 };
                 let resolved =
-                    resolve_expression(path, source, base, metadata.line, value, &context)?;
+                    match resolve_expression(path, source, base, metadata.line, value, &context) {
+                        Ok(r) => r,
+                        Err(e) => {
+                            function_errors.extend(e);
+                            "nil".to_owned()
+                        }
+                    };
                 format!(
                     "local function __ready_{}(self: {name}Internal) return {resolved} end",
                     field.name
@@ -2243,7 +2255,20 @@ pub fn compile_project(
                 let expression = if let Some(value) = field.initializer.as_deref() {
                     let range = &source[field.range.clone()];
                     let base = field.range.start + range.rfind(value).unwrap_or(0);
-                    resolve_expression(path, source, base, metadata.line, value, &field_context)?
+                    match resolve_expression(
+                        path,
+                        source,
+                        base,
+                        metadata.line,
+                        value,
+                        &field_context,
+                    ) {
+                        Ok(r) => r,
+                        Err(e) => {
+                            function_errors.extend(e);
+                            "nil".to_owned()
+                        }
+                    }
                 } else {
                     "nil".to_owned()
                 };
@@ -2290,14 +2315,20 @@ pub fn compile_project(
                         static_context: false,
                         ..field_context
                     };
-                    let resolved = resolve_expression(
+                    let resolved = match resolve_expression(
                         path,
                         source,
                         ir.start,
                         init_line,
                         &source[ir.clone()],
                         &context,
-                    )?;
+                    ) {
+                        Ok(r) => r,
+                        Err(e) => {
+                            function_errors.extend(e);
+                            "nil".to_owned()
+                        }
+                    };
                     let ret_annot = if has_type_alias {
                         format!(": {ty}")
                     } else {
@@ -2317,14 +2348,20 @@ pub fn compile_project(
             } else if metadata.is_static {
                 if let Some(ir) = field.init_range.clone() {
                     let init_line = Span::new(source, ir.start, ir.start).line;
-                    let resolved = resolve_expression(
+                    let resolved = match resolve_expression(
                         path,
                         source,
                         ir.start,
                         init_line,
                         &source[ir.clone()],
                         &field_context,
-                    )?;
+                    ) {
+                        Ok(r) => r,
+                        Err(e) => {
+                            function_errors.extend(e);
+                            "nil".to_owned()
+                        }
+                    };
                     b.advance_newlines(source, ir.start);
                     if has_type_alias {
                         let vname = format!("___sdef_{}", field.name);
@@ -2392,8 +2429,7 @@ pub fn compile_project(
     let mut epilogue_checks = String::new();
     // Each function is compiled by itself: an error in one says nothing
     // about the next, so all of them are reported (Round 7.1 M3). Nothing is
-    // generated when any function failed.
-    let mut function_errors = Diagnostics::default();
+    // generated when any field or function failed.
     for (function_index, f) in class.functions.iter().enumerate() {
         let outcome: Result<()> = (|| {
             if matches!(

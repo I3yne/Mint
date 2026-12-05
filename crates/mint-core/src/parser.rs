@@ -55,9 +55,9 @@ pub fn parse_header_with_plugins(
     default_side: Option<Side>,
     plugins: &crate::plugins::PluginSet,
 ) -> Result<Header> {
-    crate::memo::header(path, source, default_side, || {
-        parse_header_uncached(path, source, default_side, plugins)
-    })
+    let (header, errors) = parse_header_recovering(path, source, default_side, plugins)?;
+    errors.finish()?;
+    Ok(header)
 }
 
 /// One logical line of a header after `merge_blocks`. The block form keeps
@@ -314,12 +314,23 @@ fn record_declared_names(
     }
 }
 
+pub fn parse_header_recovering(
+    path: &Path,
+    source: &str,
+    default_side: Option<Side>,
+    plugins: &crate::plugins::PluginSet,
+) -> Result<(Header, Diagnostics)> {
+    crate::memo::header(path, source, default_side, plugins.plugins.len(), || {
+        parse_header_uncached(path, source, default_side, plugins)
+    })
+}
+
 fn parse_header_uncached(
     path: &Path,
     source: &str,
     default_side: Option<Side>,
     plugins: &crate::plugins::PluginSet,
-) -> Result<Header> {
+) -> Result<(Header, Diagnostics)> {
     let tokens = tokenize(path, source)?;
     let mut by_line: Vec<Vec<&Token<'_>>> = vec![];
     for token in &tokens {
@@ -456,27 +467,34 @@ fn parse_header_uncached(
                 .iter()
                 .any(|annotation| annotation == name)
             {
-                return Err(Diagnostic::error(
+                errors.push(Diagnostic::error(
                     "MINT0120",
                     path,
                     source,
                     line[1].span.clone(),
                     "duplicate class annotation",
                     "use each annotation once",
-                )
-                .into());
+                ));
+                continue;
             }
-            let (args, next) = crate::plugins::annotation_args(path, source, &line, 2, line.len())?;
+            let (args, next) =
+                match crate::plugins::annotation_args(path, source, &line, 2, line.len()) {
+                    Ok(ok) => ok,
+                    Err(err) => {
+                        errors.extend(err);
+                        continue;
+                    }
+                };
             if next != line.len() {
-                return Err(Diagnostic::error(
+                errors.push(Diagnostic::error(
                     "MINT0120",
                     path,
                     source,
                     line[next].span.clone(),
                     "unexpected tokens after class annotation",
                     "place class annotations on their own line",
-                )
-                .into());
+                ));
+                continue;
             }
             schema.annotations.push(name.to_owned());
             schema.annotation_args.insert(name.to_owned(), args);
@@ -749,12 +767,11 @@ fn parse_header_uncached(
             "add @server or @client, or set defaultSide = shared",
         ));
     }
-    errors.finish()?;
     // `schema` is the one the loop mutated; `header.schema` was a stale clone
     // until this point, so anything derived during the loop must be set here.
     schema.explicit_side = explicit_side;
     header.schema = schema;
-    Ok(header)
+    Ok((header, errors))
 }
 fn parse_name_list(tokens: &[&Token<'_>], allow_trailing_comma: bool) -> Option<Vec<String>> {
     let tokens = if allow_trailing_comma && tokens.last().is_some_and(|token| token.text == ",") {

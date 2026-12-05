@@ -146,7 +146,7 @@ Established by the lines immediately above in the same function (the value was j
 | `crates/mint-core/src/sides.rs` | `service_map` | generated side data | bundled-data |
 | `crates/mint-core/src/sides.rs` | `service_map` | services object | bundled-data |
 | `crates/mint-core/src/sides.rs` | `service_map` | sides array | bundled-data |
-| `crates/mint-core/src/skeleton.rs` | `parse_class_uncached` | event data | bundled-data |
+| `crates/mint-core/src/skeleton.rs` | `parse_class_recovering_uncached` | event data | bundled-data |
 | `crates/mint-core/src/skeleton.rs` | `text` | a logical line holds at least one token | token-line |
 | `crates/mint-core/src/storage.rs` | `persist` | manifest parent | path-prefix |
 | `crates/mint-core/src/storage.rs` | `persist` | manifest serializes | serialization |

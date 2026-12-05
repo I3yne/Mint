@@ -84,7 +84,18 @@ Automated M0 red-first tests added before any fix:
   - `Sem.mint` reports **only** line 2 (`MINT0401: cannot infer type for field 'a'`); line 3 (`MINT0401` for `'b'`) and lines 5–7 (`MINT0402` / `MINT0407`) are all hidden because `codegen::emit` returns `Err(Diagnostic)` on the first error.
   - Across distinct files (`ErrA.mint` + `ErrB.mint`), `build::load_sources` already reports one error per file (`2` diagnostics total), and when a file compiles cleanly, `luau-lsp` already reports multiple `Luau.TypeError` diagnostics in the same file (`3` diagnostics in `LuauMulti.mint`).
   - While any `.mint` file fails to compile, `mint lsp` cannot refresh `out/` for `luau-lsp`, so `luau-lsp` type errors on open files are replaced by `type-checking-paused` until Mint compilation succeeds (`D182`). That cross-stage dependency is architectural, which makes intra-file Mint error recovery in M2 essential so users fix all Mint errors in one pass instead of whack-a-mole.
-- **Red test:** `crates/mint-cli/tests/round15_red.rs::obs2_multiple_independent_declaration_and_semantic_errors_reported_together`
+- **M2 recovery boundaries & cases that deliberately still stop early (`D206`):**
+  - After M2 (`parse_header_recovering`, `skeleton::parse_class_recovering`, `data_file::parse_recovering`, `interface_file::parse_recovering`, `project_loader::local_class_semantic_errors`, and collect-all field/body passes in `codegen.rs`, `codegen/system.rs`, and `codegen/component.rs`), all independent header, declaration, field/signature semantic, and body errors in one file are reported in one pass while keeping one-mistake-one-error.
+  - Only **three provably unsafe cases** still stop further intra-file declaration scanning after reporting their diagnostic, because token or block boundaries past the error are ambiguous and continuing would emit cascading false errors:
+    1. **Lexer error (`lexer::tokenize`, `MINT0101`):** an unterminated string literal (`"`, `'`, `` ` ``, `[[...`) or unclosed `--[[` block comment consumes the remainder of the source buffer, so no reliable token stream exists after the opener.
+    2. **`func` / `on` / `local function` / `const function` missing its closing `end` (`block_end == None`):** without the matching `end`, Mint cannot distinguish statements inside the unclosed body from subsequent top-level member declarations without guessing indentation and cascading false `MINT0102` / `MINT0301` errors.
+    3. **Unclosed `(`, `{`, or `[` in a `struct` or `interface` member reaching `end` / EOF (`E03`):** when an unclosed delimiter swallows the file's closing `end`, scanning stops at `end`/EOF after reporting the single unclosed-delimiter error so a spurious `"missing end"` error is not added on top of the unclosed delimiter.
+- **Red & M2 regression tests:**
+  - `crates/mint-cli/tests/round15_red.rs::obs2_multiple_independent_declaration_and_semantic_errors_reported_together`
+  - `crates/mint-cli/tests/round15_red.rs::m2_single_file_mixed_header_declaration_semantic_and_body_errors`
+  - `crates/mint-cli/tests/round15_red.rs::m2_semantic_only_file_reports_all_field_and_body_errors_at_once`
+  - `crates/mint-cli/tests/round15_red.rs::m2_struct_and_interface_report_multiple_member_errors_at_once`
+  - `crates/mint-cli/tests/round15_red.rs::m2_lsp_paused_notice_is_visible_on_blank_line_one_and_explains_what_and_why`
 
 ---
 

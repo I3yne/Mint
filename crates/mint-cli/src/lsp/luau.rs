@@ -1214,14 +1214,37 @@ impl Server {
             .iter()
             .filter(|diagnostic| diagnostic.severity == mint_core::diagnostics::Severity::Error)
             .collect();
-        let (message, count) = if last.failed {
+        let (message, count, related_errors) = if last.failed {
             let Some(first) = errors.first() else {
                 return Vec::new();
             };
             let first_file = super::convert::file_of(first, root);
+            let related_errors: Vec<Value> = if self.client.related_information {
+                errors
+                    .iter()
+                    .take(5)
+                    .map(|diag| {
+                        let path = super::convert::file_of(diag, root);
+                        let line = diag.span.line.saturating_sub(1);
+                        let col = diag.span.column.saturating_sub(1) as u64;
+                        json!({
+                            "location": {
+                                "uri": text::path_to_uri(&path),
+                                "range": {
+                                    "start": text::position(line, col),
+                                    "end": text::position(line, col),
+                                },
+                            },
+                            "message": format!("[{}] {}", diag.code, diag.message),
+                        })
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             (
                 format!(
-                    "type checking is paused: Mint reports {} in this project (the first is at {}:{}), so there is no generated Luau for luau-lsp to check. Type errors are not shown for this file until the project compiles again.",
+                    "Luau type checking is paused: Mint reports {} in this project (the first is at {}:{}: [{}] {}), so there is no generated Luau for luau-lsp to check. Type errors are not shown for this file until the project compiles again.",
                     if errors.len() == 1 {
                         "1 error".to_owned()
                     } else {
@@ -1231,8 +1254,11 @@ impl Server {
                         first_file.strip_prefix(root).unwrap_or(&first_file)
                     ),
                     first.span.line,
+                    first.code,
+                    first.message,
                 ),
                 errors.len(),
+                related_errors,
             )
         } else if let Some(reason) = &proxy.blocked {
             // The reason as it was shown once, without its "Mint: " prefix.
@@ -1241,6 +1267,7 @@ impl Server {
             (
                 format!("{reason}{stop} Type errors are not shown for this file until then."),
                 0,
+                Vec::new(),
             )
         } else {
             return Vec::new();
@@ -1263,23 +1290,36 @@ impl Server {
             if covered {
                 continue;
             }
-            let first_line = text.lines().next().unwrap_or("");
-            notes.push((
-                document.path.clone(),
-                json!({
-                    "range": text::range(&text, 1, 1, first_line.chars().count(), self.encoding),
-                    "severity": 3,
-                    "code": PAUSED_CODE,
-                    "source": "mint",
-                    "message": message,
-                    "data": {
-                        "certainty": "definite",
-                        "applicability": "none",
-                        "causes": [],
-                        "errors": count,
-                    },
-                }),
-            ));
+            let (anchor_line, anchor_col, anchor_width) = text
+                .lines()
+                .enumerate()
+                .find(|(_, line)| !line.trim().is_empty())
+                .map(|(idx, line)| {
+                    let lead = line.chars().take_while(|c| c.is_whitespace()).count();
+                    let trimmed_len = line.trim_end().chars().count().saturating_sub(lead).max(1);
+                    (idx + 1, lead + 1, trimmed_len)
+                })
+                .unwrap_or_else(|| {
+                    let first_line = text.lines().next().unwrap_or("");
+                    (1, 1, first_line.chars().count())
+                });
+            let mut note = json!({
+                "range": text::range(&text, anchor_line, anchor_col, anchor_width, self.encoding),
+                "severity": 3,
+                "code": PAUSED_CODE,
+                "source": "mint",
+                "message": message,
+                "data": {
+                    "certainty": "definite",
+                    "applicability": "none",
+                    "causes": [],
+                    "errors": count,
+                },
+            });
+            if !related_errors.is_empty() {
+                note["relatedInformation"] = json!(related_errors);
+            }
+            notes.push((document.path.clone(), note));
         }
         notes
     }

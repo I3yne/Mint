@@ -118,7 +118,7 @@ Mint generates nothing while it reports an error anywhere in the project, so lua
 | The file | What is shown |
 |---|---|
 | Its text is the text of the last check that compiled | Its type errors, as luau-lsp reported them for that check. This also holds for a file opened only after the project broke. |
-| Its text has changed since then, or the project has not compiled once in this session | No type errors, and one information diagnostic on line 1 (`source` `mint`, code `type-checking-paused`): "type checking is paused: Mint reports N errors in this project (the first is at FILE:LINE) ...". |
+| Its text has changed since then, or the project has not compiled once in this session | No type errors, and one information diagnostic on the first non-empty line (line 1 when non-empty; `source` `mint`, code `type-checking-paused`): "Luau type checking is paused: Mint reports N errors in this project (the first is at FILE:LINE: [CODE] MESSAGE) ...", with `relatedInformation` links to the blocking errors when the editor supports them. |
 
 So a type error never goes missing without a word: a file shows either its type errors or the note. The note goes away at the first check that compiles. The same note, with the reason, is shown on a file that waits for `mint build` or for a Rojo sourcemap (see the next table).
 

@@ -71,7 +71,6 @@ end
 }
 
 #[test]
-#[ignore = "Round 15 M0 red test for Observation 2; un-ignored in M2"]
 fn obs2_multiple_independent_declaration_and_semantic_errors_reported_together() {
     let broken_syntax = "\
 className BrokenSyntax
@@ -111,10 +110,25 @@ var uninferredTwo
         syntax_lines.contains(&2) && syntax_lines.contains(&3) && syntax_lines.contains(&4),
         "all three independent declaration syntax errors in BrokenSyntax.mint must be reported at once, got lines {syntax_lines:?}: {diags:?}"
     );
+    let semantic_lines: Vec<u64> = diags
+        .iter()
+        .filter(|d| {
+            d["file"]
+                .as_str()
+                .is_some_and(|f| f.ends_with("BrokenSemantic.mint"))
+        })
+        .filter_map(|d| d["line"].as_u64())
+        .collect();
+    assert!(
+        semantic_lines.contains(&2) && semantic_lines.contains(&3),
+        "both independent semantic errors in BrokenSemantic.mint must be reported alongside BrokenSyntax.mint, got lines {semantic_lines:?}: {diags:?}"
+    );
 
     let mut client = Client::ready();
     let syntax_path = project.path("BrokenSyntax.mint");
+    let semantic_path = project.path("BrokenSemantic.mint");
     client.open(&syntax_path, broken_syntax);
+    client.open(&semantic_path, broken_semantic);
     client.settle();
     let lsp_lines: Vec<u64> = client
         .shown(&syntax_path)
@@ -126,6 +140,17 @@ var uninferredTwo
         lsp_lines.contains(&2) && lsp_lines.contains(&3) && lsp_lines.contains(&4),
         "mint lsp must publish all three declaration errors in BrokenSyntax.mint at once, got lines {lsp_lines:?}: {:?}",
         client.shown(&syntax_path)
+    );
+    let lsp_semantic_lines: Vec<u64> = client
+        .shown(&semantic_path)
+        .iter()
+        .filter(|d| d["code"] != "type-checking-paused")
+        .filter_map(|d| d["range"]["start"]["line"].as_u64().map(|l| l + 1))
+        .collect();
+    assert!(
+        lsp_semantic_lines.contains(&2) && lsp_semantic_lines.contains(&3),
+        "mint lsp must publish both semantic errors in BrokenSemantic.mint at once, got lines {lsp_semantic_lines:?}: {:?}",
+        client.shown(&semantic_path)
     );
     assert_eq!(client.shutdown(), 0);
 }
@@ -766,4 +791,262 @@ end
         "analyzer = none\n",
         &[("Comments.mint", src)],
     );
+}
+
+#[test]
+fn m2_single_file_mixed_header_declaration_semantic_and_body_errors() {
+    let mixed = "\
+pooled 0
+className MixedBroken
+var first =
+var second:
+var uninferredOne
+var uninferredTwo
+func BadSig(x:)
+    return
+end
+func BodyOne()
+    local a = = 1
+end
+func BodyTwo()
+    local b = (
+end
+";
+    let project = TempProject::new(
+        "r15-m2-mixed",
+        "analyzer = none\n",
+        &[("Mixed.mint", mixed)],
+    );
+    let (code, report) = mint_check_json(&project.0);
+    assert_eq!(code, Some(1));
+    let diags = report["diagnostics"].as_array().expect("diagnostics");
+    let lines: Vec<(u64, &str)> = diags
+        .iter()
+        .filter_map(|d| Some((d["line"].as_u64()?, d["code"].as_str()?)))
+        .collect();
+    for expected in [
+        (1u64, "MINT0101"),
+        (3, "MINT0101"),
+        (4, "MINT0101"),
+        (5, "MINT0401"),
+        (6, "MINT0401"),
+        (7, "MINT0101"),
+        (11, "MINT0301"),
+        (14, "MINT0301"),
+    ] {
+        assert!(
+            lines.contains(&expected),
+            "expected {expected:?} in single-pass report, got {lines:?}"
+        );
+    }
+    assert_eq!(
+        lines.len(),
+        8,
+        "must emit exactly the 8 independent errors with zero cascades, got {lines:?}"
+    );
+
+    let mut client = Client::ready();
+    let path = project.path("Mixed.mint");
+    client.open(&path, mixed);
+    client.settle();
+    let lsp_lines: Vec<u64> = client
+        .shown(&path)
+        .iter()
+        .filter(|d| d["code"] != "type-checking-paused")
+        .filter_map(|d| d["range"]["start"]["line"].as_u64().map(|l| l + 1))
+        .collect();
+    for line in [1u64, 3, 4, 5, 6, 7, 11, 14] {
+        assert!(
+            lsp_lines.contains(&line),
+            "mint lsp must show error on line {line}, got {lsp_lines:?}: {:?}",
+            client.shown(&path)
+        );
+    }
+    assert_eq!(client.shutdown(), 0);
+}
+
+#[test]
+fn m2_semantic_only_file_reports_all_field_and_body_errors_at_once() {
+    let class_src = "\
+className SemanticAll
+var first
+var second
+reactive var badReactive: { x: number } = { x = 1 }
+static var badInit: number = MissingValue
+func One()
+    FirstMissing()
+end
+func Two()
+    SecondMissing()
+end
+";
+    let sys_src = "\
+extends System
+className SysAll
+var sysOne
+var sysTwo
+";
+    let project = TempProject::new(
+        "r15-m2-semantic",
+        "analyzer = none\n",
+        &[("SemanticAll.mint", class_src), ("SysAll.mint", sys_src)],
+    );
+    let (code, report) = mint_check_json(&project.0);
+    assert_eq!(code, Some(1));
+    let diags = report["diagnostics"].as_array().expect("diagnostics");
+    let class_lines: Vec<(u64, &str)> = diags
+        .iter()
+        .filter(|d| {
+            d["file"]
+                .as_str()
+                .is_some_and(|f| f.ends_with("SemanticAll.mint"))
+        })
+        .filter_map(|d| Some((d["line"].as_u64()?, d["code"].as_str()?)))
+        .collect();
+    for expected in [
+        (2u64, "MINT0401"),
+        (3, "MINT0401"),
+        (4, "MINT0721"),
+        (5, "MINT0320"),
+        (7, "MINT0320"),
+        (10, "MINT0320"),
+    ] {
+        assert!(
+            class_lines.contains(&expected),
+            "SemanticAll.mint missing {expected:?}, got {class_lines:?}"
+        );
+    }
+    let sys_lines: Vec<(u64, &str)> = diags
+        .iter()
+        .filter(|d| {
+            d["file"]
+                .as_str()
+                .is_some_and(|f| f.ends_with("SysAll.mint"))
+        })
+        .filter_map(|d| Some((d["line"].as_u64()?, d["code"].as_str()?)))
+        .collect();
+    assert_eq!(sys_lines, vec![(3, "MINT0401"), (4, "MINT0401")]);
+}
+
+#[test]
+fn m2_struct_and_interface_report_multiple_member_errors_at_once() {
+    let bad_struct = "\
+struct BadData
+    first: = 1
+    second = 1
+end
+";
+    let bad_iface = "\
+interface BadContract
+    func One(a:)
+    func Two(b)
+end
+";
+    let project = TempProject::new(
+        "r15-m2-data-iface",
+        "analyzer = none\n",
+        &[
+            ("BadData.mint", bad_struct),
+            ("BadContract.mint", bad_iface),
+        ],
+    );
+    let (code, report) = mint_check_json(&project.0);
+    assert_eq!(code, Some(1));
+    let diags = report["diagnostics"].as_array().expect("diagnostics");
+    let struct_lines: Vec<u64> = diags
+        .iter()
+        .filter(|d| {
+            d["file"]
+                .as_str()
+                .is_some_and(|f| f.ends_with("BadData.mint"))
+        })
+        .filter_map(|d| d["line"].as_u64())
+        .collect();
+    assert_eq!(struct_lines, vec![2, 3], "{diags:?}");
+    let iface_lines: Vec<u64> = diags
+        .iter()
+        .filter(|d| {
+            d["file"]
+                .as_str()
+                .is_some_and(|f| f.ends_with("BadContract.mint"))
+        })
+        .filter_map(|d| d["line"].as_u64())
+        .collect();
+    assert_eq!(iface_lines, vec![2, 3], "{diags:?}");
+}
+
+#[test]
+fn m2_lsp_paused_notice_is_visible_on_blank_line_one_and_explains_what_and_why() {
+    let fake = support::fake_luau_lsp();
+    let initial = "\nclassName PausedDemo\nvar hp: number = 100\nfunc Check()\n    local TypeErrorHere = self.hp\nend\n";
+    let broken =
+        "\nclassName PausedDemo\nvar hp:\nfunc Check()\n    local TypeErrorHere = self.hp\nend\n";
+    let project = TempProject::new(
+        "r15-m2-paused",
+        &format!("analyzer = {}\n", fake.display()),
+        &[("PausedDemo.mint", initial)],
+    );
+    support::build(&project.0);
+    let mut client = Client::start();
+    client.initialize(
+        json!({"textDocument": {"publishDiagnostics": {"relatedInformation": true}}}),
+        json!({"debounceMs": 20, "rojo": fake.display().to_string()}),
+    );
+    let path = project.path("PausedDemo.mint");
+    client.open(&path, initial);
+    client.settle();
+    assert!(
+        client
+            .shown(&path)
+            .iter()
+            .any(|d| d["source"] == "luau-lsp"),
+        "fake luau-lsp type error should show before break: {:?}",
+        client.shown(&path)
+    );
+
+    client.change(&path, 2, broken);
+    client.settle();
+    let shown = client.shown(&path);
+    let paused = shown
+        .iter()
+        .find(|d| d["code"] == "type-checking-paused")
+        .unwrap_or_else(|| panic!("expected type-checking-paused diagnostic, got {shown:?}"));
+    let start_char = paused["range"]["start"]["character"].as_u64().unwrap();
+    let end_char = paused["range"]["end"]["character"].as_u64().unwrap();
+    assert!(
+        end_char > start_char,
+        "paused notice must span non-empty text even when line 1 is blank, got {paused:#}"
+    );
+    let msg = paused["message"].as_str().unwrap();
+    assert!(
+        msg.contains("type checking is paused")
+            && msg.contains("luau-lsp")
+            && msg.contains("MINT0101"),
+        "paused notice must state what is paused and why (including blocking code): {msg}"
+    );
+    let related = paused["relatedInformation"]
+        .as_array()
+        .expect("relatedInformation linking to blocking Mint errors");
+    assert!(
+        !related.is_empty(),
+        "expected relatedInformation on {paused:#}"
+    );
+
+    client.change(&path, 3, initial);
+    client.settle();
+    assert!(
+        !client
+            .shown(&path)
+            .iter()
+            .any(|d| d["code"] == "type-checking-paused"),
+        "paused notice clears once compile error is fixed"
+    );
+    assert!(
+        client
+            .shown(&path)
+            .iter()
+            .any(|d| d["source"] == "luau-lsp"),
+        "luau-lsp type error returns once compile error is fixed"
+    );
+    assert_eq!(client.shutdown(), 0);
 }
