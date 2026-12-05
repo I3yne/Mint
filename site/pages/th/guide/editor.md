@@ -1,6 +1,6 @@
 ---
 translationOf: guide/editor.md
-sourceHash: 675a63a1bfbde3ed
+sourceHash: 6cfbcc34474c4289
 reviewed: false
 ---
 
@@ -18,10 +18,10 @@ Mint มี language server คือ `mint lsp` ซึ่งใช้ได้�
 | ไปยังนิยาม: class และสมาชิก ข้ามไฟล์ | Mint |
 | ไปยังนิยาม: ตัวแปร local และพารามิเตอร์ | luau-lsp ผ่าน Mint |
 | โครงร่าง (outline) ของไฟล์ | Mint |
-| completion ของ annotation คำสงวน และชื่อหลัง `extends`, `use`, `on` และคำทำนองเดียวกัน | Mint |
+| completion ของ annotation คำสงวน ชื่อ type (`var a: `, พารามิเตอร์/ค่าที่คืน, `type Name = `, `local b: `) และชื่อหลัง `extends`, `use`, `on` และคำทำนองเดียวกัน | Mint |
 | completion ภายในเนื้อหาของฟังก์ชัน: สมาชิก ตัวแปร local และ global | luau-lsp ผ่าน Mint |
 | signature help และ inlay hint | luau-lsp ผ่าน Mint |
-| completion ของ type, rename, references, การจัดรูปแบบ และ code action | ยังไม่ได้ทำ |
+| rename, references, การจัดรูปแบบ และ code action | ยังไม่ได้ทำ |
 
 [ข้อมูลอ้างอิงของ language server](../reference/lsp) มีรายละเอียดและตัวเลือก
 

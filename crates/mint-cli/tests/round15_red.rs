@@ -156,7 +156,6 @@ var uninferredTwo
 }
 
 #[test]
-#[ignore = "Round 15 M0 red test for Observation 3; un-ignored in M6"]
 fn obs3_completion_offers_types_and_top_level_luau_constructs() {
     let enemy = "className Enemy\nvar hp: number = 50\n";
     let fighter = "\
@@ -1703,4 +1702,371 @@ fn m5_atomic_sourcemap_write_preserves_valid_sourcemap_and_never_emits_popup() {
         !stderr.contains("Failed to load") && !stderr.contains("Studio Plugin"),
         "mint lsp stderr must not contain child sourcemap failure either: {stderr}"
     );
+}
+
+#[test]
+fn m6_top_level_luau_keywords_and_type_aliases_offer_valid_items_without_duplicates() {
+    let fake = support::fake_luau_lsp();
+    let enemy = "className Enemy\nvar hp: number = 50\n";
+    let state = "enum State\n    Idle\n    Active\nend\n";
+    let secret = "@server\nclassName SecretServer\nvar key: string = \"k\"\n";
+    let hero = "className Hero\ntype Earlier = Vector3\nvar hp: number = 100\n";
+    let project = TempProject::new(
+        "r15-m6-top",
+        &format!("plugins = replication\nanalyzer = {}\n", fake.display()),
+        &[
+            ("shared/Enemy.mint", enemy),
+            ("shared/State.mint", state),
+            ("server/SecretServer.mint", secret),
+            ("shared/Hero.mint", hero),
+        ],
+    );
+    support::build(&project.0);
+    let log = project.0.join("fake.log");
+    let log_str = log.display().to_string();
+
+    let mut client = Client::start_with(&[("FAKE_LUAU_LOG", log_str.as_str())]);
+    let init = client.initialize(
+        json!({}),
+        json!({
+            "debounceMs": 20,
+            "rojo": fake.display().to_string(),
+        }),
+    );
+    assert_eq!(
+        init["capabilities"]["completionProvider"]["triggerCharacters"],
+        json!(["@", ".", ":"])
+    );
+
+    let hero_path = project.path("shared/Hero.mint");
+    client.open(&hero_path, hero);
+    client.settle();
+
+    let mut version = 1i64;
+    let mut ask_at = |text_with_bar: &str| -> Value {
+        let at = text_with_bar.find('|').expect("cursor marker");
+        let clean = format!("{}{}", &text_with_bar[..at], &text_with_bar[at + 1..]);
+        let line0 = text_with_bar[..at].matches('\n').count() as u64;
+        let char0 = text_with_bar[..at]
+            .rsplit('\n')
+            .next()
+            .unwrap_or("")
+            .chars()
+            .count() as u64;
+        version += 1;
+        client.change(&hero_path, version, &clean);
+        client.result(
+            "textDocument/completion",
+            json!({
+                "textDocument": {"uri": support::uri(&hero_path)},
+                "position": {"line": line0, "character": char0},
+                "context": {"triggerKind": 1},
+            }),
+        )
+    };
+    let labels_of = |res: &Value| -> Vec<String> {
+        res["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| i["label"].as_str().map(str::to_owned))
+            .collect()
+    };
+
+    // 1. Top-level member position offers `type` and `export`, inserting only the word.
+    let top = ask_at("className Hero\ntype Earlier = Vector3\n|\n");
+    let top_labels = labels_of(&top);
+    assert!(
+        top_labels.contains(&"type".to_owned()) && top_labels.contains(&"export".to_owned()),
+        "top-level member line must offer `type` and `export`, got {top_labels:?}"
+    );
+    for kw in ["type", "export"] {
+        let item = top["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["label"] == kw)
+            .unwrap();
+        assert_eq!(item["textEdit"]["newText"], kw);
+    }
+
+    // 2. After `export `, only `type` is offered; under `@ready\n`, neither `type` nor `export` fits.
+    let after_export = labels_of(&ask_at("className Hero\nexport |\n"));
+    assert_eq!(after_export, vec!["type".to_owned()]);
+    let under_ready = labels_of(&ask_at("className Hero\n@ready\n|\n"));
+    assert!(
+        !under_ready.contains(&"type".to_owned()) && !under_ready.contains(&"export".to_owned()),
+        "annotations cannot precede `type` or `export`: {under_ready:?}"
+    );
+
+    // 3. `type Grid = |` and `export type Entry = |`: Mint types, Luau built-ins,
+    //    verified Roblox types, and file-local aliases, with no duplicates and no self-alias.
+    for text in [
+        "className Hero\ntype Earlier = Vector3\ntype Grid = |\n",
+        "className Hero\ntype Earlier = Vector3\nexport type Grid = |\n",
+    ] {
+        let res = ask_at(text);
+        let items = res["items"].as_array().expect("items array");
+        let found = labels_of(&res);
+        let unique: std::collections::BTreeSet<&str> = found.iter().map(String::as_str).collect();
+        assert_eq!(
+            found.len(),
+            unique.len(),
+            "completion list must contain no duplicate labels"
+        );
+        for expected in [
+            "number",
+            "string",
+            "boolean",
+            "buffer",
+            "vector",
+            "Enemy",
+            "State",
+            "Hero",
+            "Earlier",
+            "Vector3",
+            "CFrame",
+            "Instance",
+            "Part",
+            "Player",
+            "RBXScriptSignal",
+        ] {
+            assert!(
+                found.iter().any(|l| l == expected),
+                "expected `{expected}` in `{text}`, got {} items",
+                found.len()
+            );
+        }
+        for forbidden in ["Grid", "SecretServer", "table", "UIBlur", "Color3?"] {
+            assert!(
+                !found.iter().any(|l| l == forbidden),
+                "`{forbidden}` must not be offered in `{text}`"
+            );
+        }
+        for item in items {
+            assert_eq!(
+                item["textEdit"]["newText"], item["label"],
+                "inserted text must be only the bare name: {item}"
+            );
+        }
+    }
+
+    // 4. Duplicate type alias name (`Earlier` is already declared) offers nothing.
+    let dup_alias = labels_of(&ask_at(
+        "className Hero\ntype Earlier = Vector3\ntype Earlier = |\n",
+    ));
+    assert!(
+        dup_alias.is_empty(),
+        "redeclaring an existing type alias must offer nothing, got {dup_alias:?}"
+    );
+
+    // Top-level completion must never spawn a second (body) luau-lsp process.
+    let entries = support::fake_log(&log);
+    let init_count = entries
+        .iter()
+        .filter(|e| e["method"] == "initialize")
+        .count();
+    assert_eq!(
+        init_count, 1,
+        "top-level and type completion must not start the second body luau-lsp process"
+    );
+    assert_eq!(client.shutdown(), 0);
+}
+
+#[test]
+fn m6_type_annotations_across_fields_params_returns_wires_and_locals() {
+    let fake = support::fake_luau_lsp();
+    let state = "enum State\n    Idle\n    Active\nend\n";
+    let base = "className Base\nfunc Act(count: number): boolean\n    return count > 0\nend\n";
+    let comp = "extends Component\nclassName Armor\nrequires var hp: number\n";
+    let srv = "\
+@server
+@replicated
+className Boss
+extends Base
+var hp: number = 100
+signal Hit(amount: number)
+func Fight()
+    local cur = hp
+end
+";
+    let project = TempProject::new(
+        "r15-m6-types",
+        &format!("plugins = replication\nanalyzer = {}\n", fake.display()),
+        &[
+            ("shared/State.mint", state),
+            ("shared/Base.mint", base),
+            ("shared/Armor.mint", comp),
+            ("server/Boss.mint", srv),
+        ],
+    );
+    support::build(&project.0);
+
+    let mut client = Client::start_with(&[]);
+    client.initialize(
+        json!({}),
+        json!({
+            "debounceMs": 20,
+            "rojo": fake.display().to_string(),
+        }),
+    );
+    let boss_path = project.path("server/Boss.mint");
+    let comp_path = project.path("shared/Armor.mint");
+    client.open(&boss_path, srv);
+    client.open(&comp_path, comp);
+    client.settle();
+
+    let mut version = 1i64;
+    let ask_in = |client: &mut Client,
+                  path: &std::path::Path,
+                  ver: &mut i64,
+                  text_with_bar: &str|
+     -> Vec<String> {
+        let at = text_with_bar.rfind('|').expect("cursor marker");
+        let clean = format!("{}{}", &text_with_bar[..at], &text_with_bar[at + 1..]);
+        let line0 = text_with_bar[..at].matches('\n').count() as u64;
+        let char0 = text_with_bar[..at]
+            .rsplit('\n')
+            .next()
+            .unwrap_or("")
+            .chars()
+            .count() as u64;
+        *ver += 1;
+        client.change(path, *ver, &clean);
+        let res = client.result(
+            "textDocument/completion",
+            json!({
+                "textDocument": {"uri": support::uri(path)},
+                "position": {"line": line0, "character": char0},
+                "context": {"triggerKind": 1},
+            }),
+        );
+        res["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| i["label"].as_str().map(str::to_owned))
+            .collect()
+    };
+
+    // Field, mid-line field before `=`, parameter before `)`, parameter before `,`,
+    // second parameter, return type, signal parameter, handler parameter, local type.
+    for probe in [
+        "@server\nclassName Boss\nvar target: |\n",
+        "@server\nclassName Boss\nprivate static var target: |\n",
+        "@server\nclassName Boss\nvar target: | = nil\n",
+        "@server\nclassName Boss\nfunc Aim(target: |)\nend\n",
+        "@server\nclassName Boss\nfunc Aim(target: |, speed: number)\nend\n",
+        "@server\nclassName Boss\nfunc Aim(target: Vector3, speed: |)\nend\n",
+        "@server\nclassName Boss\nfunc Aim(target: Vector3): |\nend\n",
+        "@server\nclassName Boss\nextends Base\noverride func Act(count: number): |\nend\n",
+        "@server\nclassName Boss\nsignal Damaged(source: |)\n",
+        "@server\nclassName Boss\nsignal Hit(amount: number)\non Hit(amount: |)\nend\n",
+        "@server\nclassName Boss\nlocal cache: |\n",
+        "@server\nclassName Boss\nfunc Fight()\n    local cache: |\nend\n",
+    ] {
+        let found = ask_in(&mut client, &boss_path, &mut version, probe);
+        assert!(
+            found.contains(&"number".to_owned())
+                && found.contains(&"Base".to_owned())
+                && found.contains(&"Vector3".to_owned()),
+            "expected types for `{probe}`, got {found:?}"
+        );
+    }
+
+    // Union continuation excludes already-listed union members so duplicates are not offered.
+    let union_types = ask_in(
+        &mut client,
+        &boss_path,
+        &mut version,
+        "@server\nclassName Boss\nvar target: Base | |\n",
+    );
+    assert!(
+        union_types.contains(&"Vector3".to_owned()) && !union_types.contains(&"Base".to_owned()),
+        "union continuation must offer types without repeating `Base`, got {union_types:?}"
+    );
+
+    // Duplicate field name or duplicate parameter name offers nothing.
+    assert!(
+        ask_in(
+            &mut client,
+            &boss_path,
+            &mut version,
+            "@server\nclassName Boss\nvar hp: number = 100\nvar hp: |\n",
+        )
+        .is_empty(),
+        "duplicate field name must offer nothing"
+    );
+    assert!(
+        ask_in(
+            &mut client,
+            &boss_path,
+            &mut version,
+            "@server\nclassName Boss\nfunc Aim(x: number, x: |)\nend\n",
+        )
+        .is_empty(),
+        "duplicate parameter name must offer nothing"
+    );
+
+    // `@replicated var` and `@remote static func` offer only wire-valid types (and `Player` first on server).
+    let rep_types = ask_in(
+        &mut client,
+        &boss_path,
+        &mut version,
+        "@server\n@replicated\nclassName Boss\n@replicated var shield: |\n",
+    );
+    assert!(
+        rep_types.contains(&"number".to_owned())
+            && rep_types.contains(&"Vector3".to_owned())
+            && rep_types.contains(&"State".to_owned())
+            && !rep_types.contains(&"Base".to_owned())
+            && !rep_types.contains(&"Part".to_owned()),
+        "`@replicated var` must offer only wire-serializable types, got {rep_types:?}"
+    );
+    let remote_first = ask_in(
+        &mut client,
+        &boss_path,
+        &mut version,
+        "@server\nclassName Boss\n@remote\nstatic func Attack(player: |)\nend\n",
+    );
+    assert_eq!(remote_first, vec!["Player".to_owned()]);
+    let remote_second = ask_in(
+        &mut client,
+        &boss_path,
+        &mut version,
+        "@server\nclassName Boss\n@remote\nstatic func Attack(player: Player, kind: |)\nend\n",
+    );
+    assert!(
+        remote_second.contains(&"State".to_owned())
+            && remote_second.contains(&"string".to_owned())
+            && !remote_second.contains(&"Part".to_owned()),
+        "`@remote` payload parameter must offer only wire-serializable types, got {remote_second:?}"
+    );
+
+    // Component `requires var` and `requires func` offer types too.
+    for comp_probe in [
+        "extends Component\nclassName Armor\nrequires var shield: |\n",
+        "extends Component\nclassName Armor\nrequires func Block(power: |): boolean\n",
+        "extends Component\nclassName Armor\nrequires func Block(power: number): |\n",
+    ] {
+        let found = ask_in(&mut client, &comp_path, &mut version, comp_probe);
+        assert!(
+            found.contains(&"number".to_owned()) && found.contains(&"Base".to_owned()),
+            "expected types in Component `{comp_probe}`, got {found:?}"
+        );
+    }
+
+    // Ordinary completion inside function bodies still works unchanged.
+    let body_items = ask_in(
+        &mut client,
+        &boss_path,
+        &mut version,
+        "@server\nclassName Boss\nvar hp: number = 100\nfunc Fight()\n    |\nend\n",
+    );
+    assert!(
+        body_items.contains(&"local".to_owned()) && body_items.contains(&"hp".to_owned()),
+        "ordinary completion inside function bodies must remain intact, got {body_items:?}"
+    );
+
+    assert_eq!(client.shutdown(), 0);
 }

@@ -2992,9 +2992,9 @@ Verification: `cargo test -p mint-core --lib complete` (14 tests: one-name form 
 - [x] M5.3 Pass `scripts/check-all.sh`.
 
 ## R15 M6 Completion outside functions
-- [ ] M6.1 Type-annotation completion after `var name:`, parameter/return types, and `type`/`export type` declarations (Mint classes, Luau built-in types, and Roblox classes from the repo's API dump where available), plus `type`/`export` and relevant top-level keywords.
-- [ ] M6.2 Ensure every offered item is compiler-valid in that position, never duplicates already-declared names where invalid, and inserts only the name; extend `complete_properties.rs` and `lsp_completion.rs` (with stand-in `luau-lsp`) and un-ignore `round15_red::obs3_*`.
-- [ ] M6.3 Document new completion contexts, update Thai mirrors if hand-written `site/` pages change, and pass `scripts/check-all.sh`.
+- [x] M6.1 Type-annotation completion after `var name:`, `requires var name:`, parameter/return types (including mid-line before `)`/`,`), `type`/`export type` declarations, body `local name:`, and flat `A | ` unions (`ItemKind::Type` mapped to `TYPE_PARAMETER`), offering Luau built-ins (`10`), file-local `type` aliases, visible Mint project types, wire-serializable types on `@replicated`/`@remote` (`Player` first on server remotes), and `907` bare Roblox types deterministically generated in `data/roblox-types.json` by intersecting `spikes/roblox/API-Dump.json` with `spikes/analyze/globalTypes.d.luau` (`D210`).
+- [x] M6.2 Verified every offered item compiles in place across `49` line beginnings and `5,715` compiled projects (`complete_properties.rs`, `0` failures), suppressed body-probe triggers on `local`/`const`/`for` header lines (`complete/probe.rs`), never offered duplicate/colliding declarations, inserted only bare names, and passed `round15_red::{obs3_*,m6_*}` + `lsp_completion.rs` with zero changes to `mint lsp` start-up.
+- [x] M6.3 Documented new completion contexts and bare-type scope in `docs/LSP.md`, `docs/ZED.md` (with owner check `R15-07`), and `site/pages/guide/editor.md` (+ Thai mirror `site/pages/th/guide/editor.md`, `reviewed: false`), and passed `scripts/check-all.sh`.
 
 ## R15 M7 Direction document (`docs/LSP_DIRECTION.md`)
 - [ ] M7.1 Write concise, evidence-backed `docs/LSP_DIRECTION.md` comparing (a) continuing as before, (b) Mint-native checks + routed `luau-lsp`, and (c) a Mint-owned Luau type checker, stating what Round 15 did, what remains, and what could not be measured.

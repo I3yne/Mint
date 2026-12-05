@@ -51,6 +51,8 @@ pub enum ItemKind {
     Struct,
     /// An alias of `mint-packages.json`, after `package`.
     Package,
+    /// A Luau built-in type, Roblox API type, or file-local `type` alias.
+    Type,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -192,6 +194,12 @@ struct Summary<'a> {
     /// again: the compiler rejects a duplicate.
     service_names: BTreeSet<String>,
     package_names: BTreeSet<String>,
+    /// Names declared with `type Name ...` or `export type Name ...` at top level.
+    type_aliases: BTreeSet<String>,
+    /// Those of `type_aliases` that require no type arguments (`type Name = ...`).
+    bare_type_aliases: BTreeSet<String>,
+    /// Declared `(field, type)` pairs when `kind == FileKind::Struct`.
+    struct_fields: Vec<(String, Option<String>)>,
     words: HashSet<&'a str>,
     lines: Vec<LineState>,
     /// Lines that are not blank.
@@ -210,6 +218,9 @@ impl Summary<'_> {
     /// change signal of each reactive field.
     fn own_members(&self) -> BTreeSet<String> {
         let mut names = BTreeSet::new();
+        if self.annotations.iter().any(|name| name == "bind") {
+            names.insert("target".to_owned());
+        }
         for field in &self.schema.fields {
             names.insert(field.name.clone());
             if field.reactive {
@@ -360,6 +371,9 @@ fn summarise<'a>(
         ),
         service_names: BTreeSet::new(),
         package_names: BTreeSet::new(),
+        type_aliases: BTreeSet::new(),
+        bare_type_aliases: BTreeSet::new(),
+        struct_fields: vec![],
         words: words(text),
         lines: vec![],
         significant: 0,
@@ -419,6 +433,20 @@ fn summarise<'a>(
             continue;
         }
         if special || depth > 0 {
+            if special && summary.kind == FileKind::Struct && line != "end" {
+                if let Some((fname, ftail)) = line.split_once(':') {
+                    let fname = fname.trim();
+                    if valid_identifier(fname) {
+                        let ftype = ftail.split_once('=').map_or(ftail, |(ty, _)| ty).trim();
+                        summary.struct_fields.push((
+                            fname.to_owned(),
+                            (!ftype.is_empty()).then(|| ftype.to_owned()),
+                        ));
+                    }
+                } else if valid_identifier(line) {
+                    summary.struct_fields.push((line.to_owned(), None));
+                }
+            }
             summary.lines[index].class = LineClass::Body;
             depth = (depth + salvage::block_delta(line)).max(0);
             brackets = if depth == 0 {
@@ -604,6 +632,36 @@ fn summarise<'a>(
                 summary.requires.push(name);
             }
         }
+        let type_decl = rest
+            .strip_prefix("export")
+            .filter(|after| after.starts_with([' ', '\t']))
+            .map_or(rest, str::trim_start)
+            .strip_prefix("type")
+            .filter(|after| after.starts_with([' ', '\t']))
+            .map(str::trim_start);
+        if let Some(after_type) = type_decl {
+            let alias_name: String = after_type
+                .chars()
+                .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+                .collect();
+            if valid_identifier(&alias_name) {
+                let rem = after_type[alias_name.len()..].trim_start();
+                let bare = if rem.starts_with('=') {
+                    true
+                } else if let Some(inner) = rem
+                    .strip_prefix('<')
+                    .and_then(|s| s.split_once('>').map(|(params, _)| params))
+                {
+                    inner.split(',').all(|param| param.contains('='))
+                } else {
+                    false
+                };
+                summary.type_aliases.insert(alias_name.clone());
+                if bare {
+                    summary.bare_type_aliases.insert(alias_name);
+                }
+            }
+        }
         depth = (depth + salvage::block_delta(line)).max(0);
         brackets = if depth == 0 {
             0
@@ -617,6 +675,31 @@ fn summarise<'a>(
         (kind, _) => kind,
     };
     summary
+}
+
+const LUAU_BUILTIN_TYPES: [&str; 10] = [
+    "boolean", "number", "string", "any", "buffer", "never", "nil", "thread", "unknown", "vector",
+];
+const WIRE_BUILTIN_TYPES: [&str; 3] = ["boolean", "number", "string"];
+const WIRE_ROBLOX_TYPES: [&str; 4] = ["Vector2", "Vector3", "CFrame", "Color3"];
+
+/// Roblox Instance classes and DataTypes verified as bare types in both the
+/// repo's API dump and `@roblox` Luau definitions (`data/roblox-types.json`).
+fn roblox_types() -> &'static [String] {
+    static ROBLOX_TYPES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    ROBLOX_TYPES.get_or_init(|| {
+        let data: serde_json::Value =
+            serde_json::from_str(include_str!("../../../data/roblox-types.json"))
+                .unwrap_or(serde_json::Value::Null);
+        data["types"]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter_map(|entry| entry.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
 }
 
 struct Event {
@@ -1659,8 +1742,621 @@ impl World<'_> {
         if me.kind == FileKind::Component {
             push("requires", "a member the host must have");
         }
+        push("type", "a type alias");
+        push("export", "export a type alias");
         items
     }
+
+    fn is_wire_type(&self, text: &str, depth: usize) -> bool {
+        if depth > 4 {
+            return false;
+        }
+        let text = text.trim();
+        if let Some(inner) = text.strip_suffix('?') {
+            return self.is_wire_type(inner, depth + 1);
+        }
+        if let Some(inner) = text.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+            return self.is_wire_type(inner, depth + 1);
+        }
+        if WIRE_BUILTIN_TYPES.contains(&text) || WIRE_ROBLOX_TYPES.contains(&text) {
+            return true;
+        }
+        self.others.iter().any(|other| {
+            other.declared.as_deref() == Some(text)
+                && other.side == Side::Shared
+                && !self.leads_back(other)
+                && match other.kind {
+                    FileKind::Enum => true,
+                    FileKind::Struct => {
+                        !other.struct_fields.is_empty()
+                            && other.struct_fields.iter().all(|(_, fty)| {
+                                fty.as_deref()
+                                    .is_some_and(|t| self.is_wire_type(t, depth + 1))
+                            })
+                    }
+                    _ => false,
+                }
+        })
+    }
+
+    fn wire_type_items(&self) -> Vec<Item> {
+        let mut items = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut add = |items: &mut Vec<Item>, label: &str, kind: ItemKind, detail: String| {
+            if seen.insert(label.to_owned()) {
+                items.push(item(label, kind, detail));
+            }
+        };
+        for ty in WIRE_BUILTIN_TYPES {
+            add(&mut items, ty, ItemKind::Type, "Luau type".to_owned());
+        }
+        for other in &self.others {
+            let Some(name) = other.declared.as_deref() else {
+                continue;
+            };
+            if !self.is_wire_type(name, 0) {
+                continue;
+            }
+            let (kind, word) = match other.kind {
+                FileKind::Enum => (ItemKind::Enum, "enum"),
+                FileKind::Struct => (ItemKind::Struct, "struct"),
+                _ => continue,
+            };
+            add(
+                &mut items,
+                name,
+                kind,
+                format!("{word} ({})", other.side.as_str()),
+            );
+        }
+        for ty in WIRE_ROBLOX_TYPES {
+            add(&mut items, ty, ItemKind::Type, "Roblox type".to_owned());
+        }
+        items
+    }
+
+    fn type_items(&self, excluded: &BTreeSet<String>) -> Vec<Item> {
+        let me = &self.me;
+        let mut items = Vec::new();
+        let mut seen = excluded.clone();
+        let mut add = |items: &mut Vec<Item>, label: &str, kind: ItemKind, detail: String| {
+            if seen.insert(label.to_owned()) {
+                items.push(item(label, kind, detail));
+            }
+        };
+        for ty in LUAU_BUILTIN_TYPES {
+            add(&mut items, ty, ItemKind::Type, "Luau type".to_owned());
+        }
+        for alias in &me.bare_type_aliases {
+            add(&mut items, alias, ItemKind::Type, "type alias".to_owned());
+        }
+        for other in std::iter::once(me).chain(&self.others) {
+            let Some(name) = other.declared.as_deref() else {
+                continue;
+            };
+            let own = std::ptr::eq(other, me);
+            if !self.visible(other.side) || (!own && self.leads_back(other)) {
+                continue;
+            }
+            let (kind, word) = match other.kind {
+                FileKind::Class => (ItemKind::Class, "class"),
+                FileKind::System => (ItemKind::Class, "System"),
+                FileKind::Component => (ItemKind::Component, "component"),
+                FileKind::Interface => (ItemKind::Interface, "interface"),
+                FileKind::Enum => (ItemKind::Enum, "enum"),
+                FileKind::Struct => (ItemKind::Struct, "struct"),
+            };
+            add(
+                &mut items,
+                name,
+                kind,
+                format!("{word} ({})", other.side.as_str()),
+            );
+        }
+        for ty in roblox_types() {
+            add(&mut items, ty, ItemKind::Type, "Roblox type".to_owned());
+        }
+        items
+    }
+
+    fn is_known_type(&self, candidate: &str) -> bool {
+        LUAU_BUILTIN_TYPES.contains(&candidate)
+            || self.me.bare_type_aliases.contains(candidate)
+            || std::iter::once(&self.me).chain(&self.others).any(|other| {
+                let own = std::ptr::eq(other, &self.me);
+                other.declared.as_deref() == Some(candidate)
+                    && self.visible(other.side)
+                    && (own || !self.leads_back(other))
+            })
+            || roblox_types()
+                .binary_search_by(|probe| probe.as_str().cmp(candidate))
+                .is_ok()
+    }
+
+    fn union_prefix_names(&self, text: &str) -> Option<BTreeSet<String>> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Some(BTreeSet::new());
+        }
+        let without_bar = trimmed.strip_suffix('|')?;
+        if without_bar.ends_with('|') {
+            return None;
+        }
+        let mut seen = BTreeSet::new();
+        for branch in without_bar.split('|') {
+            let base = branch.trim().trim_end_matches('?').trim();
+            if !valid_identifier(base) || !self.is_known_type(base) || !seen.insert(base.to_owned())
+            {
+                return None;
+            }
+        }
+        Some(seen)
+    }
+
+    fn is_free_member_name(&self, name: &str) -> bool {
+        valid_identifier(name)
+            && !self.members_of(&self.me).contains(name)
+            && !self.me.requires.iter().any(|req| req == name)
+    }
+
+    fn local_type_items(&self, before: &str, suffix_code: &str) -> Option<Vec<Item>> {
+        if !(suffix_code.is_empty()
+            || (suffix_code.starts_with('=') && !suffix_code.starts_with("==")))
+        {
+            return None;
+        }
+        let rest = before
+            .strip_prefix("local")
+            .or_else(|| before.strip_prefix("const"))
+            .filter(|after| after.starts_with([' ', '\t']))?
+            .trim_start();
+        if rest.contains('=') {
+            return None;
+        }
+        let (var_name, rhs) = rest.split_once(':')?;
+        if rhs.starts_with(':') || !valid_identifier(var_name.trim()) {
+            return None;
+        }
+        let already = self.union_prefix_names(rhs)?;
+        Some(self.type_items(&already))
+    }
+
+    fn signature_type_items(
+        &self,
+        after_name: &str,
+        suffix_code: &str,
+        allow_return: bool,
+        remote: bool,
+    ) -> Option<Vec<Item>> {
+        let inside = after_name.strip_prefix('(')?;
+        // Walk `inside` tracking nested parentheses/braces/brackets/angles.
+        let mut depth_paren = 1i32;
+        let mut depth_other = 0i32;
+        let mut close_at = None;
+        for (idx, ch) in inside.char_indices() {
+            match ch {
+                '(' => depth_paren += 1,
+                ')' => {
+                    depth_paren -= 1;
+                    if depth_paren == 0 {
+                        close_at = Some(idx);
+                        break;
+                    }
+                }
+                '{' | '[' | '<' => depth_other += 1,
+                '}' | ']' | '>' => {
+                    depth_other -= 1;
+                    if depth_other < 0 {
+                        return None;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(close) = close_at {
+            // Cursor is after `)`: must be return-type position `): <ret_prefix>`.
+            if !allow_return || !suffix_code.is_empty() {
+                return None;
+            }
+            let params_str = inside[..close].trim();
+            let parsed_params = parse_completed_params(params_str)?;
+            let after_close = inside[close + 1..].trim_start();
+            let ret_prefix = after_close.strip_prefix(':')?;
+            if ret_prefix.starts_with(':') {
+                return None;
+            }
+            if remote {
+                if self.me.side == Side::Client {
+                    return None;
+                }
+                let first = parsed_params.first()?;
+                if first.0 != "player" || first.1.as_deref() != Some("Player") {
+                    return None;
+                }
+                if !parsed_params[1..]
+                    .iter()
+                    .all(|(_, ty)| ty.as_deref().is_some_and(|t| self.is_wire_type(t, 0)))
+                {
+                    return None;
+                }
+                if !ret_prefix.trim().is_empty() {
+                    return None;
+                }
+                return Some(self.wire_type_items());
+            }
+            let already = self.union_prefix_names(ret_prefix)?;
+            return Some(self.type_items(&already));
+        }
+
+        // Cursor is inside `(` before `)`: `suffix_code` may be empty or start with `)` or `,`.
+        if !(suffix_code.is_empty() || suffix_code.starts_with([')', ','])) {
+            return None;
+        }
+        let segments = split_top_level_commas(inside)?;
+        let (current, earlier) = segments.split_last()?;
+        let mut seen_names = BTreeSet::new();
+        let mut parsed_earlier = Vec::with_capacity(earlier.len());
+        for seg in earlier {
+            let (pname, pty) = parse_one_param(seg)?;
+            if pname == "self" || !seen_names.insert(pname.clone()) {
+                return None;
+            }
+            parsed_earlier.push((pname, pty));
+        }
+        if current.contains('=') {
+            return None;
+        }
+        let (cur_name, cur_rhs) = current.split_once(':')?;
+        let cur_name = cur_name.trim();
+        if cur_rhs.starts_with(':')
+            || !valid_identifier(cur_name)
+            || cur_name == "self"
+            || !seen_names.insert(cur_name.to_owned())
+        {
+            return None;
+        }
+        if let Some(after_comma) = suffix_code.strip_prefix(',') {
+            let tail_params = after_comma
+                .split_once(')')
+                .map_or(after_comma, |(before_close, _)| before_close);
+            for seg in split_top_level_commas(tail_params)? {
+                let seg = seg.trim();
+                if !seg.is_empty() {
+                    let (tname, _) = parse_one_param(seg)?;
+                    if tname == "self" || !seen_names.insert(tname) {
+                        return None;
+                    }
+                }
+            }
+        }
+        if remote {
+            if !cur_rhs.trim().is_empty() {
+                return None;
+            }
+            return match self.me.side {
+                Side::Server => {
+                    if parsed_earlier.is_empty() {
+                        (cur_name == "player")
+                            .then(|| vec![item("Player", ItemKind::Type, "Roblox type")])
+                    } else {
+                        let first = parsed_earlier.first()?;
+                        if first.0 != "player" || first.1.as_deref() != Some("Player") {
+                            return None;
+                        }
+                        if !parsed_earlier[1..]
+                            .iter()
+                            .all(|(_, ty)| ty.as_deref().is_some_and(|t| self.is_wire_type(t, 0)))
+                        {
+                            return None;
+                        }
+                        Some(self.wire_type_items())
+                    }
+                }
+                Side::Client => {
+                    if parsed_earlier.is_empty() && cur_name == "player" {
+                        return None;
+                    }
+                    if !parsed_earlier
+                        .iter()
+                        .all(|(_, ty)| ty.as_deref().is_some_and(|t| self.is_wire_type(t, 0)))
+                    {
+                        return None;
+                    }
+                    Some(self.wire_type_items())
+                }
+                Side::Shared => None,
+            };
+        }
+        let already = self.union_prefix_names(cur_rhs)?;
+        Some(self.type_items(&already))
+    }
+
+    fn member_type_or_luau_items(
+        &self,
+        state: &LineState,
+        before: &str,
+        glued: bool,
+        suffix_code: &str,
+    ) -> Option<Vec<Item>> {
+        if state.pending.is_empty() {
+            if suffix_code.is_empty() && !glued && before == "export" {
+                return Some(vec![item("type", ItemKind::Keyword, "a type alias")]);
+            }
+            if let Some(items) = self.local_type_items(before, suffix_code) {
+                return Some(items);
+            }
+            // `type Name = |` and `export type Name = |`
+            if suffix_code.is_empty() {
+                let after_type = before
+                    .strip_prefix("export")
+                    .filter(|rest| rest.starts_with([' ', '\t']))
+                    .map_or(before, str::trim_start)
+                    .strip_prefix("type")
+                    .filter(|rest| rest.starts_with([' ', '\t']))
+                    .map(str::trim_start);
+                if let Some(after_type) = after_type {
+                    let (lhs, rhs) = after_type.split_once('=')?;
+                    if rhs.starts_with('=') {
+                        return None;
+                    }
+                    let lhs = lhs.trim();
+                    let alias_name: String = lhs
+                        .chars()
+                        .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+                        .collect();
+                    let rem = lhs[alias_name.len()..].trim();
+                    let params_ok = rem.is_empty()
+                        || rem
+                            .strip_prefix('<')
+                            .and_then(|s| s.strip_suffix('>'))
+                            .is_some_and(|inner| {
+                                !inner.trim().is_empty()
+                                    && inner.split(',').all(|p| {
+                                        let p = p.split_once('=').map_or(p, |(n, _)| n).trim();
+                                        valid_identifier(p)
+                                    })
+                            });
+                    if !params_ok
+                        || !valid_identifier(&alias_name)
+                        || alias_name == self.me.name()
+                        || alias_name == self.me.stem
+                        || self.me.type_aliases.contains(&alias_name)
+                    {
+                        return None;
+                    }
+                    let mut excluded = self.union_prefix_names(rhs)?;
+                    excluded.insert(alias_name);
+                    return Some(self.type_items(&excluded));
+                }
+            }
+            // `requires var name: |` and `requires func Name(...): |`
+            if self.me.kind == FileKind::Component
+                && let Some(req_rest) = before
+                    .strip_prefix("requires")
+                    .filter(|rest| rest.starts_with([' ', '\t']))
+                    .map(str::trim_start)
+            {
+                if let Some(after_var) = req_rest
+                    .strip_prefix("var")
+                    .filter(|rest| rest.starts_with([' ', '\t']))
+                    .map(str::trim_start)
+                {
+                    if !suffix_code.is_empty() || after_var.contains('=') {
+                        return None;
+                    }
+                    let (vname, rhs) = after_var.split_once(':')?;
+                    let vname = vname.trim();
+                    if rhs.starts_with(':') || !self.is_free_member_name(vname) {
+                        return None;
+                    }
+                    let already = self.union_prefix_names(rhs)?;
+                    return Some(self.type_items(&already));
+                }
+                if let Some(after_func) = req_rest
+                    .strip_prefix("func")
+                    .filter(|rest| rest.starts_with([' ', '\t']))
+                    .map(str::trim_start)
+                {
+                    let fname: String = after_func
+                        .chars()
+                        .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+                        .collect();
+                    if !self.is_free_member_name(&fname) {
+                        return None;
+                    }
+                    let after_name = after_func[fname.len()..].trim_start();
+                    return self.signature_type_items(after_name, suffix_code, true, false);
+                }
+            }
+        }
+
+        // `[annotations] [modifiers] var / func / signal / on ...`
+        let (after_annotations, same_line) = salvage::strip_annotations(before);
+        if before.starts_with('@') && same_line.is_empty() {
+            return None;
+        }
+        let mut annotations = state.pending.clone();
+        annotations.extend(same_line);
+        let remote_to = state.pending_remote_to || before.contains("@remote(");
+
+        let mut mod_end = 0usize;
+        let mut modifiers: Vec<&str> = Vec::new();
+        let mut cursor_str = after_annotations.trim_start();
+        while let Some(word) = cursor_str.split([' ', '\t', '(']).next() {
+            if MODIFIERS.contains(&word) {
+                let after_mod = &cursor_str[word.len()..];
+                if !after_mod.starts_with([' ', '\t']) {
+                    break;
+                }
+                modifiers.push(word);
+                cursor_str = after_mod.trim_start();
+                mod_end = after_annotations.len() - cursor_str.len();
+            } else {
+                break;
+            }
+        }
+        let decl = after_annotations[mod_end..].trim_start();
+        let kw = decl.split([' ', '\t']).next().unwrap_or("");
+        match kw {
+            "var" => {
+                if !(suffix_code.is_empty()
+                    || (suffix_code.starts_with('=') && !suffix_code.starts_with("==")))
+                {
+                    return None;
+                }
+                let allowed = self.after(&annotations, &modifiers, remote_to)?;
+                if !allowed.iter().any(|it| it.label == "var") {
+                    return None;
+                }
+                let after_var = decl["var".len()..].strip_prefix([' ', '\t'])?.trim_start();
+                if after_var.contains('=') {
+                    return None;
+                }
+                let (vname, rhs) = after_var.split_once(':')?;
+                let vname = vname.trim();
+                if rhs.starts_with(':') || !self.is_free_member_name(vname) {
+                    return None;
+                }
+                if annotations.iter().any(|a| a == "replicated") {
+                    if vname.starts_with("__r")
+                        || matches!(vname, "id" | "Destroy" | "HasTag" | "AddTag" | "RemoveTag")
+                        || (self.me.kind == FileKind::System
+                            && matches!(vname, "onReady" | "isReady"))
+                        || !rhs.trim().is_empty()
+                    {
+                        return None;
+                    }
+                    return Some(self.wire_type_items());
+                }
+                let already = self.union_prefix_names(rhs)?;
+                Some(self.type_items(&already))
+            }
+            "func" => {
+                let allowed = self.after(&annotations, &modifiers, remote_to)?;
+                if !allowed.iter().any(|it| it.label == "func") {
+                    return None;
+                }
+                let after_func = decl["func".len()..].strip_prefix([' ', '\t'])?.trim_start();
+                let fname: String = after_func
+                    .chars()
+                    .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+                    .collect();
+                if modifiers == ["override"] {
+                    let valid_override = self.override_targets().iter().any(|it| {
+                        it.label
+                            .split('(')
+                            .next()
+                            .is_some_and(|target| target == fname)
+                    });
+                    if !valid_override {
+                        return None;
+                    }
+                } else if !self.is_free_member_name(&fname) {
+                    return None;
+                }
+                let after_name = after_func[fname.len()..].trim_start();
+                let remote = annotations.iter().any(|a| a == "remote");
+                self.signature_type_items(after_name, suffix_code, true, remote)
+            }
+            "signal" => {
+                if !annotations.is_empty() || !modifiers.is_empty() || remote_to {
+                    return None;
+                }
+                let after_sig = decl["signal".len()..]
+                    .strip_prefix([' ', '\t'])?
+                    .trim_start();
+                let sname: String = after_sig
+                    .chars()
+                    .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+                    .collect();
+                if !self.is_free_member_name(&sname) {
+                    return None;
+                }
+                let after_name = after_sig[sname.len()..].trim_start();
+                self.signature_type_items(after_name, suffix_code, false, false)
+            }
+            "on" => {
+                if !annotations.is_empty() || !modifiers.is_empty() || remote_to {
+                    return None;
+                }
+                let after_on = decl["on".len()..].strip_prefix([' ', '\t'])?.trim_start();
+                let tname: String = after_on
+                    .chars()
+                    .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+                    .collect();
+                let valid_target = self.on_targets().iter().any(|it| {
+                    it.label
+                        .split('(')
+                        .next()
+                        .is_some_and(|target| target == tname)
+                });
+                if !valid_target {
+                    return None;
+                }
+                let after_name = after_on[tname.len()..].trim_start();
+                self.signature_type_items(after_name, suffix_code, false, false)
+            }
+            _ => None,
+        }
+    }
+}
+
+fn split_top_level_commas(text: &str) -> Option<Vec<&str>> {
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0usize;
+    for (idx, ch) in text.char_indices() {
+        match ch {
+            '(' | '{' | '[' | '<' => depth += 1,
+            ')' | '}' | ']' | '>' => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+            }
+            ',' if depth == 0 => {
+                parts.push(&text[start..idx]);
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    if depth != 0 {
+        return None;
+    }
+    parts.push(&text[start..]);
+    Some(parts)
+}
+
+fn parse_one_param(seg: &str) -> Option<(String, Option<String>)> {
+    let seg = seg.trim();
+    let without_default = seg.split_once('=').map_or(seg, |(lhs, _)| lhs.trim());
+    if let Some((pname, pty)) = without_default.split_once(':') {
+        let pname = pname.trim();
+        let pty = pty.trim();
+        if !valid_identifier(pname) || pty.starts_with(':') {
+            return None;
+        }
+        Some((pname.to_owned(), (!pty.is_empty()).then(|| pty.to_owned())))
+    } else {
+        valid_identifier(without_default).then(|| (without_default.to_owned(), None))
+    }
+}
+
+fn parse_completed_params(params_str: &str) -> Option<Vec<(String, Option<String>)>> {
+    if params_str.trim().is_empty() {
+        return Some(Vec::new());
+    }
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for seg in split_top_level_commas(params_str)? {
+        let (pname, pty) = parse_one_param(seg)?;
+        if pname == "self" || !seen.insert(pname.clone()) {
+            return None;
+        }
+        out.push((pname, pty));
+    }
+    Some(out)
 }
 
 /// The start of a statement in a function body: nothing open, and the line
@@ -1755,11 +2451,15 @@ fn value_start(before: &str, glued: bool) -> bool {
                 | "interface"
                 | "enum"
                 | "struct"
+                | "type"
+                | "export"
+                | "const"
         )
     {
         return false;
     }
-    if matches!(first, "local" | "for") && !before.contains('=') && !words.contains(&"in") {
+    if matches!(first, "local" | "const" | "for") && !before.contains('=') && !words.contains(&"in")
+    {
         return false;
     }
     if before.ends_with("..") {
@@ -1808,11 +2508,15 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
     }
     let prefix: String = chars[..cursor].iter().collect();
     let suffix: String = chars[cursor..].iter().collect();
-    // Only at the end of a line: the rest of a line that is being edited in
-    // the middle is not looked at.
-    if !suffix.trim().is_empty() {
+    if suffix
+        .chars()
+        .next()
+        .is_some_and(|ch| ch.is_alphanumeric() || ch == '_')
+    {
         return None;
     }
+    let suffix_trimmed = suffix.trim();
+    let suffix_code = code(&suffix);
     // In a comment or a string.
     if prefix.contains("--")
         || prefix
@@ -1889,6 +2593,14 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
     let answer = |items: Vec<Item>| Some(Answer { start, items });
 
     if body {
+        if statement_start(&state)
+            && let Some(items) = world.local_type_items(before, suffix_code)
+        {
+            return answer(items);
+        }
+        if !suffix_trimmed.is_empty() {
+            return None;
+        }
         let statement = before.is_empty() && statement_start(&state);
         let mut items: Vec<Item> = vec![];
         // Statement keywords, at the start of a statement.
@@ -1950,7 +2662,7 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
             .is_some_and(|rest| rest.trim_start().starts_with('{'))
     });
     if let Some(kind) = state.header_block.or(opening) {
-        if !header_ok {
+        if !suffix_trimmed.is_empty() || !header_ok {
             return None;
         }
         let written = before
@@ -1961,6 +2673,15 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
             });
         let known = listed(written)?;
         return answer(world.name_items(kind, &known)?);
+    }
+
+    if member_ok
+        && let Some(items) = world.member_type_or_luau_items(&state, before, glued, suffix_code)
+    {
+        return answer(items);
+    }
+    if !suffix_trimmed.is_empty() {
+        return None;
     }
 
     // `@name`
@@ -2295,7 +3016,7 @@ mod tests {
 
     #[test]
     fn nothing_is_offered_where_the_context_is_not_known() {
-        assert_eq!(labels("className Probe\nvar a: |\n", &[]), None);
+        assert_eq!(labels("className Probe\nvar a: number = |\n", &[]), None);
         assert_eq!(
             labels("className Probe\nvar a: number = 1 -- no|\n", &[]),
             None
@@ -2304,6 +3025,33 @@ mod tests {
         assert_eq!(labels("className Probe\nfu|nc F()\nend\n", &[]), None);
         assert_eq!(labels("enum Probe\n    |\nend\n", &[]), None);
         assert_eq!(labels("interface Probe\n|\nend\n", &[]), None);
+    }
+
+    #[test]
+    fn types_and_top_level_luau_constructs_are_offered() {
+        let other = [("Enemy", "className Enemy\nvar hp: number = 1\n")];
+        let top = labels("className Probe\n|\n", &other).unwrap();
+        assert!(top.iter().any(|l| l == "type") && top.iter().any(|l| l == "export"));
+        assert_eq!(
+            labels("className Probe\nexport |\n", &other).unwrap(),
+            ["type"]
+        );
+        for src in [
+            "className Probe\nvar a: |\n",
+            "className Probe\nfunc F(x: |)\nend\n",
+            "className Probe\nfunc F(x: number): |\nend\n",
+            "className Probe\ntype Pos = |\n",
+            "className Probe\nexport type Pos = |\n",
+            "className Probe\nfunc F()\n    local x: |\nend\n",
+        ] {
+            let found = labels(src, &other).unwrap();
+            assert!(
+                found.iter().any(|l| l == "number")
+                    && found.iter().any(|l| l == "Enemy")
+                    && found.iter().any(|l| l == "Vector3"),
+                "missing expected types in `{src}`"
+            );
+        }
     }
 
     /// Every position of awkward texts, and positions outside them, give an

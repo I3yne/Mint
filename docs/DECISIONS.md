@@ -2677,8 +2677,18 @@ The ten steps of `mint packages sync`:
 
 **How to verify.** `crates/mint-cli/tests/round15_red.rs::m5_atomic_sourcemap_write_preserves_valid_sourcemap_and_never_emits_popup`, `crates/mint-cli/tests/round15_real.rs::{obs6_*,m5_real_*}`, `bash scripts/check-site.sh`, and `bash scripts/check-all.sh`.
 
+## D210: Completion outside functions, bare type catalog, and wire-type completion (Round 15 M6)
 
+**Question.** Observation 3 (`docs/ROUND15_FINDINGS.md`) reported that outside function bodies, Mint offered no completions for top-level Luau constructs (`type`, `export`) or type annotation positions (`var a: `, parameter types, return types, `type Name = `, and body `local x: `). M6 requires offering compiler-valid completions in those positions without duplicates, inserting only the bare name, using a reliable repository source for Roblox types, and keeping ordinary completion and `mint lsp` start-up unchanged.
 
+**Choices and reasons.**
+1. **Verified bare Roblox type catalog (`scripts/gen-data.py` -> `data/roblox-types.json`, `907` types).**
+   - `spikes/roblox/API-Dump.json` contains 929 non-deprecated, non-`Internal*` `Instance` classes plus member `DataType` names, but 28 API-Dump classes (`UIBlur`, `AnimationGraphDefinition`, etc.) are absent from `spikes/analyze/globalTypes.d.luau` and fail `--!strict` `luau-lsp analyze`, while non-exported aliases (`ContentId`) and generic definitions (`SharedTable` is 0-arg, whereas parametric definitions require `<...>`) also fail bare type positions.
+   - `scripts/gen-data.py` deterministically intersects non-`Internal*`, non-`Deprecated` `API-Dump.json` classes, member `DataType` names, and core engine types (`RBXScriptSignal`, `RBXScriptConnection`, `RaycastResult`, `EnumItem`) with `declare extern type` and zero-required-arg `export type` entries in `spikes/analyze/globalTypes.d.luau`, writing `907` verified bare types to `data/roblox-types.json` (checked by `scripts/check-data.sh` and tested against `--!strict` `luau-lsp 1.70.1`).
+2. **Compiler-faithful lexical dispatch in `mint_core::complete` (`complete.rs`, `complete/probe.rs`, `lsp/complete.rs`).**
+   - Added `ItemKind::Type` (mapped to `CompletionItemKind::TYPE_PARAMETER` / `25` in `lsp/complete.rs`) so type items stay distinct from value/declaration items and require zero child `luau-lsp` processes at `mint lsp` start-up.
+   - Added `"type"` and `"export"` at member-line start (never after `@annotations` or `private`/`static`/`reactive` modifiers, which the skeleton parser rejects) and `"type"` after `"export "`.
+   - Offered bare types in `[private|static|reactive] var <name>: |`, `requires var <name>: |`, `[override|private|static] func <Name>(..., <param>: |)` (including mid-line before `)` or `,` and with half-written earlier parameters), `func <Name>(...): |`, `[export] type <Name> = |`, `local <name>: |` inside function bodies (including before `= expr`), and flat `A | |` union continuations, while `complete/probe.rs` suppresses the second `luau-lsp` body probe on `local` / `const` / `for` header lines before `=` or `in`.
+   - Enforced compiler rules at every position: duplicate member/parameter/type-alias names (including synthetic `@bind` `target`, self-aliases, and class-name/stem collisions) return `None`; `@replicated var` and `@remote static func` restrict offerings to `remote::resolve_type`-valid wire types (`number`, `string`, `boolean`, `Vector2`, `Vector3`, `CFrame`, `Color3`, plus `Side::Shared` `enum`s and wire-valid `struct`s; `Player` only on parameter 0 of `@server` `@remote static func`; `None` on `@client` `@remote` return types and non-`static` `@remote func`).
 
-
-
+**How to verify.** `crates/mint-cli/tests/round15_red.rs::{obs3_*,m6_*}`, `crates/mint-core/tests/complete_properties.rs` (`49` line beginnings, `5,715` compiled projects, `0` failures), `bash scripts/check-data.sh`, `bash scripts/check-site.sh`, and `bash scripts/check-all.sh`.

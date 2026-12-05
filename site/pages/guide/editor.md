@@ -12,10 +12,10 @@ Mint has a language server, `mint lsp`, that works with any editor that speaks t
 | Go to definition: classes and members, across files | Mint |
 | Go to definition: locals and parameters | luau-lsp, through Mint |
 | Outline of the file | Mint |
-| Completion of annotations, keywords and names after `extends`, `use`, `on` and the like | Mint |
+| Completion of annotations, keywords, bare types (`var a: `, parameter/return types, `type Name = `, `local b: `), and names after `extends`, `use`, `on` and the like | Mint |
 | Completion inside function bodies: members, locals, globals | luau-lsp, through Mint |
 | Signature help, inlay hints | luau-lsp, through Mint |
-| Completion of types, rename, references, formatting, code actions | not implemented |
+| Rename, references, formatting, code actions | not implemented |
 
 The [language server reference](../reference/lsp) has the details and the options.
 

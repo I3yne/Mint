@@ -568,8 +568,7 @@ fn packages_and_declaration_blocks() {
 fn nothing_is_offered_where_the_context_is_not_known() {
     let mut stage = Stage::new("complete-nothing");
     for text in [
-        // A type, a value: not Mint's to complete.
-        "className Fresh\nvar a: |\n",
+        // A field's value: not Mint's to complete.
         "className Fresh\nvar a: number = |\n",
         // A comment, a string.
         "className Fresh\n-- on |\n",

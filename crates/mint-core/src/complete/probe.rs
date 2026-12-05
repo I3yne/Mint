@@ -237,6 +237,13 @@ fn probe_at(request: &Request<'_>, in_call: bool) -> Option<Probe> {
         .split(|ch: char| !is_word(ch))
         .next()
         .unwrap_or("");
+    if !quoted
+        && matches!(first, "local" | "const" | "for")
+        && !code_before.contains('=')
+        && !has_word(code_before, "in")
+    {
+        return None;
+    }
     if !member && !quoted {
         let last: String = code_before
             .chars()
@@ -247,13 +254,7 @@ fn probe_at(request: &Request<'_>, in_call: bool) -> Option<Probe> {
             .rev()
             .collect();
         let spaced = before.ends_with(char::is_whitespace);
-        if spaced && matches!(last.as_str(), "local" | "for" | "function") {
-            return None;
-        }
-        if matches!(first, "local" | "for")
-            && !code_before.contains('=')
-            && !has_word(code_before, "in")
-        {
+        if spaced && matches!(last.as_str(), "local" | "const" | "for" | "function") {
             return None;
         }
     }
