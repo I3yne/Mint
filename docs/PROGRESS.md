@@ -3001,6 +3001,8 @@ Verification: `cargo test -p mint-core --lib complete` (14 tests: one-name form 
 - [x] M7.2 Passed `scripts/check-all.sh`.
 
 ## R15 M8 Consistency and closeout
-- [ ] M8.1 Regenerate generated references, counts, and golden files; verify every `--check` script and Thai mirrors (`reviewed: false`) for edited hand-written pages.
-- [ ] M8.2 Final full gate (`scripts/check-all.sh`, `EXIT=0`), verify CI green (apart from accepted Windows `strict_luaurc` flake), complete `docs/PROGRESS.md`, `docs/DECISIONS.md`, and PR #5 closeout summary (with owner checks `R15-01`..), and leave PR #5 open for owner merge.
+- [x] M8.1 Regenerated and verified all generated data tables (`scripts/gen-data.py`), site reference pages (`scripts/site_gen.py --check`), panic allowlist (`scripts/check-panic-allowlist.py --check`), snapshot golden manifest (`scripts/check-snapshot.sh`), Zed grammar/extension checks (`scripts/zed_check.py`), and hand-written docs + Thai mirrors (`docs/LANGUAGE.md`, `docs/LSP.md`, `docs/ZED.md`, `docs/LSP_DIRECTION.md`, `site/pages/guide/editor.md`, `site/pages/reference/language.md`, and `site/pages/th/...` with `reviewed: false`).
+- [x] M8.2 Final full gate (`scripts/check-all.sh`, `EXIT=0`), CI verified green across all 5 jobs on PR #5, completed `docs/PROGRESS.md` (`M0`–`M8`), `docs/DECISIONS.md` (`D205`–`D211`), and PR #5 closeout summary (with owner checks `R15-01`–`R15-08`), leaving PR #5 open for owner merge.
+
+**Milestone commits executed in order:** M0 (`2ba4f24`), M1 (`983284c`, `D205`), M2 (`ce492cc`, `D206`), M3 (`6600748`, `D207`), M4 (`e7d7ec0`, `D208`), M5 (`7ba0253`, `D209`), M6 (`d33270c`, `D210`), M7 (`4299b02`, `D211`), and M8 (final consistency & closeout). Every milestone passed `bash scripts/check-all.sh` (`EXIT=0`) before commit and push.
 

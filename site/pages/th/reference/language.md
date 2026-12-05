@@ -1,6 +1,6 @@
 ---
 translationOf: reference/language.md
-sourceHash: 30ddf01df0ddcbcb
+sourceHash: eb1a0e70e23fb421
 reviewed: false
 ---
 
@@ -38,6 +38,34 @@ end
 keywords ของ Mint เป็นแบบ contextual: มันมีความหมายเฉพาะที่จุดเริ่มต้นของบรรทัดระดับ top-level เท่านั้น ข้างใน function body `local on = 1` และ `string.match(...)` คือ Luau ธรรมดา รายการทั้งหมดอยู่ใน [Keywords and annotations](./keywords)
 
 เริ่มไฟล์ด้วย `--!strict` Mint ไม่มี type checker ของตัวเอง; luau-lsp ตรวจ Luau ที่ generate ออกมา และมันตรวจไฟล์ที่ไม่มี mode comment ใน nonstrict mode ซึ่งความผิดพลาดเกี่ยวกับ `nil` ส่วนใหญ่จะไม่ถูกรายงาน ดู [Strictness and lints](../guide/lints)
+
+### การประกาศหลายบรรทัดและ class types {#multi-line-declarations-and-class-types}
+
+declarations (`var` type annotations และ initializers, รายการพารามิเตอร์และ return types ของ `func`, `signal` และ `on`, `type` และ `export type` aliases, `local` statements และสมาชิกของ `struct` และ `interface`) สามารถเขียนข้ามหลายบรรทัดได้ทุกที่ที่ Luau ยอมรับ และ Luau ที่ generate ออกมาคงหมายเลขบรรทัดของต้นฉบับไว้:
+
+```mint check id=multiline-decls
+--!strict
+className Waypoint
+
+var Position: {
+    x: number,
+    y: number,
+} = {
+    x = 0,
+    y = 0,
+}
+
+func Move(
+    target: {
+        x: number,
+        y: number,
+    }
+)
+    Position = target
+end
+```
+
+ทุก class และ component จะ export Luau structural type ที่เป็น public ภายใต้ `className` ที่ประกาศไว้ (`export type Waypoint = { ... }` บวก `export type <FileStem> = <ClassName>` เมื่อ `className` ต่างจากชื่อไฟล์) ทำให้ไฟล์ Mint อื่นสามารถใช้ `Waypoint` เป็น type ของ field, พารามิเตอร์ หรือค่าที่คืนได้โดยตรง ไฟล์ชื่อ `init.mint` จะ compile เป็น `<dir>/init.luau` ตามข้อตกลง directory-module ของ Rojo และ Luau (`<dir>.mint` และ `<dir>/init.mint` ที่อยู่ฝั่งเดียวกันจะรายงาน [`MINT0101`](./errors#MINT0101))
 
 ## Headers {#headers}
 
