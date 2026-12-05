@@ -2987,9 +2987,9 @@ Verification: `cargo test -p mint-core --lib complete` (14 tests: one-name form 
 - [x] M4.3 Existing 34 snapshot projects / 162 `.mint` files verified byte-identical (`check-snapshot.sh`), full `round15_real` suite wired into `scripts/check-all.sh`, `D208` recorded in `docs/DECISIONS.md`, and `scripts/check-all.sh` passed.
 
 ## R15 M5 The sourcemap popup
-- [ ] M5.1 Confirm `mint lsp` sourcemap startup/path/timing/cwd cannot trigger `RobloxLanguageServer.cpp`'s popup and add regression coverage.
-- [ ] M5.2 Document the external Zed Luau extension root cause, exact symptom, and Zed settings/steps that prevent it in `docs/ZED.md`, `docs/LSP.md`, and `site/` (+ Thai mirror), paired with owner check `R15-06`.
-- [ ] M5.3 Pass `scripts/check-all.sh`.
+- [x] M5.1 Confirm `mint lsp` sourcemap startup/path/timing/cwd cannot trigger `RobloxLanguageServer.cpp`'s popup, harden `Preparer::prepare` with atomic temp+rename writes (`D209`), and add regression coverage (`round15_red::m5_*`, `round15_real::m5_real_*`).
+- [x] M5.2 Document the external Zed Luau extension root cause, exact symptom, and Zed settings/steps that prevent it in `docs/ZED.md`, `docs/LSP.md`, and `site/pages/guide/editor.md` (+ Thai mirror `site/pages/th/guide/editor.md`, `reviewed: false`), paired with owner check `R15-06`.
+- [x] M5.3 Pass `scripts/check-all.sh`.
 
 ## R15 M6 Completion outside functions
 - [ ] M6.1 Type-annotation completion after `var name:`, parameter/return types, and `type`/`export type` declarations (Mint classes, Luau built-in types, and Roblox classes from the repo's API dump where available), plus `type`/`export` and relevant top-level keywords.

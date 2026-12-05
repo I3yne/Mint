@@ -2660,6 +2660,24 @@ The ten steps of `mint packages sync`:
 
 **How to verify.** `crates/mint-cli/tests/round15_red.rs::m4_distinct_class_name_exports_type_and_init_mint_resolves_rojo_and_lune_paths`, `crates/mint-cli/tests/round15_real.rs::{obs5_*,m4_real_*}` (verified with real `luau-lsp 1.70.1`, `rojo 7.7.0`, and `lune 0.11.1`), `bash scripts/check-snapshot.sh` (34 projects, 162 `.mint` files byte-identical), and `bash scripts/check-all.sh`.
 
+## D209: Atomic `.mint/lsp/sourcemap.json` refresh and external Zed Luau extension popup diagnosis (Round 15 M5)
+
+**Question.** Observation 6 (`docs/ROUND15_FINDINGS.md`) reported an editor popup on `Mint-Test`: `"Failed to load sourcemap.json for workspace 'Mint-Test'. You can use the Studio Plugin for DataModel info instead"`. M5 requires establishing with evidence whether `mint lsp` or an external language server caused it, hardening any sourcemap timing/atomicity path inside `mint lsp` without filtering real sourcemap errors, and documenting the prevention + owner check.
+
+**Choices and reasons.**
+1. **Evidence that the popup originates from Zed's external Luau extension (`luau-lsp`), not `mint lsp`.**
+   - `luau-lsp` (`src/RobloxLanguageServer.cpp:22–36`) formats `"Failed to load " + config.sourcemap.sourcemapFile + " for workspace '" + name + "'..."`.
+   - Both `luau-lsp` children managed by `mint lsp` (`crates/mint-cli/src/lsp/luau.rs` and `body.rs`) pass `"workspaceFolders": [{"uri": root_uri, "name": "mint"}]` (never the folder basename `'Mint-Test'`) and `"sourcemapFile": ".mint/lsp/sourcemap.json"` (never root `'sourcemap.json'`), start only after `out/` exists and `rojo sourcemap` succeeds, and log child `window/showMessage` notifications to `stderr` (`mint lsp: luau-lsp: ...`) without forwarding editor popups.
+   - Reproducing Zed's standalone Luau extension by starting `luau-lsp lsp` directly on `Mint-Test` with `"name": "Mint-Test"` and default settings (`autogenerate = false`, `sourcemapFile = "sourcemap.json"`) and opening `out/shared/Hello.luau` produces the exact character-for-character `window/showMessage` popup (`round15_real::m5_real_mint_lsp_lifecycle_and_standalone_luau_lsp_popup_reproduction`).
+2. **Atomic `.mint/lsp/sourcemap.json` write (`crates/mint-cli/src/lsp/luau.rs`) with zero error hiding.**
+   - `Preparer::prepare` now runs `rojo sourcemap` against a unique sibling temporary path (`sourcemap.json.tmp.<pid>.<n>`) and atomically renames it onto `.mint/lsp/sourcemap.json` (cleaning up the temporary file on failure), preventing any partial/truncated file on disk if `rojo` fails mid-write or if `preparer` and `probe_preparer` refresh while a running `luau-lsp` child reads `.mint/lsp/sourcemap.json`.
+   - Child `luau-lsp` warnings on `stderr` are left completely unfiltered so real sourcemap load failures are never hidden.
+3. **Documentation and owner check `R15-06`.**
+   - Documented the exact symptom, root cause, and `.zed/settings.json` configurations (`"languages": { "Luau": { "language_servers": ["!luau-lsp", "..."] } }` or `sourcemapFile = ".mint/lsp/sourcemap.json"`) in `docs/ZED.md`, `docs/LSP.md`, and `site/pages/guide/editor.md` (+ `site/pages/th/guide/editor.md` with `reviewed: false`), paired with live-Zed owner check `R15-06`.
+
+**How to verify.** `crates/mint-cli/tests/round15_red.rs::m5_atomic_sourcemap_write_preserves_valid_sourcemap_and_never_emits_popup`, `crates/mint-cli/tests/round15_real.rs::{obs6_*,m5_real_*}`, `bash scripts/check-site.sh`, and `bash scripts/check-all.sh`.
+
+
 
 
 

@@ -105,6 +105,52 @@ Zed does not show signature help by itself. Press `ctrl-i` inside the brackets o
 
 `"show_signature_help_after_edits": true` shows it after a bracket pair is inserted or a completion is accepted. Zed does not ask for signature help while the completion menu is open. What the server answers is in [LSP.md](LSP.md#signature-help). Seen in Zed 1.30.2 (item Z16).
 
+### Avoiding the Luau extension's `sourcemap.json` popup
+
+If Zed's separate **Luau** extension is installed and you open any `.luau` file in a Mint project (for example a generated file under `out/` or a library under `vendor/`), Zed starts a standalone `luau-lsp` directly for the workspace folder alongside `mint-lsp`. By default, `luau-lsp` looks for `sourcemap.json` in the workspace root (`autogenerate = false`) and shows a popup:
+
+```
+Failed to load sourcemap.json for workspace '<Folder>'. You can use the Studio Plugin for DataModel info instead
+```
+
+This message does not come from `mint lsp`: `mint lsp` names its internal workspace `mint`, writes its Rojo sourcemap atomically to `.mint/lsp/sourcemap.json`, and never forwards child `window/showMessage` popups (`D209`).
+
+To avoid the popup in a Mint workspace, add one of the two blocks below to the project's `.zed/settings.json` (or your global Zed settings):
+
+1. **Disable standalone `luau-lsp` on `.luau` files in the Mint project** (`mint-lsp` continues running its own managed `luau-lsp` for `.mint` files):
+
+```json
+{
+  "languages": {
+    "Luau": {
+      "language_servers": ["!luau-lsp", "..."]
+    }
+  }
+}
+```
+
+2. **Or keep standalone `luau-lsp` for `.luau` files and point it at Mint's sourcemap** (after `mint build` or opening a `.mint` file has created `.mint/lsp/sourcemap.json`):
+
+```json
+{
+  "lsp": {
+    "luau-lsp": {
+      "settings": {
+        "luau-lsp": {
+          "sourcemap": {
+            "enabled": true,
+            "autogenerate": false,
+            "sourcemapFile": ".mint/lsp/sourcemap.json"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+Verification in a live Zed installation with the Luau extension installed is tracked as owner check **[R15-06](#round-15-owner-checks)**.
+
 ## Snippets
 
 Type a prefix in a `.mint` file and pick the entry from the completion menu; Tab moves to the next placeholder. Zed shows a snippet once two letters of its prefix are typed, or sooner when the completion menu is already open.
@@ -672,3 +718,12 @@ One sitting by the owner on **Zed 1.30.2**, Arch-based Linux (CachyOS, kernel 7.
 - *Why did it wait?* **Not established.** `settle` returned only after 5 seconds with no message from the server and had no upper limit, so a server that keeps sending would hold it for ever. It is as possible that it was not stuck: with the output sent to a file, `expect` printed nothing for over two minutes, and nearly all of that time is spent in `settle`; line 579 is reached about 10 to 15 seconds after the start. Three full runs here (one with the script as it was, two with the new one) took 2 min 18 s or 2 min 19 s and none waited.
 
 What was changed: `expect` works on a private copy that is removed afterwards (also after Ctrl-C and when the terminal is closed) and never touches the sitting project; a wait has a limit (90 s for silence, 60 s for an answer) and its message names the step, the last message sent and the last ones received; the steps are printed to the terminal while they run; `prepare`, `add`, `remove`, `analyzer`, `trace`, `hints` and `expect` end with the state of the project, with a `NOTE` line for a broken file or a missing analyzer and the command that undoes it. The `sitting-state` check runs an `expect` that is interrupted and one whose server never falls silent, and compares every file of the project before and after.
+
+## Round 15 owner checks
+
+- **R15-06 (External Luau extension `sourcemap.json` popup):** In a Zed installation that also has Zed's standalone **Luau** extension installed, open a Mint project folder (for example `Mint-Test`, after `mint build`, with no `sourcemap.json` at the folder root):
+  1. Open only `.mint` files: confirm `mint-lsp` runs cleanly with no `Failed to load sourcemap.json` popup.
+  2. Open a generated `.luau` file under `out/` without `.zed/settings.json`: confirm Zed's standalone Luau extension triggers `Failed to load sourcemap.json for workspace '<Folder>'. You can use the Studio Plugin for DataModel info instead`.
+  3. Add one of the two `.zed/settings.json` snippets from [Avoiding the Luau extension's `sourcemap.json` popup](#avoiding-the-luau-extensions-sourcemapjson-popup), restart language servers (or reopen the project), and confirm the popup no longer appears while `mint-lsp` diagnostics, hover, and completion on `.mint` files remain intact.
+  - **Status:** Protocol reproduction and `mint lsp` non-emission verified automatically (`round15_real::m5_real_mint_lsp_lifecycle_and_standalone_luau_lsp_popup_reproduction`); **owner check pending in live Zed**.
+

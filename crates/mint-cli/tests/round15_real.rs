@@ -853,3 +853,323 @@ end
         );
     }
 }
+
+fn run_standalone_luau_lsp(
+    analyzer: &Path,
+    definitions: &Path,
+    workspace_dir: &Path,
+    workspace_name: &str,
+    config_reply: Value,
+) -> Vec<String> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::process::Stdio;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let mut child = Command::new(analyzer)
+        .args([
+            "lsp",
+            &format!("--definitions=@roblox={}", definitions.display()),
+        ])
+        .current_dir(workspace_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn standalone luau-lsp");
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel::<Value>();
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        loop {
+            let mut len = None;
+            loop {
+                let mut line = String::new();
+                if reader
+                    .read_line(&mut line)
+                    .ok()
+                    .filter(|&n| n > 0)
+                    .is_none()
+                {
+                    return;
+                }
+                let trimmed = line.trim_end();
+                if trimmed.is_empty() {
+                    break;
+                }
+                if let Some(("Content-Length", v)) = trimmed.split_once(": ") {
+                    len = v.parse::<usize>().ok();
+                }
+            }
+            let Some(n) = len else { return };
+            let mut buf = vec![0u8; n];
+            if reader.read_exact(&mut buf).is_err() {
+                return;
+            }
+            if let Ok(val) = serde_json::from_slice::<Value>(&buf)
+                && tx.send(val).is_err()
+            {
+                return;
+            }
+        }
+    });
+    let write_frame = |stdin: &mut std::process::ChildStdin, msg: &Value| {
+        let s = msg.to_string();
+        let _ = write!(stdin, "Content-Length: {}\r\n\r\n{s}", s.len());
+        let _ = stdin.flush();
+    };
+    let root_uri = support::uri(workspace_dir);
+    write_frame(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "processId": std::process::id(),
+                "rootUri": root_uri,
+                "workspaceFolders": [{"uri": root_uri, "name": workspace_name}],
+                "capabilities": {
+                    "workspace": {"configuration": true, "workspaceFolders": true},
+                    "textDocument": {"publishDiagnostics": {}}
+                }
+            }
+        }),
+    );
+    let mut shown = Vec::new();
+    let mut initialized_sent = false;
+    let mut config_answered = false;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline {
+        let Ok(msg) = rx.recv_timeout(Duration::from_millis(3000)) else {
+            if config_answered {
+                break;
+            }
+            continue;
+        };
+        if msg.get("id") == Some(&json!(1)) && !initialized_sent {
+            initialized_sent = true;
+            write_frame(
+                &mut stdin,
+                &json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
+            );
+        } else if msg.get("method") == Some(&json!("workspace/configuration")) {
+            let items = msg["params"]["items"]
+                .as_array()
+                .map(|a| a.len())
+                .unwrap_or(1);
+            let result: Vec<Value> = (0..items).map(|_| config_reply.clone()).collect();
+            write_frame(
+                &mut stdin,
+                &json!({"jsonrpc": "2.0", "id": msg["id"], "result": result}),
+            );
+            let luau_file = workspace_dir.join("out/shared/Hello.luau");
+            let text = std::fs::read_to_string(&luau_file).unwrap_or_default();
+            write_frame(
+                &mut stdin,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/didOpen",
+                    "params": {
+                        "textDocument": {
+                            "uri": support::uri(&luau_file),
+                            "languageId": "luau",
+                            "version": 1,
+                            "text": text
+                        }
+                    }
+                }),
+            );
+            config_answered = true;
+        } else if msg.get("method") == Some(&json!("window/showMessage"))
+            && let Some(text) = msg["params"]["message"].as_str()
+        {
+            shown.push(text.to_owned());
+            if config_answered {
+                break;
+            }
+        } else if msg.get("method") == Some(&json!("textDocument/publishDiagnostics"))
+            && config_answered
+            && msg["params"]["uri"]
+                .as_str()
+                .is_some_and(|u| u.ends_with("/Hello.luau"))
+        {
+            break;
+        } else if msg.get("id").is_some() && msg.get("method").is_some() {
+            write_frame(
+                &mut stdin,
+                &json!({"jsonrpc": "2.0", "id": msg["id"], "result": null}),
+            );
+        }
+    }
+    write_frame(
+        &mut stdin,
+        &json!({"jsonrpc": "2.0", "id": 99, "method": "shutdown", "params": null}),
+    );
+    write_frame(
+        &mut stdin,
+        &json!({"jsonrpc": "2.0", "method": "exit", "params": null}),
+    );
+    drop(stdin);
+    let _ = child.kill();
+    let _ = child.wait();
+    shown
+}
+
+#[test]
+#[ignore = "needs luau-lsp, the Roblox definitions and rojo"]
+fn m5_real_mint_lsp_lifecycle_and_standalone_luau_lsp_popup_reproduction() {
+    let analyzer = program("luau-lsp", "MINT_ANALYZER");
+    let rojo = program("rojo", "MINT_ROJO");
+    let definitions = std::env::var_os("MINT_SNIPPET_DEFINITIONS").map_or_else(
+        || repository().join("spikes/analyze/globalTypes.d.luau"),
+        PathBuf::from,
+    );
+    let parent = TempProject::empty("m5-holder");
+    let mint_test_dir = parent.0.join("Mint-Test");
+    std::fs::create_dir_all(mint_test_dir.join("src")).unwrap();
+    std::fs::write(
+        mint_test_dir.join("mint.config"),
+        format!(
+            "{}analyzer = {}\ndefinitions = {}\ntypeStrict = true\n",
+            support::CONFIG,
+            analyzer.display(),
+            definitions.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(mint_test_dir.join("default.project.json"), support::PROJECT).unwrap();
+    let hello_src =
+        "className Hello\nvar pos: Vector3 = Vector3.zero\nfunc Act()\n    print(pos.X)\nend\n";
+    let hello_path = mint_test_dir.join("src/Hello.mint");
+    std::fs::write(&hello_path, hello_src).unwrap();
+
+    // 1. Before `mint build`: `out/` does not exist yet.
+    let mut client = Client::start();
+    client.initialize(
+        json!({"textDocument": {"completion": {"completionItem": {"snippetSupport": true}}}}),
+        json!({
+            "rojo": rojo.to_string_lossy(),
+            "debounceMs": 20,
+            "bodyCompletion": true,
+        }),
+    );
+    client.open(&hello_path, hello_src);
+    client.settle();
+
+    // 2. Run `mint build`, then edit + save + hover + body-completion (starts BOTH luau-lsp children).
+    build(&mint_test_dir);
+    let edited_body = "className Hello\nvar pos: Vector3 = Vector3.zero\nfunc Act()\n    local m = pos.\n    print(pos.X)\nend\n";
+    client.change(&hello_path, 2, edited_body);
+    let comp = client.result(
+        "textDocument/completion",
+        json!({
+            "textDocument": {"uri": support::uri(&hello_path)},
+            "position": {"line": 3, "character": 18},
+            "context": {"triggerKind": 2, "triggerCharacter": "."}
+        }),
+    );
+    let comp_items = comp["items"]
+        .as_array()
+        .or_else(|| comp.as_array())
+        .expect("completion items");
+    assert!(
+        comp_items.iter().any(|i| i["label"] == "Magnitude"),
+        "expected Vector3.Magnitude from second luau-lsp child: {comp:?}"
+    );
+
+    client.change(&hello_path, 3, hello_src);
+    client.save(&hello_path);
+    client.settle();
+    let hover = client.result(
+        "textDocument/hover",
+        json!({
+            "textDocument": {"uri": support::uri(&hello_path)},
+            "position": {"line": 3, "character": 10}
+        }),
+    );
+    assert!(
+        hover["contents"]["value"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Vector3"),
+        "expected Vector3 hover from primary luau-lsp child: {hover:?}"
+    );
+
+    assert!(
+        mint_test_dir.join(".mint/lsp/sourcemap.json").is_file(),
+        "mint lsp must write .mint/lsp/sourcemap.json"
+    );
+    assert!(
+        !mint_test_dir.join("sourcemap.json").exists(),
+        "mint lsp must never write root sourcemap.json"
+    );
+    let lsp_files: Vec<String> = std::fs::read_dir(mint_test_dir.join(".mint/lsp"))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        !lsp_files.iter().any(|n| n.contains(".tmp.")),
+        "no temp sourcemap file may remain in .mint/lsp/: {lsp_files:?}"
+    );
+
+    let mint_shown: Vec<String> = client
+        .notifications
+        .iter()
+        .filter(|n| n["method"] == "window/showMessage")
+        .filter_map(|n| n["params"]["message"].as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        !mint_shown
+            .iter()
+            .any(|m| m.contains("Failed to load") || m.contains("Studio Plugin")),
+        "mint lsp must never emit Failed to load sourcemap popup: {mint_shown:?}"
+    );
+    let stderr = client.log();
+    assert_eq!(client.shutdown(), 0);
+    assert!(
+        !stderr.contains("Failed to load") && !stderr.contains("Studio Plugin"),
+        "mint lsp stderr must not report any child sourcemap load failure: {stderr}"
+    );
+
+    // 3. Positive reproduction: standalone luau-lsp started directly on `Mint-Test` with default
+    // settings (what Zed's Luau extension does when a `.luau` file is opened) DOES emit the exact
+    // owner-observed popup.
+    let standalone_default = run_standalone_luau_lsp(
+        &analyzer,
+        &definitions,
+        &mint_test_dir,
+        "Mint-Test",
+        json!({}),
+    );
+    assert!(
+        standalone_default.iter().any(|m| {
+            m == "Failed to load sourcemap.json for workspace 'Mint-Test'. You can use the Studio Plugin for DataModel info instead"
+        }),
+        "expected standalone luau-lsp to reproduce exact popup on Mint-Test, got: {standalone_default:?}"
+    );
+
+    // 4. Documented workaround verification: pointing standalone luau-lsp at `.mint/lsp/sourcemap.json`
+    // (or disabling its sourcemap) suppresses the popup cleanly.
+    let standalone_pointed = run_standalone_luau_lsp(
+        &analyzer,
+        &definitions,
+        &mint_test_dir,
+        "Mint-Test",
+        json!({
+            "sourcemap": {
+                "enabled": true,
+                "autogenerate": false,
+                "sourcemapFile": ".mint/lsp/sourcemap.json"
+            }
+        }),
+    );
+    assert!(
+        !standalone_pointed
+            .iter()
+            .any(|m| m.contains("Failed to load") || m.contains("Studio Plugin")),
+        "pointing standalone luau-lsp at .mint/lsp/sourcemap.json must eliminate the popup: {standalone_pointed:?}"
+    );
+}

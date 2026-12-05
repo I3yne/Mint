@@ -28,8 +28,11 @@ use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, SyncSender};
 use std::time::{Duration, Instant};
+
+static NEXT_SOURCEMAP_TMP: AtomicU64 = AtomicU64::new(0);
 
 /// A forwarded request that luau-lsp has not answered after this long is
 /// answered with nothing.
@@ -218,11 +221,16 @@ impl Preparer {
                 ));
                 return Some(sync);
             }
+            let temp_sourcemap = sourcemap.with_file_name(format!(
+                "sourcemap.json.tmp.{}.{}",
+                std::process::id(),
+                NEXT_SOURCEMAP_TMP.fetch_add(1, Ordering::Relaxed)
+            ));
             let ran = Command::new(rojo)
                 .arg("sourcemap")
                 .arg(&project)
                 .arg("--output")
-                .arg(&sourcemap)
+                .arg(&temp_sourcemap)
                 .current_dir(root)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -230,16 +238,26 @@ impl Preparer {
                 .output();
             match ran {
                 Ok(output) if output.status.success() => {
-                    self.sourcemap_key = Some(key);
-                    sync.sourcemap_changed = true;
+                    if let Err(error) = std::fs::rename(&temp_sourcemap, &sourcemap) {
+                        let _ = std::fs::remove_file(&temp_sourcemap);
+                        sync.blocked = Some(format!(
+                            "Mint: type checking is off: cannot write {}: {error}",
+                            mint_core::paths::display_path(&sourcemap)
+                        ));
+                    } else {
+                        self.sourcemap_key = Some(key);
+                        sync.sourcemap_changed = true;
+                    }
                 }
                 Ok(output) => {
+                    let _ = std::fs::remove_file(&temp_sourcemap);
                     sync.blocked = Some(format!(
                         "Mint: type checking is off: `rojo sourcemap` failed: {}",
                         String::from_utf8_lossy(&output.stderr).trim()
                     ));
                 }
                 Err(error) => {
+                    let _ = std::fs::remove_file(&temp_sourcemap);
                     sync.blocked = Some(format!(
                         "Mint: type checking is off: cannot run `{rojo} sourcemap` ({error}). luau-lsp needs the Rojo sourcemap to find modules; install Rojo or set `rojo` in the server options. Mint's own diagnostics are not affected."
                     ));

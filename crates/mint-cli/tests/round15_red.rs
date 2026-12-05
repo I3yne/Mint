@@ -1598,3 +1598,109 @@ end
         "expected MINT0101 on colliding sub.mint + sub/init.mint, got: {diags:?}"
     );
 }
+
+#[test]
+fn m5_atomic_sourcemap_write_preserves_valid_sourcemap_and_never_emits_popup() {
+    let fake = support::fake_luau_lsp();
+    let src = "className Hero\nvar hp: number = 100\nfunc Act()\n    print(hp)\nend\n";
+    let project = TempProject::new(
+        "Mint-Test",
+        &format!("analyzer = {}\n", fake.display()),
+        &[("Hero.mint", src)],
+    );
+    support::build(&project.0);
+    let fail_marker = project.0.join("fail-rojo");
+    let fail_marker_str = fail_marker.display().to_string();
+    let log = project.0.join("fake.log");
+    let log_str = log.display().to_string();
+
+    let mut client = Client::start_with(&[
+        ("FAKE_LUAU_LOG", log_str.as_str()),
+        ("FAKE_ROJO_FAILS_FILE", fail_marker_str.as_str()),
+    ]);
+    client.initialize(
+        json!({}),
+        json!({
+            "debounceMs": 20,
+            "rojo": fake.display().to_string(),
+        }),
+    );
+    let hero = project.path("Hero.mint");
+    client.open(&hero, src);
+    client.settle();
+
+    let sourcemap_path = project.0.join(".mint/lsp/sourcemap.json");
+    let valid = std::fs::read_to_string(&sourcemap_path).expect("sourcemap.json written");
+    assert!(
+        serde_json::from_str::<Value>(&valid).is_ok(),
+        "initial sourcemap.json must be valid JSON: {valid}"
+    );
+
+    // Verify `mint lsp` configures child luau-lsp with workspace name "mint" and
+    // ".mint/lsp/sourcemap.json", never workspace "Mint-Test" or root "sourcemap.json".
+    let entries = support::fake_log(&log);
+    let init_msg = entries
+        .iter()
+        .find(|e| e["method"] == "initialize")
+        .expect("child luau-lsp received initialize");
+    assert_eq!(
+        init_msg["params"]["workspaceFolders"][0]["name"],
+        json!("mint"),
+        "mint lsp must name its internal luau-lsp workspace 'mint', not the folder basename"
+    );
+
+    // Now force `rojo sourcemap` to fail mid-write after writing partial bytes to `--output`.
+    std::fs::write(&fail_marker, "1").unwrap();
+    let rojo_json = project.0.join("default.project.json");
+    let current_proj = std::fs::read_to_string(&rojo_json).unwrap();
+    std::fs::write(&rojo_json, format!("{current_proj}\n")).unwrap();
+    let edited = src.replace("100", "120");
+    client.change(&hero, 2, &edited);
+    client.settle();
+
+    // The valid `.mint/lsp/sourcemap.json` must NOT have been truncated or overwritten,
+    // and no `.tmp.` file may remain in `.mint/lsp/`.
+    let after = std::fs::read_to_string(&sourcemap_path).expect("sourcemap.json still present");
+    assert_eq!(
+        after, valid,
+        "failed `rojo sourcemap` must not clobber an existing valid .mint/lsp/sourcemap.json"
+    );
+    let lsp_dir_files: Vec<String> = std::fs::read_dir(project.0.join(".mint/lsp"))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        !lsp_dir_files.iter().any(|n| n.contains(".tmp.")),
+        "no temporary sourcemap file may remain in .mint/lsp/: {lsp_dir_files:?}"
+    );
+    assert!(
+        !project.0.join("sourcemap.json").exists(),
+        "mint lsp must never write root sourcemap.json"
+    );
+
+    let shown: Vec<String> = client
+        .notifications
+        .iter()
+        .filter(|n| n["method"] == "window/showMessage")
+        .filter_map(|n| n["params"]["message"].as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        shown
+            .iter()
+            .any(|m| m.contains("`rojo sourcemap` failed: fake rojo: failed mid-write")),
+        "expected Mint's own rojo failure message, got: {shown:?}"
+    );
+    assert!(
+        !shown
+            .iter()
+            .any(|m| m.contains("Failed to load") || m.contains("Studio Plugin")),
+        "mint lsp must never emit the external Luau extension popup: {shown:?}"
+    );
+    let stderr = client.log();
+    assert_eq!(client.shutdown(), 0);
+    assert!(
+        !stderr.contains("Failed to load") && !stderr.contains("Studio Plugin"),
+        "mint lsp stderr must not contain child sourcemap failure either: {stderr}"
+    );
+}

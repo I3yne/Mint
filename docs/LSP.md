@@ -150,6 +150,8 @@ Each of these is reported once per session with a `window/showMessage`, and Mint
 | luau-lsp exits unexpectedly | Restarted after 0.2 s, then 0.4 s; logged, not shown. The third exit within a minute stops the restarts, with one warning. |
 | luau-lsp does not answer a hover or definition request within 10 s | The request is answered with nothing. |
 
+`mint lsp` writes its Rojo sourcemap atomically to `<cache>/lsp/sourcemap.json` (temporary sibling file plus rename, so an existing valid sourcemap is never truncated on failure) and passes workspace name `mint` to its managed `luau-lsp` children (`D209`). If an editor displays `Failed to load sourcemap.json for workspace '<Folder>'. You can use the Studio Plugin for DataModel info instead`, that popup comes from a separate standalone `luau-lsp` started by the editor's Luau extension on `.luau` files (for example `out/*.luau`), not from `mint lsp`; see [ZED.md](ZED.md#avoiding-the-luau-extensions-sourcemapjson-popup).
+
 ## Completion
 
 Mint completes what its own index knows for certain, and nothing else. An item is offered only where the compiler accepts it: `@replicated` is not offered in a class that is not `@server`, `use` lists components and not classes, `Shutdown` is not offered to a client class. Where the server cannot tell what the position is, it offers nothing, and the editor falls back to whatever it does by itself (Zed: words from the buffer).

@@ -496,14 +496,23 @@ fn main() {
     log(&json!({"argv": arguments}));
     if arguments.first().map(String::as_str) == Some("sourcemap") {
         // `rojo sourcemap <project> --output <file>`.
-        if std::env::var("FAKE_ROJO_FAILS").is_ok() {
-            eprintln!("fake rojo: the project file is broken");
-            std::process::exit(1);
-        }
         let output = arguments
             .iter()
             .position(|argument| argument == "--output")
             .and_then(|at| arguments.get(at + 1));
+        if std::env::var("FAKE_ROJO_FAILS").is_ok() {
+            eprintln!("fake rojo: the project file is broken");
+            std::process::exit(1);
+        }
+        if let Ok(marker) = std::env::var("FAKE_ROJO_FAILS_FILE")
+            && std::path::Path::new(&marker).exists()
+        {
+            if let Some(path) = output {
+                let _ = std::fs::write(path, "TRUNCATED");
+            }
+            eprintln!("fake rojo: failed mid-write");
+            std::process::exit(1);
+        }
         match output {
             Some(path)
                 if std::fs::write(
