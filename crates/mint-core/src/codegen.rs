@@ -1360,6 +1360,8 @@ pub fn compile_project(
     }
 
     let name = &schema.name;
+    let exported_type = schema.class_name.as_deref().unwrap_or(name);
+    let alias = schema.class_name.as_deref().filter(|alias| *alias != name);
     if !crate::config::valid_identifier(name) {
         return Err(err(
             path,
@@ -2224,6 +2226,9 @@ pub fn compile_project(
         if uses_mint_name {
             scoped_locals.push("Mint".into());
         }
+        if let Some(alias) = alias {
+            scoped_locals.push(alias.to_owned());
+        }
         let field_context = ResolveContext {
             file_locals: &scoped_locals,
             ..static_context
@@ -2664,6 +2669,9 @@ pub fn compile_project(
             }
             if uses_mint_name {
                 scoped_locals.push("Mint".into());
+            }
+            if let Some(alias) = alias {
+                scoped_locals.push(alias.to_owned());
             }
             let context = ResolveContext {
                 fields: &field_names,
@@ -3489,8 +3497,11 @@ pub fn compile_project(
                 .collect::<String>()
         })
         .unwrap_or_default();
+    let alias_prologue = alias
+        .map(|alias| format!("local {alias} = {name}; local _ = {alias}; "))
+        .unwrap_or_default();
     let prologue = format!(
-        "{service_prologue}{pool_prologue}{builtin_prologue}{import_prologue}{component_prologue}{interface_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{replication_prologue}{binding_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{replication_class}{forwards}"
+        "{service_prologue}{pool_prologue}{builtin_prologue}{import_prologue}{component_prologue}{interface_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{replication_prologue}{binding_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {alias_prologue}{parent_copy}{runtime_class}{replication_class}{forwards}"
     );
     let prologue = if out[insert..].starts_with('\n') || out[insert..].starts_with("\r\n") {
         prologue.trim_end()
@@ -3568,14 +3579,14 @@ pub fn compile_project(
             public.push_str(", ");
         }
         public.push_str(&format!(
-            "Destroy: (self: {name}) -> (), HasTag: (self: {name}, tag: string) -> boolean"
+            "Destroy: (self: {exported_type}) -> (), HasTag: (self: {exported_type}, tag: string) -> boolean"
         ));
     }
     if dynamic_tags && !parent_dynamic_tags {
         if !public.is_empty() {
             public.push_str(", ");
         }
-        public.push_str(&format!("AddTag: (self: {name}, tag: string) -> (), RemoveTag: (self: {name}, tag: string) -> ()"));
+        public.push_str(&format!("AddTag: (self: {exported_type}, tag: string) -> (), RemoveTag: (self: {exported_type}, tag: string) -> ()"));
     }
     for (sig_idx, signal) in schema.signals.iter().enumerate() {
         if !public.is_empty() {
@@ -3596,12 +3607,12 @@ pub fn compile_project(
             public.push_str(", ");
         }
         if let Some(epi) = fn_epilogues.get(&m.name) {
-            public.push_str(&epi.format_method(&m.name, Some(name)));
+            public.push_str(&epi.format_method(&m.name, Some(exported_type)));
         } else {
             let args = param_decl(&m.params);
             let comma = if args.is_empty() { "" } else { ", " };
             public.push_str(&format!(
-                "{}: (self: {name}{comma}{args}) -> {}",
+                "{}: (self: {exported_type}{comma}{args}) -> {}",
                 m.name,
                 m.returns.as_deref().unwrap_or("()")
             ));
@@ -3665,7 +3676,10 @@ pub fn compile_project(
                 .collect::<String>()
         })
         .unwrap_or_default();
-    out.push_str(&format!("-- [mint] generated\nexport type {name} = {parent_intersection}{component_intersection}{interface_intersection}{{ {public} }}\ntype {name}Internal = {name} & {{ {private} }}\n"));
+    let file_stem_alias = alias
+        .map(|_| format!("export type {name} = {exported_type}\n"))
+        .unwrap_or_default();
+    out.push_str(&format!("-- [mint] generated\nexport type {exported_type} = {parent_intersection}{component_intersection}{interface_intersection}{{ {public} }}\n{file_stem_alias}type {name}Internal = {exported_type} & {{ {private} }}\n"));
     if runtime.as_ref().is_some_and(|runtime| runtime.debug) {
         out.push_str(&format!("-- [mint:debug]\n{name}.__debug = true\n"));
         // Timer and Input tracing are per-build, not per-class: enable them from
@@ -4026,7 +4040,7 @@ pub fn compile_project(
         initialization
     };
     out.push_str(&format!(
-        "function {name}.new({decl}): {name}\n{initialization}"
+        "function {name}.new({decl}): {exported_type}\n{initialization}"
     ));
     if binding_target.is_some() {
         // The `;` matters: the next generated statement may start with `(`
@@ -4193,19 +4207,25 @@ pub fn compile_project(
         }
     }
     out.push_str("    return self\nend\n");
-    out.push_str(&format!("function {name}.is(obj: any): boolean\n    if type(obj) ~= \"table\" then return false end\n    local mt = getmetatable(obj) :: any\n    return mt == {name} or (type(mt) == \"table\" and mt.__parent == {name})\nend\nfunction {name}.cast(obj: any): {name}?\n    if {name}.is(obj) then return obj :: {name} end\n    return nil\nend\n"));
+    out.push_str(&format!("function {name}.is(obj: any): boolean\n    if type(obj) ~= \"table\" then return false end\n    local mt = getmetatable(obj) :: any\n    return mt == {name} or (type(mt) == \"table\" and mt.__parent == {name})\nend\nfunction {name}.cast(obj: any): {exported_type}?\n    if {name}.is(obj) then return obj :: {exported_type} end\n    return nil\nend\n"));
     let mut class_members = vec![
-        format!("new: ({decl}) -> {name}"),
+        format!("new: ({decl}) -> {exported_type}"),
         "is: (obj: any) -> boolean".into(),
-        format!("cast: (obj: any) -> {name}?"),
+        format!("cast: (obj: any) -> {exported_type}?"),
     ];
     if runtime.is_some() {
-        class_members.push(format!("Destroy: (self: {name}) -> ()"));
-        class_members.push(format!("HasTag: (self: {name}, tag: string) -> boolean"));
+        class_members.push(format!("Destroy: (self: {exported_type}) -> ()"));
+        class_members.push(format!(
+            "HasTag: (self: {exported_type}, tag: string) -> boolean"
+        ));
     }
     if dynamic_tags {
-        class_members.push(format!("AddTag: (self: {name}, tag: string) -> ()"));
-        class_members.push(format!("RemoveTag: (self: {name}, tag: string) -> ()"));
+        class_members.push(format!(
+            "AddTag: (self: {exported_type}, tag: string) -> ()"
+        ));
+        class_members.push(format!(
+            "RemoveTag: (self: {exported_type}, tag: string) -> ()"
+        ));
     }
     for (field, ty) in schema
         .fields
@@ -4223,7 +4243,7 @@ pub fn compile_project(
             let args = param_decl(&method.params);
             let comma = if args.is_empty() { "" } else { ", " };
             class_members.push(format!(
-                "{}: (self: {name}{comma}{args}) -> {}",
+                "{}: (self: {exported_type}{comma}{args}) -> {}",
                 method.name,
                 method.returns.as_deref().unwrap_or("()")
             ));
@@ -4248,12 +4268,12 @@ pub fn compile_project(
         .filter(|m| matches!(m.kind, MethodKind::Public | MethodKind::Override))
     {
         if let Some(epi) = fn_epilogues.get(&method.name) {
-            class_members.push(epi.format_method(&method.name, Some(name)));
+            class_members.push(epi.format_method(&method.name, Some(exported_type)));
         } else {
             let args = param_decl(&method.params);
             let comma = if args.is_empty() { "" } else { ", " };
             class_members.push(format!(
-                "{}: (self: {name}{comma}{args}) -> {}",
+                "{}: (self: {exported_type}{comma}{args}) -> {}",
                 method.name,
                 method.returns.as_deref().unwrap_or("()")
             ));

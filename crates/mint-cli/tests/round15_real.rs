@@ -183,7 +183,7 @@ end
 }
 
 #[test]
-#[ignore = "needs luau-lsp, the Roblox definitions and rojo (red in M0 until M4)"]
+#[ignore = "needs luau-lsp, the Roblox definitions and rojo"]
 fn obs5_cross_class_reference_with_distinct_class_name_and_subfolder_resolves_strict_types_and_hover()
  {
     let n_class = "\
@@ -687,4 +687,169 @@ end
         "didSave must deliver real Luau.TypeError labeled source='luau-lsp': {after_save:#?}"
     );
     assert_eq!(client.shutdown(), 0);
+}
+
+#[test]
+#[ignore = "needs luau-lsp, the Roblox definitions and rojo"]
+fn m4_real_init_mint_inheritance_components_and_self_type_strict_and_lune() {
+    let comp_file = "\
+extends Component
+className HealthComp
+var hp: number = 100
+func Heal(n: number)
+    hp += n
+end
+";
+    let base_file = "\
+className BaseActor
+var id: number = 1
+func BasePing(): number
+    return id
+end
+";
+    let hero_file = "\
+className Hero
+extends BaseActor
+use HealthComp
+var rival: Hero? = nil
+func SpawnRival(): Hero
+    return Hero.new()
+end
+func CheckIs(v: any): boolean
+    local casted = Hero.cast(v)
+    if casted then
+        return Hero.is(v) and casted:BasePing() == 1
+    end
+    return false
+end
+";
+    let sub_init = "\
+className SubHub
+var ok: boolean = true
+func Ready(): boolean
+    return ok
+end
+";
+    let sub_child = "\
+className SubChild
+var rootRef: RootGame? = nil
+var hubRef: SubHub? = nil
+var compRef: HealthComp? = nil
+func VerifyTypes(h: Hero, c: HealthComp): boolean
+    local r = RootGame.new()
+    local s = SubHub.new()
+    c:Heal(5)
+    return h:BasePing() == 1 and r:RootOk() and s:Ready()
+end
+";
+    let root_init = "\
+className RootGame
+var heroRef: Hero? = nil
+func RootOk(): boolean
+    local h = Hero.new()
+    local r = h:SpawnRival()
+    local s = SubHub.new()
+    return h:CheckIs(r) and s:Ready()
+end
+";
+
+    let (project, rojo) = real_project(
+        "r15-real-m4-clean",
+        "",
+        &[
+            ("CompFile.mint", comp_file),
+            ("BaseFile.mint", base_file),
+            ("x/HeroFile.mint", hero_file),
+            ("sub/init.mint", sub_init),
+            ("sub/child.mint", sub_child),
+            ("init.mint", root_init),
+        ],
+    );
+    build(&project.0);
+    let (code, diags) = check_json(&project.0, &rojo);
+    assert_eq!(
+        code,
+        Some(0),
+        "strict check on init.mint + distinct className + inheritance + component must be clean: {diags:#?}"
+    );
+    assert!(
+        diags.is_empty(),
+        "expected zero diagnostics, got: {diags:#?}"
+    );
+
+    // Verify strict negative check: misspelled members on `Hero`, `HealthComp`, `RootGame`, and `SubHub` are caught!
+    let broken_child = "\
+className SubChild
+func Broken(h: Hero, c: HealthComp)
+    local r = RootGame.new()
+    local s = SubHub.new()
+    h:MisspelledHeroMethod()
+    c:MisspelledCompMethod()
+    r:MisspelledRootMethod()
+    s:MisspelledSubMethod()
+end
+";
+    std::fs::write(project.path("sub/child.mint"), broken_child).unwrap();
+    build(&project.0);
+    let (bad_code, bad_diags) = check_json(&project.0, &rojo);
+    assert_eq!(bad_code, Some(1));
+    for (line, needle) in [
+        (5u64, "MisspelledHeroMethod"),
+        (6, "MisspelledCompMethod"),
+        (7, "MisspelledRootMethod"),
+        (8, "MisspelledSubMethod"),
+    ] {
+        assert!(
+            bad_diags.iter().any(|d| {
+                d["line"] == line
+                    && d["code"] == "Luau.TypeError"
+                    && d["message"].as_str().is_some_and(|m| m.contains(needle))
+            }),
+            "expected strict Luau.TypeError for {needle} on line {line}, got: {bad_diags:#?}"
+        );
+    }
+
+    // Restore clean `sub/child.mint` and verify Lune runtime execution if `lune` is available.
+    std::fs::write(project.path("sub/child.mint"), sub_child).unwrap();
+    let lune_build = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .args(["build", "--target", "lune"])
+        .current_dir(&project.0)
+        .output()
+        .expect("mint build --target lune");
+    assert!(
+        lune_build.status.success(),
+        "Lune build failed: {}",
+        String::from_utf8_lossy(&lune_build.stderr)
+    );
+    let lune = program("lune", "MINT_LUNE");
+    {
+        let runner = project.0.join("run_m4.luau");
+        std::fs::write(
+            &runner,
+            "(getfenv(0) :: any).script = { GetAttribute = function() return false end }\n\
+             (getfenv(0) :: any).task = require(\"@lune/task\")\n\
+             local RootGame = require(\"./out/shared\")\n\
+             local SubChild = require(\"./out/shared/sub/child\")\n\
+             local Hero = require(\"./out/shared/x/HeroFile\")\n\
+             local root = RootGame.new()\n\
+             assert(root:RootOk() == true, \"root:RootOk\")\n\
+             local child = SubChild.new()\n\
+             local hero = Hero.new()\n\
+             assert(child:VerifyTypes(hero, hero :: any) == true, \"child:VerifyTypes\")\n\
+             assert(hero.hp == 105, \"component Heal\")\n\
+             print(\"M4_LUNE_OK\")\n",
+        )
+        .unwrap();
+        let run = Command::new(lune)
+            .args(["run", runner.to_str().unwrap()])
+            .current_dir(&project.0)
+            .output()
+            .expect("run lune");
+        assert!(
+            run.status.success() && String::from_utf8_lossy(&run.stdout).contains("M4_LUNE_OK"),
+            "Lune runtime failed: stdout={}\nstderr={}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
 }

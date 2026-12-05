@@ -174,6 +174,12 @@ impl RojoMap {
         );
         if mapping.path == output {
             // A project may map an individual file; its virtual node already names it.
+        } else if matches!(
+            instance.last().map(String::as_str),
+            Some("init.luau" | "init.lua")
+        ) {
+            // Rojo collapses `<dir>/init.luau` onto `<dir>` itself as a ModuleScript.
+            instance.pop();
         } else if let Some(last) = instance.last_mut()
             && let Some(stem) = last
                 .strip_suffix(".luau")
@@ -216,16 +222,26 @@ impl RojoMap {
         let to = self.instance_path(to)?;
         let wait = wait && *from_side == Side::Client && *to_side == Side::Shared;
         let mut expr = if from[0] == to[0] && !wait {
-            let dir = &from[..from.len() - 1];
-            let common = dir.iter().zip(&to).take_while(|(a, b)| a == b).count();
-            let mut s = "script.Parent".to_owned();
-            for _ in common..dir.len() {
-                s.push_str(".Parent");
+            if to.len() > from.len() && to.starts_with(&from) {
+                let mut s = "script".to_owned();
+                for part in &to[from.len()..] {
+                    access(&mut s, part);
+                }
+                s
+            } else if from == to {
+                "script".to_owned()
+            } else {
+                let dir = &from[..from.len() - 1];
+                let common = dir.iter().zip(&to).take_while(|(a, b)| a == b).count();
+                let mut s = "script.Parent".to_owned();
+                for _ in common..dir.len() {
+                    s.push_str(".Parent");
+                }
+                for part in &to[common..] {
+                    access(&mut s, part);
+                }
+                s
             }
-            for part in &to[common..] {
-                access(&mut s, part);
-            }
-            s
         } else {
             let mut s = format!(
                 "game:GetService({})",

@@ -182,6 +182,7 @@ Automated M0 red-first tests added before any fix:
        - `Unknown type 'Enemy.Enemy'`
      - **Unmapped Rojo `default.project.json`** (e.g. `$path = "src"` instead of `out/shared`, `out/server`, `out/client`) causes `mint check` / `mint lsp` to report `MINT0602` on `default.project.json` (which an editor with only `src/*.mint` open does not highlight inline unless surfaced clearly).
 - **Red test:** `crates/mint-cli/tests/round15_real.rs::obs5_cross_class_reference_with_distinct_class_name_and_subfolder_resolves_strict_types_and_hover`
+- **M4 resolution (`D208`):** `codegen.rs` and `codegen/component.rs` now export `export type <ClassName>` (plus `export type <file_stem> = <ClassName>` when `className != file_stem`, keeping all existing golden files byte-identical and `.mintmap` strictly line-preserving) and bind `<ClassName>` inside the declaring class's own scope; `rojo.rs`, `build/mod.rs` (`lune_require`), and `build/validate.rs` (`check_init_module_collisions`) align `init.mint` (`<dir>/init.luau`) module-node paths with Rojo 7.7.0 (`script.<child>`, `script.Parent`) and Lune 0.11.1 (`@self/<child>`, `../<dir>`). Verified under `--!strict` with real `luau-lsp 1.70.1`, `rojo 7.7.0`, and `lune 0.11.1` (`obs5_*`, `m4_real_*`).
 
 ---
 

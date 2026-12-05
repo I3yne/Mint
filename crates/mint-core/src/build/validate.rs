@@ -503,9 +503,62 @@ pub(crate) fn project(ctx: &mut BuildContext) -> Result<()> {
         }
     }
     check_packages(ctx, &mut errors);
+    check_init_module_collisions(ctx, &mut errors);
     ctx.parents = parents;
     check_native_member_and_service_accesses(ctx, &mut errors);
     errors.finish()
+}
+
+fn check_init_module_collisions(ctx: &BuildContext, errors: &mut Diagnostics) {
+    let mut seen_nodes = BTreeMap::<String, (usize, bool)>::new();
+    for id in 0..ctx.parsed.len() {
+        let out_path = ctx.output_path(id);
+        let Ok(rel) = out_path.strip_prefix(&ctx.out) else {
+            continue;
+        };
+        let is_init = rel.file_name().and_then(|n| n.to_str()) == Some("init.luau");
+        let node = if is_init {
+            rel.parent().unwrap_or(Path::new("")).to_path_buf()
+        } else {
+            rel.with_extension("")
+        };
+        let key = crate::paths::display_path(&node).to_lowercase();
+        if is_init && key == "shared/mint" {
+            let (path, source) = &ctx.inputs[id];
+            errors.push(Diagnostic::error(
+                "MINT0101",
+                path,
+                source,
+                Span::new(source, 0, 0),
+                "source output collides with generated shared/Mint runtime folder",
+                "rename or move this source file",
+            ));
+            continue;
+        }
+        if let Some(&(prev_id, prev_is_init)) = seen_nodes.get(&key)
+            && (is_init || prev_is_init)
+        {
+            let (path, source) = &ctx.inputs[id];
+            let prev_rel = ctx
+                .output_path(prev_id)
+                .strip_prefix(&ctx.out)
+                .map(crate::paths::display_path)
+                .unwrap_or_default();
+            errors.push(Diagnostic::error(
+                "MINT0101",
+                path,
+                source,
+                Span::new(source, 0, 0),
+                format!(
+                    "module output '{}' collides with '{prev_rel}': '<dir>/init.luau' and '<dir>.luau' resolve to the same module",
+                    crate::paths::display_path(rel),
+                ),
+                "rename one of the source files",
+            ));
+        } else {
+            seen_nodes.insert(key, (id, is_init));
+        }
+    }
 }
 
 fn reactive_signal_name(field: &str) -> String {

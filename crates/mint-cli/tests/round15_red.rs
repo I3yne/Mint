@@ -1427,3 +1427,174 @@ end
     );
     assert_eq!(client.shutdown(), 0);
 }
+
+// ============================================================================
+// M4 — Types for classes, self-references, and Rojo/Lune `init.mint` paths
+// ============================================================================
+
+#[test]
+fn m4_distinct_class_name_exports_type_and_init_mint_resolves_rojo_and_lune_paths() {
+    let comp_file = "\
+extends Component
+className HealthComp
+var hp: number = 100
+func Heal(n: number)
+    hp += n
+end
+";
+    let base_file = "\
+className BaseActor
+var id: number = 1
+func BasePing(): number
+    return id
+end
+";
+    let hero_file = "\
+className Hero
+extends BaseActor
+use HealthComp
+var rival: Hero? = nil
+func SpawnRival(): Hero
+    return Hero.new()
+end
+func CheckIs(v: any): boolean
+    if v is Hero then
+        return v:BasePing() == 1
+    end
+    return false
+end
+";
+    let sub_init = "\
+className SubHub
+var ok: boolean = true
+func Ready(): boolean
+    return ok
+end
+";
+    let sub_child = "\
+className SubChild
+var rootRef: RootGame? = nil
+var hubRef: SubHub? = nil
+func PingAll(): boolean
+    local r = RootGame.new()
+    local s = SubHub.new()
+    return r:RootOk() and s:Ready()
+end
+";
+    let root_init = "\
+className RootGame
+var heroRef: Hero? = nil
+var compRef: HealthComp? = nil
+func RootOk(): boolean
+    local h = Hero.new()
+    local s = SubHub.new()
+    return h:BasePing() == 1 and s:Ready()
+end
+";
+
+    let project = TempProject::new(
+        "r15-m4-paths",
+        "",
+        &[
+            ("CompFile.mint", comp_file),
+            ("BaseFile.mint", base_file),
+            ("x/HeroFile.mint", hero_file),
+            ("sub/init.mint", sub_init),
+            ("sub/child.mint", sub_child),
+            ("init.mint", root_init),
+        ],
+    );
+
+    let out = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .args(["build"])
+        .current_dir(&project.0)
+        .output()
+        .expect("run mint build");
+    assert!(
+        out.status.success(),
+        "Roblox build must succeed: stdout={}\nstderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let comp_luau = std::fs::read_to_string(project.0.join("out/shared/CompFile.luau")).unwrap();
+    assert!(
+        comp_luau.contains("export type HealthComp ="),
+        "CompFile.luau must export `HealthComp`, got:\n{comp_luau}"
+    );
+    let hero_luau = std::fs::read_to_string(project.0.join("out/shared/x/HeroFile.luau")).unwrap();
+    assert!(
+        hero_luau.contains("export type Hero ="),
+        "HeroFile.luau must export `Hero`, got:\n{hero_luau}"
+    );
+    let hero_map: Value = serde_json::from_str(
+        &std::fs::read_to_string(project.0.join(".mint/maps/shared/x/HeroFile.mintmap")).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        hero_map.get("remap").is_none(),
+        "HeroFile.mintmap must stay strictly line-preserving: {hero_map}"
+    );
+    assert_eq!(hero_map["lineCount"], hero_file.lines().count());
+
+    let root_luau = std::fs::read_to_string(project.0.join("out/shared/init.luau")).unwrap();
+    assert!(
+        root_luau.contains("require(script.x.HeroFile)"),
+        "init.luau must require child subfolder via `script.x.HeroFile`, got:\n{root_luau}"
+    );
+    assert!(
+        root_luau.contains("require(script.sub)"),
+        "init.luau must require `sub/init.luau` via `script.sub`, got:\n{root_luau}"
+    );
+
+    let child_luau = std::fs::read_to_string(project.0.join("out/shared/sub/child.luau")).unwrap();
+    assert!(
+        child_luau.contains("local SubHub = require(script.Parent);"),
+        "sub/child.luau must require `sub/init.luau` via `script.Parent`, got:\n{child_luau}"
+    );
+    assert!(
+        child_luau.contains("local RootGame = require(script.Parent.Parent);"),
+        "sub/child.luau must require `init.luau` via `script.Parent.Parent`, got:\n{child_luau}"
+    );
+
+    let lune_out = Command::new(env!("CARGO_BIN_EXE_mint"))
+        .args(["build", "--target", "lune"])
+        .current_dir(&project.0)
+        .output()
+        .expect("run mint build --target lune");
+    assert!(
+        lune_out.status.success(),
+        "Lune build must succeed: stdout={}\nstderr={}",
+        String::from_utf8_lossy(&lune_out.stdout),
+        String::from_utf8_lossy(&lune_out.stderr)
+    );
+    let root_lune = std::fs::read_to_string(project.0.join("out/shared/init.luau")).unwrap();
+    assert!(
+        root_lune.contains("require(\"@self/x/HeroFile\")")
+            && root_lune.contains("require(\"@self/sub\")"),
+        "Lune init.luau must use `@self/...` for children and collapse `/init`, got:\n{root_lune}"
+    );
+    let child_lune = std::fs::read_to_string(project.0.join("out/shared/sub/child.luau")).unwrap();
+    assert!(
+        child_lune.contains("require(\"../sub\")")
+            && child_lune.contains("require(\"../../shared\")"),
+        "Lune sub/child.luau must require parent init modules by directory name, got:\n{child_lune}"
+    );
+
+    // Colliding `sub.mint` + `sub/init.mint` must fail cleanly with MINT0101.
+    let colliding = TempProject::new(
+        "r15-m4-collide",
+        "",
+        &[
+            ("sub.mint", "className SubFile\nvar a: number = 1\n"),
+            ("sub/init.mint", "className SubInit\nvar b: number = 2\n"),
+        ],
+    );
+    let (code, report) = mint_check_json(&colliding.0);
+    let diags = report["diagnostics"].as_array().expect("diagnostics array");
+    assert_eq!(code, Some(1));
+    assert!(
+        diags.iter().any(|d| d["code"] == "MINT0101"),
+        "expected MINT0101 on colliding sub.mint + sub/init.mint, got: {diags:?}"
+    );
+}

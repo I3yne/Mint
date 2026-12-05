@@ -2982,9 +2982,9 @@ Verification: `cargo test -p mint-core --lib complete` (14 tests: one-name form 
 - [x] M3.4 Document `luauDiagnostics` and filter rules in `docs/LSP.md`, `docs/ZED.md`, and `site/pages/reference/lsp.md` (`site_gen.py`), and pass `scripts/check-all.sh`.
 
 ## R15 M4 Types for classes
-- [ ] M4.1 Line-preserving `export type <ClassName>` for classes and components (`codegen.rs`, `codegen/component.rs`, `codegen/system.rs`) so cross-class references resolve even when `className != file_stem` or in subfolders (`src/x/n.mint`), and fix/diagnose `init.mint` Rojo path handling.
-- [ ] M4.2 Verify with real `luau-lsp 1.70.1` + `rojo 7.7.0` under `--!strict`: misspelled member caught on instances and typed parameters/fields, hover shows real class type, no `unknown global 'script'`, runtime behaviour unchanged.
-- [ ] M4.3 Update golden files deliberately, wire `round15_real` into `scripts/check-all.sh`, log decisions, and pass `scripts/check-all.sh`.
+- [x] M4.1 Line-preserving `export type <ClassName>` (plus `<file_stem>` alias and self-scope binding when `className != file_stem`) for classes and components (`codegen.rs`, `codegen/component.rs`), and Rojo/Lune `init.mint` module-node path resolution + collision validation (`rojo.rs`, `build/mod.rs`, `build/validate.rs`, `D208`).
+- [x] M4.2 Verified with real `luau-lsp 1.70.1`, `rojo 7.7.0`, and `lune 0.11.1` under `--!strict`: misspelled members caught on instances and typed parameters/fields (`Caution 8`), hover shows real class type (`NClass`), zero `Unknown global 'script'` or `Unknown type`, and Lune runtime execution passes (`obs5_*`, `m4_real_*`).
+- [x] M4.3 Existing 34 snapshot projects / 162 `.mint` files verified byte-identical (`check-snapshot.sh`), full `round15_real` suite wired into `scripts/check-all.sh`, `D208` recorded in `docs/DECISIONS.md`, and `scripts/check-all.sh` passed.
 
 ## R15 M5 The sourcemap popup
 - [ ] M5.1 Confirm `mint lsp` sourcemap startup/path/timing/cwd cannot trigger `RobloxLanguageServer.cpp`'s popup and add regression coverage.

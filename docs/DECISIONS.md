@@ -2640,6 +2640,27 @@ The ten steps of `mint packages sync`:
 
 **How to verify.** `crates/mint-cli/tests/round15_red.rs` (`m3_*`), `crates/mint-cli/tests/round15_real.rs` (`obs4_*`, `m3_real_*`), `crates/mint-cli/tests/{lsp_luau.rs,lsp_paused.rs,lsp_step3.rs}`, `scripts/site_gen.py --check`, and `bash scripts/check-all.sh`.
 
+## D208: Line-preserving exported class types for distinct `className`s and Rojo/Lune `init.mint` module paths (Round 15 M4)
+
+**Question.** Observation 5 and Caution 8 (`docs/ROUND15_FINDINGS.md`) proved two real compiler bugs when classes reference each other across files and subfolders:
+1. **Bug 5A (`className != file_stem`, e.g. `src/HeroFile.mint` with `className Hero`, `src/x/n.mint` with `className NClass`, `src/CompFile.mint` with `extends Component` + `className HealthComp`):** every importer emitted `local NClass = require(script.Parent.x.n); type NClass = NClass.NClass; `, while `codegen.rs` and `codegen/component.rs` exported only `export type <file_stem>` (`export type n`, `export type HeroFile`, `export type CompFile`) and did not bind `<ClassName>` in the declaring file's own `ResolveContext` or prologue. Under `luau-lsp 1.70.1`, `type NClass = NClass.NClass` failed with `Luau.TypeError: Unknown type 'NClass.NClass'` and bound `NClass` to `*error-type*`, silently disabling strict member checking on every typed field and parameter (`arg:BogusParamMethod()` produced zero errors — confirming Caution 8!).
+2. **Bug 5B (`init.mint` -> `<dir>/init.luau`, e.g. `src/init.mint` or `src/sub/init.mint`):** Rojo 7.7.0 collapses `<dir>/init.luau` onto `<dir>` itself as a `ModuleScript` (no child named `init`), and Lune 0.11.1 rejects `require("./sub/init")` and `require("./x/n")` from `init.luau` (`could not resolve child component "init" (ambiguous)`), requiring `@self/...` for children of an `init.luau` module and `<parent>/<dir>` when requiring an `init.luau` module from outside. `RojoMap` and `lune_require` treated `init.luau` like an ordinary child file, producing `Unknown require` in `luau-lsp` and runtime require errors in Lune.
+
+**Choices and reasons.**
+1. **Exporting the structural type under `<ClassName>` with a `<file_stem>` compatibility alias (`codegen.rs`, `codegen/component.rs`).**
+   - When `className == file_stem` (or `className` is omitted), generated Luau is **100% byte-identical** to previous rounds across all 34 snapshot projects and 162 `.mint` files.
+   - When `className` (`exported_type`) differs from `file_stem` (`name`):
+     - In `codegen.rs`, the `-- [mint] generated` epilogue (after all user lines, keeping `.mintmap` `remap` empty and strictly line-preserving) emits `export type {exported_type} = ...` followed by `export type {name} = {exported_type}`, types `new`, `cast`, `Destroy`, `HasTag`, `AddTag`, `RemoveTag`, and public/override methods against `{exported_type}` (so `luau-lsp` hover and `Luau.TypeError` messages display the author's `className` rather than the file stem), adds `{alias}` to `scoped_locals`, and binds `local {alias} = {name}; local _ = {alias}; ` in the line-1 prologue so self-references (`Hero.new()`, `Hero.cast(v)`, `v is Hero`, `var rival: Hero?`) inside the declaring file compile and type-check cleanly without `Luau.LocalUnused`.
+     - In `codegen/component.rs`, the descriptor epilogue emits `export type {exported_type} = ...` followed by `export type {file_stem} = {exported_type}`, so both importer `type HealthComp = HealthComp.HealthComp` and host `use` intersections (`__mint_component_0.CompFile`) resolve.
+     - `codegen/system.rs` already exported `export type {alias} = {name}`, and `data_file.rs` / `interface_file.rs` already exported `{declared_name}`.
+2. **Exact Rojo 7.7.0 and Lune 0.11.1 `init.mint` module-node resolution (`rojo.rs`, `build/mod.rs`, `build/validate.rs`).**
+   - `RojoMap::instance_path` pops `"init.luau"` / `"init.lua"` onto the parent directory node (still enforcing `instance.len() >= 2` so mapping an `init.luau` directly onto a DataModel service fails cleanly with `MINT0602`), and `RojoMap::module_require` emits `require(script.<descendant>)` when `to` is a strict descendant of `from` (`src/init.mint` -> `src/x/HeroFile.mint` emits `require(script.x.HeroFile)`, matching the owner's `script.x.n` path), `require(script.Parent)` for child -> `sub/init.mint`, and `require(script.Parent.Parent)` for grandchild -> root `init.mint`.
+   - `lune_require` resolves `init.luau` -> descendant via Luau's `@self/<rel>` prefix and collapses `/init.luau` targets to their directory name (`../sub`, `../../shared`), verified against real `lune 0.11.1`.
+   - `validate::check_init_module_collisions` rejects colliding `<dir>.mint` + `<dir>/init.mint` pairs on the same side (and `src/Mint/init.mint` colliding with `shared/Mint`) with `MINT0101` before codegen or Rojo runs.
+
+**How to verify.** `crates/mint-cli/tests/round15_red.rs::m4_distinct_class_name_exports_type_and_init_mint_resolves_rojo_and_lune_paths`, `crates/mint-cli/tests/round15_real.rs::{obs5_*,m4_real_*}` (verified with real `luau-lsp 1.70.1`, `rojo 7.7.0`, and `lune 0.11.1`), `bash scripts/check-snapshot.sh` (34 projects, 162 `.mint` files byte-identical), and `bash scripts/check-all.sh`.
+
+
 
 
 

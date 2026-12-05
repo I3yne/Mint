@@ -674,7 +674,12 @@ pub(super) fn emit_basic_with_types(
     }
     out.insert_str(insert, &prefix);
     mapping.splice(insert..insert, std::iter::repeat_n(insert, prefix.len()));
-    let type_name = &schema.name;
+    let type_name = component_name;
+    let file_stem_alias = if type_name != schema.name {
+        format!("\nexport type {} = {type_name}", schema.name)
+    } else {
+        String::new()
+    };
     let project_classes = imports.iter().map(|import| import.name).collect::<Vec<_>>();
     let aliases = file_type_aliases(class, source);
     let mut public = Vec::new();
@@ -732,7 +737,7 @@ pub(super) fn emit_basic_with_types(
         })
         .collect::<String>();
     let mut tail = format!(
-        "\nexport type {type_name} = {nested_types}{{ {} }}\n__component.__components = {{ {} }}\n__component.__fields = function(self: any)\n",
+        "\nexport type {type_name} = {nested_types}{{ {} }}{file_stem_alias}\n__component.__components = {{ {} }}\n__component.__fields = function(self: any)\n",
         public.join(", "),
         (0..components.len())
             .map(|id| format!("__mint_component_{id}"))
