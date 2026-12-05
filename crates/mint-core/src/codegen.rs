@@ -17,6 +17,7 @@ use std::path::Path;
 mod component;
 mod system;
 pub use component::ComponentImport;
+pub use system::filtered_alias_unused_artefact;
 
 struct Edit {
     start: usize,

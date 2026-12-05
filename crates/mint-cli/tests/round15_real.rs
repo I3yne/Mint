@@ -117,7 +117,7 @@ end
 }
 
 #[test]
-#[ignore = "needs luau-lsp, the Roblox definitions and rojo (red in M0 until M3/M4)"]
+#[ignore = "needs luau-lsp, the Roblox definitions and rojo"]
 fn obs4_system_with_distinct_class_name_has_no_unused_warning_while_real_unused_local_warns() {
     let combat = "\
 className CombatSystem
@@ -128,27 +128,57 @@ func Add(n: number)
     score += n
 end
 ";
-    let (project, rojo) = real_project("r15-real-obs4", "", &[("CombatFile.mint", combat)]);
+    let near_miss = "\
+className OtherSystem
+extends System
+func Check()
+    local CombatSystem = 1
+end
+";
+    let (project, rojo) = real_project(
+        "r15-real-obs4",
+        "",
+        &[("CombatFile.mint", combat), ("OtherFile.mint", near_miss)],
+    );
     build(&project.0);
     let (_, diags) = check_json(&project.0, &rojo);
     assert!(
         !diags.iter().any(|d| {
-            d["code"] == "Luau.LocalUnused"
+            d["file"]
+                .as_str()
+                .is_some_and(|f| f.ends_with("CombatFile.mint"))
+                && d["code"] == "Luau.LocalUnused"
                 && d["message"]
                     .as_str()
                     .is_some_and(|m| m.contains("CombatSystem"))
         }),
-        "System className alias must not emit Luau.LocalUnused on line 1: {diags:?}"
+        "System className alias must not emit Luau.LocalUnused on CombatFile.mint line 1: {diags:?}"
     );
     assert!(
         diags.iter().any(|d| {
-            d["code"] == "Luau.LocalUnused"
+            d["file"]
+                .as_str()
+                .is_some_and(|f| f.ends_with("CombatFile.mint"))
+                && d["code"] == "Luau.LocalUnused"
                 && d["line"] == 5
                 && d["message"]
                     .as_str()
                     .is_some_and(|m| m.contains("realUnused"))
         }),
-        "a genuine unused local inside the System must still warn: {diags:?}"
+        "a genuine unused local inside CombatFile.mint must still warn: {diags:?}"
+    );
+    assert!(
+        diags.iter().any(|d| {
+            d["file"]
+                .as_str()
+                .is_some_and(|f| f.ends_with("OtherFile.mint"))
+                && d["code"] == "Luau.LocalUnused"
+                && d["line"] == 4
+                && d["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("CombatSystem"))
+        }),
+        "near-miss user-written `local CombatSystem = 1` in OtherFile.mint must still warn: {diags:?}"
     );
 }
 
@@ -565,4 +595,96 @@ end
     );
     assert_eq!(ret_diags[0]["line"], 8);
     assert_eq!(ret_diags[0]["generated"], json!(false));
+}
+
+#[test]
+#[ignore = "needs luau-lsp, the Roblox definitions and rojo"]
+fn m3_real_luau_diagnostics_routing_and_native_unsaved_checks() {
+    let state_src = "enum State\n    Idle\n    Walk\nend\n";
+    let hero_clean = "\
+className Hero
+var hp: number = 100
+func Act()
+    print(hp, State.Idle)
+end
+";
+    let (project, rojo) = real_project(
+        "r15-real-m3",
+        "",
+        &[("State.mint", state_src), ("Hero.mint", hero_clean)],
+    );
+    build(&project.0);
+
+    let mut client = Client::start();
+    client.initialize(
+        json!({}),
+        json!({"debounceMs": 20, "rojo": rojo.to_string_lossy()}),
+    );
+    let hero_path = project.path("Hero.mint");
+    client.open(&hero_path, hero_clean);
+    client.settle();
+
+    // Unsaved edit with BOTH a Mint-native error (State.Sprint + self.hpp) AND a Luau type error:
+    // default on-save shows Mint-native live and withholds luau-lsp until save.
+    let unsaved_luau_only = "\
+className Hero
+var hp: number = 100
+func Act()
+    local bad: number = \"not-a-number\"
+    print(hp, bad)
+end
+";
+    let unsaved_mint_and_luau = "\
+className Hero
+var hp: number = 100
+func Act()
+    local bad: number = \"not-a-number\"
+    print(self.hpp, State.Sprint, bad)
+end
+";
+    client.change(&hero_path, 2, unsaved_mint_and_luau);
+    client.settle();
+    let dirty = client.shown(&hero_path);
+    assert!(
+        dirty.iter().filter(|d| d["code"] == "MINT0320").count() >= 2,
+        "expected live Mint-native MINT0320 for self.hpp and State.Sprint: {dirty:#?}"
+    );
+    assert!(
+        !dirty.iter().any(|d| d["source"] == "luau-lsp"),
+        "default on-save must withhold luau-lsp diagnostics while unsaved: {dirty:#?}"
+    );
+
+    client.change(&hero_path, 3, unsaved_luau_only);
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    client.settle();
+    assert!(
+        !client
+            .shown(&hero_path)
+            .iter()
+            .any(|d| d["source"] == "luau-lsp"),
+        "default on-save must keep withholding luau-lsp diagnostics before didSave: {:?}",
+        client.shown(&hero_path)
+    );
+
+    std::fs::write(&hero_path, unsaved_luau_only).unwrap();
+    client.save(&hero_path);
+    for _ in 0..60 {
+        client.settle();
+        if client
+            .shown(&hero_path)
+            .iter()
+            .any(|d| d["source"] == "luau-lsp" && d["code"] == "Luau.TypeError")
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let after_save = client.shown(&hero_path);
+    assert!(
+        after_save
+            .iter()
+            .any(|d| d["source"] == "luau-lsp" && d["code"] == "Luau.TypeError"),
+        "didSave must deliver real Luau.TypeError labeled source='luau-lsp': {after_save:#?}"
+    );
+    assert_eq!(client.shutdown(), 0);
 }

@@ -471,6 +471,8 @@ def lsp_page(notes: dict) -> str:
             return "not set"
         if key == "onChange":
             return '"all"' if raw == "true" else "not set"
+        if raw == "LuauDiagnostics::OnSave":
+            return '"on-save"'
         return raw
 
     for key, _, _ in options:

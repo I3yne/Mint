@@ -993,10 +993,24 @@ fn map_findings(
     let generated = std::str::from_utf8(check.output(output)?).ok()?;
     let pair = Pair::new(&map, &source.text, generated);
     let shown = mint_core::paths::display_path(output.strip_prefix(&check.out).unwrap_or(output));
+    let file_stem = source
+        .path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("");
     let mut findings = Vec::new();
     for diagnostic in raw {
         let (code, message) = code_and_message(diagnostic);
         let (line, column) = generated_position(&pair, &diagnostic["range"]["start"], luau);
+        if let Some(alias) = mint_core::codegen::filtered_alias_unused_artefact(
+            file_stem, generated, line, column, &code, &message,
+        ) {
+            trace!(
+                "filtered translation-artefact diagnostic on {}: {code} for System className alias '{alias}' ({shown}:{line}:{column})",
+                trace::shown(&source.path, Some(&check.out))
+            );
+            continue;
+        }
         let exact = exact_range(&pair, &diagnostic["range"], luau, editor);
         let mut data = json!({"luau": {"file": shown, "line": line, "column": column}});
         let (range, text) = match exact {
@@ -1161,15 +1175,26 @@ impl Server {
     /// shown while its text is the text they were mapped for; while luau-lsp
     /// is still working on newer text the last ones stay, so that they do
     /// not blink on every pause in typing.
-    fn luau_refresh(&mut self, root: &Path) {
+    pub(super) fn luau_refresh(&mut self, root: &Path) {
         let Some(project) = self.projects.get(root) else {
             return;
         };
+        if self.options.luau_diagnostics == super::server::LuauDiagnostics::BuildOnly {
+            if let Some(project) = self.projects.get_mut(root) {
+                project.luau_findings = BTreeMap::new();
+            }
+            return;
+        }
         let mut findings: BTreeMap<PathBuf, Vec<Value>> = BTreeMap::new();
         for doc in project.luau.open.values() {
             let Some((path, list, mapped_for)) = &doc.mapped else {
                 continue;
             };
+            if self.options.luau_diagnostics == super::server::LuauDiagnostics::OnSave
+                && self.documents.values().any(|d| d.path == *path && d.dirty)
+            {
+                continue;
+            }
             let current = self.source_text(path).map(|text| hash_of(text.as_bytes()));
             if !doc.answered || current == Some(*mapped_for) {
                 findings

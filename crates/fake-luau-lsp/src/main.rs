@@ -452,15 +452,33 @@ impl Fake {
                 }));
             }
         }
-        for place in occurrences(text, "UnusedHere") {
-            diagnostics.push(json!({
-                "range": self.range(text, place),
-                "severity": 2,
-                "code": 7,
-                "source": "Luau",
-                "message": "LocalUnused: Variable 'UnusedHere' is never used; prefix with '_' to silence",
-                "tags": [1],
-            }));
+        let mut unused_words = vec!["UnusedHere".to_owned()];
+        if let Ok(extra) = std::env::var("FAKE_LUAU_UNUSED_WORDS") {
+            unused_words.extend(
+                extra
+                    .split(',')
+                    .filter(|word| !word.is_empty())
+                    .map(str::to_owned),
+            );
+        }
+        for word in &unused_words {
+            let pattern = format!("local {word}");
+            for (line, start, end) in occurrences(text, &pattern) {
+                let content = text.lines().nth(line).unwrap_or("");
+                let after = content.get(end..).and_then(|rest| rest.chars().next());
+                if after.is_some_and(is_word) {
+                    continue;
+                }
+                let word_start = start + "local ".len();
+                diagnostics.push(json!({
+                    "range": self.range(text, (line, word_start, end)),
+                    "severity": 2,
+                    "code": 7,
+                    "source": "Luau",
+                    "message": format!("LocalUnused: Variable '{word}' is never used; prefix with '_' to silence"),
+                    "tags": [1],
+                }));
+            }
         }
         let message = json!({
             "jsonrpc": "2.0",

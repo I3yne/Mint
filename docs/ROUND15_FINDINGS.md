@@ -142,6 +142,7 @@ Automated M0 red-first tests added before any fix:
   - Secondary finding in `codegen/system.rs:640`: `service Players` in a System is emitted in the unmapped preamble without `w.at_span(svc.span, ...)`, so when a user declares an unused `service Players` in a System, `Luau.LocalUnused` (`Variable 'Players' is never used`) maps to line 1 (`className ...`) instead of the `service Players` line (whereas normal classes map `service` spans accurately).
   - Near-misses verified clean (`0` warnings): `CombatSystem.mint` when `className == stem`, `private func Helper()`, `@server` System with `OnStart()` and `on Tick`.
 - **Red test:** `crates/mint-cli/tests/round15_real.rs::obs4_system_with_distinct_class_name_has_no_unused_warning_while_real_unused_local_warns`
+- **M3 resolution (`D207`):** `mint_core::codegen::filtered_alias_unused_artefact` (wired into both `crates/mint-cli/src/lsp/luau.rs` and `crates/mint-cli/src/check.rs`, and logged to the LSP trace whenever fired) drops `Luau.LocalUnused` only on the exact compiler-emitted `local <alias> = <file_stem>; ` prologue of an `extends System` file whose `className != file_stem`, while preserving genuine unused locals (`realUnused`) and user-written near-misses (`local CombatSystem = 1` on a body line).
 
 ---
 

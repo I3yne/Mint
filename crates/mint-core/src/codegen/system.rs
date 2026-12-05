@@ -1014,6 +1014,42 @@ pub(super) fn emit_basic_with_types(
     Ok((out, mapping))
 }
 
+/// Returns `Some(alias)` when a `luau-lsp` diagnostic is the narrow
+/// `Luau.LocalUnused` translation artefact on the compiler-emitted
+/// `local <alias> = <file_stem>; ` prologue of an `extends System` file whose
+/// `className` differs from its file stem (Round 15 M0 Observation 4 / M3).
+pub fn filtered_alias_unused_artefact<'a>(
+    file_stem: &str,
+    generated_text: &str,
+    luau_line: usize,
+    luau_column: usize,
+    code: &str,
+    message: &'a str,
+) -> Option<&'a str> {
+    if code != "Luau.LocalUnused" {
+        return None;
+    }
+    let alias = message
+        .strip_prefix("Variable '")?
+        .strip_suffix("' is never used; prefix with '_' to silence")?;
+    if alias.is_empty() || alias == file_stem {
+        return None;
+    }
+    let prologue_line = 1 + generated_text
+        .lines()
+        .take_while(|line| line.trim_start().starts_with("--!"))
+        .count();
+    if luau_line != prologue_line {
+        return None;
+    }
+    let gen_line = generated_text.lines().nth(prologue_line - 1)?;
+    let prefix = format!("local {file_stem} = {{}} :: any; local ");
+    let needle = format!("{prefix}{alias} = {file_stem}; ");
+    let at = gen_line.find(&needle)?;
+    let expected_column = gen_line[..at].chars().count() + prefix.chars().count() + 1;
+    (luau_column == expected_column).then_some(alias)
+}
+
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn emit_basic(

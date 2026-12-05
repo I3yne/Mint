@@ -61,6 +61,7 @@ Written out as JSON, in the shape most clients use:
     "debounceMs": 150,
     "buildOnSave": false,
     "luauLsp": true,
+    "luauDiagnostics": "on-save",
     "rojo": "rojo"
   }
 }
@@ -76,6 +77,7 @@ The names `command`, `filetypes` and `rootPatterns` differ from client to client
 | `onChange` | not set | Which lints are shown for unsaved text. When not set, a lint appears at its stage, which `mint lints` prints in brackets: a `compile` or `post-compile` lint (today that is every lint) appears when the file is opened or saved and is withdrawn from a file while it has unsaved edits. `"all"` shows every lint as you type. Errors are always shown as you type. |
 | `buildOnSave` | `false` | Run the equivalent of `mint build` when a `.mint` file is saved. Off by default: the server then never writes into your project, except for one cache file (see "What it writes"). |
 | `luauLsp` | `true` | Start luau-lsp for type checking, hover, definitions of locals, inlay hints, and completion and signature help inside function bodies. `false` turns all of them off. |
+| `luauDiagnostics` | `"on-save"` | When diagnostics from `luau-lsp` (`source: "luau-lsp"`) are shown in the editor. `"on-save"` withholds `luau-lsp` diagnostics on a file while it has unsaved edits and shows them as soon as the file is saved (or reverted to its saved text); Mint's own errors (`source: "mint"`) always update as you type. `"live"` shows `luau-lsp` diagnostics on unsaved edits too. `"build-only"` suppresses `luau-lsp` diagnostics in `mint lsp` so they appear only in `mint check` and `mint build` (hover, go-to-definition, completion, and inlay hints stay active when `luauLsp` is `true`). Any other value logs a warning once and falls back to `"on-save"`. |
 | `bodyCompletion` | `true` | Ask luau-lsp for completion and signature help inside function bodies. That starts a second luau-lsp process per project at the first such request. `false`: no second process; completion in a body offers Mint's own names only, and signature help is not announced. |
 | `inlayHints` | `true` | Answer `textDocument/inlayHint` with luau-lsp's hints. `false`: the capability is not announced and luau-lsp is not told to make hints. Your editor has its own switch as well, and in Zed that one is off by default. See "Inlay hints". |
 | `rojo` | `"rojo"` | The Rojo program, used for `rojo sourcemap`. |
@@ -100,7 +102,7 @@ Each `analyzerFlags` entry `NAME=VALUE` is passed to luau-lsp as `--flag:NAME=VA
 
 `typeStrict = true` makes luau-lsp check every file that has no mode comment of its own in strict mode, the same as for `mint check`. The server writes `{"languageMode": "strict"}` to `<cache>/lsp/strict.luaurc` and starts luau-lsp with `--base-luaurc <that file>`. Without the key there is no file and no argument. A file whose first line is `--!strict` or `--!nonstrict` keeps its own mode. What strict mode finds and what it cannot find is in [LANGUAGE.md](LANGUAGE.md), "Nil safety".
 
-Unsaved text is type checked too: after each check, the server gives luau-lsp the newly generated Luau in memory. It does not write the output folder to do this.
+After each check that compiles, the server gives luau-lsp the newly generated Luau in memory without writing the output folder. By default (`"luauDiagnostics": "on-save"`), `luau-lsp` diagnostics are withheld on a buffer while it has unsaved edits and published on save, while Mint's own fast checks — including syntax, declarations, side rules, unknown identifiers, closed-world member checks (`Enum.<Variant>`, `Struct.<Member>`, `System.<Member>`, `Class.<Member>`, `self.<member>`/`self:<Method>()`), and direct `game:GetService("<Literal>")` validation (`MINT0320`) — run live as you type without needing `mint build` or `luau-lsp`. Set `"luauDiagnostics": "live"` to show `luau-lsp` diagnostics on unsaved edits too, or `"build-only"` to leave them to `mint check` and `mint build`.
 
 ### What you see
 
@@ -110,6 +112,14 @@ A diagnostic from luau-lsp has `source` `luau-lsp` and a code such as `Luau.Type
 - **In code Mint generated** (the constructor, type declarations, replication plumbing): there is no text of yours to point at. The diagnostic goes on the declaration the code was generated for, or on the `className` line. It is marked certainty `possible`, lists the possible causes, names the generated file, line and column, and offers no fix. It can mean a bug in Mint, or a declaration whose types do not fit together.
 
 Certainty and the list of causes are also in the diagnostic's `data` field, for clients that can show them.
+
+### False-positive filter table
+
+Mint never runs a broad message filter over `luau-lsp` output. Only proven compiler translation artefacts — where Mint's own codegen emitted a binding the user did not write and cannot silence — are dropped, in both `mint check` and `mint lsp` (`codegen::filtered_alias_unused_artefact`, logged to the [trace](#trace) whenever fired):
+
+| Filtered `luau-lsp` diagnostic | Exact match condition | Near-misses that still warn |
+|---|---|---|
+| `Luau.LocalUnused` (`Variable '<alias>' is never used; prefix with '_' to silence`) | File is `extends System` with `className <alias>` where `<alias> != <file_stem>`, and the diagnostic's generated Luau line and column fall inside the compiler-emitted prologue `local <file_stem> = {} :: any; local <alias> = <file_stem>; ` (`D207`) | Any `local <alias> = ...` written by the author on a body line; any other unused local or parameter; unused `service` declarations; `Unknown global 'script'` and `Unknown type` (never filtered — hiding them masks broken cross-class type checking) |
 
 ### While the project does not compile
 
@@ -276,7 +286,7 @@ The file is appended to, never emptied; with `stderr` each line starts with `min
 - When the last document of a project closes: that the project stays loaded and keeps its compiled text; and when a project is let go because two others were closed after it.
 - `check start` and `check end`: whether the project compiled, the number of errors and the first one, the number of `.mint` files.
 - After every check, one `state` line: whether the last check compiled; **which files the server has compiled text for**, and from which check; what luau-lsp holds; and, for each open document, whether it shows luau-lsp's findings or the paused entry.
-- What luau-lsp is given and what it lets go of (one line per generated module), its start, its findings per module, and an unexpected exit.
+- What luau-lsp is given and what it lets go of (one line per generated module), its start, its findings per module, any filtered compiler translation-artefact diagnostic (`filtered translation-artefact diagnostic on <file>`), and an unexpected exit.
 - Every `publish`: the file, and each diagnostic's code and line.
 
 An example (from the test's project, with the folder renamed): a broken file appears, the check fails, and the type error of the open file is still shown from the check before it.

@@ -1050,3 +1050,380 @@ fn m2_lsp_paused_notice_is_visible_on_blank_line_one_and_explains_what_and_why()
     );
     assert_eq!(client.shutdown(), 0);
 }
+
+#[test]
+fn m3_mint_native_checks_fire_live_on_unsaved_text_without_build_or_luau_lsp() {
+    let state_src = "\
+enum State
+    Idle
+    Walk
+end
+";
+    let sys_src = "\
+extends System
+className CombatSys
+var wave: number = 1
+func Advance()
+    wave += 1
+end
+";
+    let item_src = "\
+struct Item
+    id: number
+end
+";
+    let enemy_src = "\
+className Enemy
+static var cap: number = 5
+var hp: number = 10
+";
+    let clean_hero = "\
+className Hero
+var hp: number = 100
+func Act()
+    print(hp, State.Idle, CombatSys.wave, Item.new({ id = 1 }), Enemy.cap)
+end
+func Shadowed(self: any)
+    local State = { Sprint = 1 }
+    local CombatSys = { missingWave = 2 }
+    local game = { GetService = function(_, s) return s end }
+    print(self.anything, State.Sprint, CombatSys.missingWave, game:GetService(\"Playres\"))
+end
+";
+    let project = TempProject::new(
+        "r15-m3-native",
+        "analyzer = none\n",
+        &[
+            ("State.mint", state_src),
+            ("CombatSys.mint", sys_src),
+            ("Item.mint", item_src),
+            ("Enemy.mint", enemy_src),
+            ("Hero.mint", clean_hero),
+        ],
+    );
+    assert!(
+        !project.0.join("out").exists(),
+        "project must remain unbuilt to prove Mint-native unsaved checking"
+    );
+
+    let mut client = Client::start();
+    client.initialize(json!({}), json!({"debounceMs": 20, "luauLsp": false}));
+    let hero_path = project.path("Hero.mint");
+    client.open(&hero_path, clean_hero);
+    client.settle();
+    assert!(
+        client.shown(&hero_path).is_empty(),
+        "clean + shadowed code must have zero false positives, got {:?}",
+        client.shown(&hero_path)
+    );
+
+    let broken_unsaved = "\
+className Hero
+var hp: number = 100
+func Act()
+    print(State.Sprint)
+    print(CombatSys.missingWave)
+    print(Item.missingHelper)
+    print(Enemy.missingStatic)
+    print(self.hpp)
+    self:MissingMethod()
+    local svc = game:GetService(\"Playres\")
+    print(svc)
+end
+";
+    client.change(&hero_path, 2, broken_unsaved);
+    client.settle();
+    let shown = client.shown(&hero_path);
+    let mint_lines: Vec<u64> = shown
+        .iter()
+        .filter(|d| d["source"] == "mint" && d["code"] == "MINT0320")
+        .filter_map(|d| d["range"]["start"]["line"].as_u64().map(|l| l + 1))
+        .collect();
+    for expected_line in [4u64, 5, 6, 7, 8, 9, 10] {
+        assert!(
+            mint_lines.contains(&expected_line),
+            "expected live Mint-native MINT0320 on line {expected_line} without a build, got lines {mint_lines:?}: {shown:#?}"
+        );
+    }
+    for diag in &shown {
+        assert_eq!(diag["source"], "mint");
+        assert_eq!(diag["data"]["certainty"], "probable");
+        assert!(
+            diag["data"].get("fix").is_none(),
+            "probable Mint-native diagnostic must not invent a fix: {diag:#}"
+        );
+    }
+    assert!(
+        !project.0.join("out").exists(),
+        "unsaved Mint-native check must not write out/"
+    );
+    assert_eq!(client.shutdown(), 0);
+}
+
+#[test]
+fn m3_luau_diagnostics_setting_default_on_save_live_build_only_and_invalid_value() {
+    let fake = support::fake_luau_lsp();
+    let saved_src = "\
+className Demo
+func Work()
+    local x = \"TypeErrorHere\"
+    print(x)
+end
+";
+    let unsaved_src = "\
+className Demo
+func Work()
+    local x = \"TypeErrorHere\"
+    local y = \"TypeErrorHere\"
+    print(x, y, unknownMintName)
+end
+";
+    let unsaved_valid_mint = "\
+className Demo
+func Work()
+    local x = \"TypeErrorHere\"
+    local y = \"TypeErrorHere\"
+    print(x, y)
+end
+";
+
+    // 1. Default (omitted luauDiagnostics) == "on-save"
+    let project = TempProject::new(
+        "r15-m3-default-onsave",
+        &format!("analyzer = {}\n", fake.display()),
+        &[("Demo.mint", saved_src)],
+    );
+    support::build(&project.0);
+    let mut client = Client::start();
+    client.initialize(
+        json!({}),
+        json!({"debounceMs": 20, "rojo": fake.display().to_string()}),
+    );
+    let path = project.path("Demo.mint");
+    client.open(&path, saved_src);
+    client.settle();
+    let open_luau: Vec<_> = client
+        .shown(&path)
+        .into_iter()
+        .filter(|d| d["source"] == "luau-lsp")
+        .collect();
+    assert_eq!(
+        open_luau.len(),
+        1,
+        "default on-save shows luau-lsp diagnostics on opened/saved file"
+    );
+
+    // Editing without saving hides luau-lsp diagnostics on the dirty file while Mint-native fires live!
+    client.change(&path, 2, unsaved_src);
+    client.settle();
+    let dirty_shown = client.shown(&path);
+    assert!(
+        dirty_shown
+            .iter()
+            .any(|d| d["source"] == "mint" && d["code"] == "MINT0320"),
+        "Mint-native error must appear live on unsaved edit: {dirty_shown:#?}"
+    );
+    assert!(
+        !dirty_shown.iter().any(|d| d["source"] == "luau-lsp"),
+        "default on-save must withhold luau-lsp diagnostics on dirty unsaved text: {dirty_shown:#?}"
+    );
+
+    // Valid Mint edit (2 TypeErrorHere) still withholds luau-lsp until save, then delivers on save!
+    client.change(&path, 3, unsaved_valid_mint);
+    client.settle();
+    assert!(
+        !client
+            .shown(&path)
+            .iter()
+            .any(|d| d["source"] == "luau-lsp"),
+        "default on-save must withhold luau-lsp diagnostics before didSave, got {:?}",
+        client.shown(&path)
+    );
+    std::fs::write(&path, unsaved_valid_mint).unwrap();
+    client.save(&path);
+    client.settle();
+    let saved_luau: Vec<_> = client
+        .shown(&path)
+        .into_iter()
+        .filter(|d| d["source"] == "luau-lsp")
+        .collect();
+    assert_eq!(
+        saved_luau.len(),
+        2,
+        "didSave must deliver both luau-lsp diagnostics labeled source='luau-lsp': {saved_luau:#?}"
+    );
+    assert_eq!(client.shutdown(), 0);
+
+    // 2. Explicit "live" delivers luau-lsp diagnostics on unsaved didChange immediately
+    let mut live_client = Client::start();
+    live_client.initialize(
+        json!({}),
+        json!({"debounceMs": 20, "luauDiagnostics": "live", "rojo": fake.display().to_string()}),
+    );
+    live_client.open(&path, unsaved_valid_mint);
+    live_client.settle();
+    let one_err = "\
+className Demo
+func Work()
+    local z = \"TypeErrorHere\"
+    print(z)
+end
+";
+    live_client.change(&path, 2, one_err);
+    live_client.settle();
+    assert_eq!(
+        live_client
+            .shown(&path)
+            .iter()
+            .filter(|d| d["source"] == "luau-lsp")
+            .count(),
+        1,
+        "luauDiagnostics='live' must publish luau-lsp diagnostics on unsaved didChange"
+    );
+    assert_eq!(live_client.shutdown(), 0);
+
+    // 3. Explicit "build-only" suppresses luau-lsp diagnostics in LSP even on open/save
+    let mut build_only = Client::start();
+    build_only.initialize(
+        json!({}),
+        json!({"debounceMs": 20, "luauDiagnostics": "build-only", "rojo": fake.display().to_string()}),
+    );
+    build_only.open(&path, unsaved_valid_mint);
+    build_only.settle();
+    assert!(
+        build_only.shown(&path).is_empty(),
+        "luauDiagnostics='build-only' must not publish luau-lsp diagnostics in LSP, got {:?}",
+        build_only.shown(&path)
+    );
+    build_only.change(&path, 2, unsaved_src);
+    build_only.settle();
+    assert!(
+        build_only
+            .shown(&path)
+            .iter()
+            .all(|d| d["source"] == "mint" && d["code"] != "type-checking-paused"),
+        "build-only still shows Mint-native errors without luau-lsp or paused notes: {:?}",
+        build_only.shown(&path)
+    );
+    assert_eq!(build_only.shutdown(), 0);
+
+    // 4. Invalid luauDiagnostics value reports a warning without crashing and falls back to on-save
+    let mut invalid_client = Client::start();
+    invalid_client.initialize(
+        json!({}),
+        json!({"debounceMs": 20, "luauDiagnostics": "invalid-mode", "rojo": fake.display().to_string()}),
+    );
+    let warned = invalid_client.notifications.iter().any(|n| {
+        (n["method"] == "window/showMessage" || n["method"] == "window/logMessage")
+            && n["params"]["message"].as_str().is_some_and(|m| {
+                m.contains("luauDiagnostics") && m.contains("invalid-mode") && m.contains("on-save")
+            })
+    });
+    assert!(
+        warned,
+        "invalid luauDiagnostics must emit a clear warning naming valid modes, got {:?}",
+        invalid_client.notifications
+    );
+    invalid_client.open(&path, unsaved_valid_mint);
+    invalid_client.settle();
+    assert_eq!(
+        invalid_client
+            .shown(&path)
+            .iter()
+            .filter(|d| d["source"] == "luau-lsp")
+            .count(),
+        2,
+        "invalid luauDiagnostics falls back to on-save on opened file"
+    );
+    invalid_client.change(&path, 2, one_err);
+    invalid_client.settle();
+    assert!(
+        !invalid_client
+            .shown(&path)
+            .iter()
+            .any(|d| d["source"] == "luau-lsp"),
+        "invalid luauDiagnostics fallback on-save withholds dirty unsaved luau-lsp diagnostics"
+    );
+    assert_eq!(invalid_client.shutdown(), 0);
+}
+
+#[test]
+fn m3_false_positive_filter_drops_system_alias_logs_trace_and_keeps_near_misses() {
+    let fake = support::fake_luau_lsp();
+    let sys_file = "\
+extends System
+className CombatSystem
+func Run()
+    local UnusedHere = 1
+end
+";
+    let near_miss_file = "\
+extends System
+className OtherSystem
+func Run()
+    local CombatSystem = 1
+end
+";
+    let project = TempProject::new(
+        "r15-m3-filter",
+        &format!("analyzer = {}\n", fake.display()),
+        &[
+            ("CombatFile.mint", sys_file),
+            ("OtherFile.mint", near_miss_file),
+        ],
+    );
+    support::build(&project.0);
+    let trace_path = project.0.join("lsp.trace");
+    let mut client = Client::start_with(&[("FAKE_LUAU_UNUSED_WORDS", "CombatSystem")]);
+    client.initialize(
+        json!({}),
+        json!({
+            "debounceMs": 20,
+            "rojo": fake.display().to_string(),
+            "trace": trace_path.display().to_string(),
+        }),
+    );
+    let combat_path = project.path("CombatFile.mint");
+    let other_path = project.path("OtherFile.mint");
+    client.open(&combat_path, sys_file);
+    client.open(&other_path, near_miss_file);
+    client.settle();
+
+    let combat_diags = client.shown(&combat_path);
+    assert!(
+        !combat_diags.iter().any(|d| {
+            d["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("Variable 'CombatSystem' is never used"))
+        }),
+        "generated System className alias warning must be filtered: {combat_diags:#?}"
+    );
+    assert!(
+        combat_diags.iter().any(|d| {
+            d["code"] == "Luau.LocalUnused"
+                && d["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("Variable 'UnusedHere' is never used"))
+        }),
+        "real unused local inside CombatFile.mint must still warn: {combat_diags:#?}"
+    );
+
+    let other_diags = client.shown(&other_path);
+    assert!(
+        other_diags.iter().any(|d| {
+            d["code"] == "Luau.LocalUnused"
+                && d["range"]["start"]["line"] == 3
+                && d["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("Variable 'CombatSystem' is never used"))
+        }),
+        "near-miss user-written `local CombatSystem = 1` on line 4 must NOT be filtered: {other_diags:#?}"
+    );
+
+    let trace_text = std::fs::read_to_string(&trace_path).expect("trace file written");
+    assert!(
+        trace_text.contains("CombatSystem") && trace_text.contains("filtered"),
+        "trace file must record when the false-positive filter fires, got:\n{trace_text}"
+    );
+    assert_eq!(client.shutdown(), 0);
+}

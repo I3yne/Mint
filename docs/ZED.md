@@ -64,6 +64,7 @@ The language server's id in Zed's settings is `mint-lsp`. All settings are optio
         "onChange": "all",
         "buildOnSave": false,
         "luauLsp": true,
+        "luauDiagnostics": "on-save",
         "bodyCompletion": true,
         "inlayHints": true,
         "rojo": "rojo"
@@ -76,7 +77,7 @@ The language server's id in Zed's settings is `mint-lsp`. All settings are optio
 - `binary.path`: the `mint` program to run. Without it the extension looks for `mint` on the `PATH` of the project's shell environment.
 - `binary.arguments`: replaces the default arguments, which are `lsp`.
 - `binary.env`: an object of environment variables, added on top of the project's shell environment. Useful when `rojo` is not on the `PATH` Zed sees: set `PATH` here.
-- `initialization_options`: passed to the server unchanged. The server reads these eight keys and ignores any other:
+- `initialization_options`: passed to the server unchanged. The server reads these nine keys and ignores any other:
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -84,6 +85,7 @@ The language server's id in Zed's settings is `mint-lsp`. All settings are optio
 | `onChange` | not set | `"all"` also shows `compile` and `post-compile` lints for unsaved text |
 | `buildOnSave` | `false` | run `mint build` (write `out/`) after a save that compiles |
 | `luauLsp` | `true` | start luau-lsp |
+| `luauDiagnostics` | `"on-save"` | when diagnostics from `luau-lsp` (`source: "luau-lsp"`) are shown: `"on-save"` (withhold on unsaved edits until save; Mint's own errors still show as you type), `"live"` (show on unsaved edits too), or `"build-only"` (report only in `mint check` and `mint build`); an invalid value warns once and falls back to `"on-save"` |
 | `bodyCompletion` | `true` | ask luau-lsp for completion and signature help inside function bodies (a second luau-lsp process per project, started at the first such request) |
 | `inlayHints` | `true` | answer Zed's requests for inlay hints with luau-lsp's hints (Zed asks only when its own `inlay_hints` setting is on; see [Inlay hints](#inlay-hints)) |
 | `rojo` | `"rojo"` | the Rojo program, for `rojo sourcemap` |

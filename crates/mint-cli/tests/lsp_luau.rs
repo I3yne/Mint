@@ -205,7 +205,13 @@ fn a_finding_the_map_cannot_place_goes_on_the_class_declaration() {
 
 #[test]
 fn unsaved_text_is_type_checked_and_the_output_folder_is_not_written() {
-    let mut stage = stage("luau-unsaved", HERO);
+    let mut stage = stage_with(
+        "luau-unsaved",
+        "",
+        &[],
+        json!({"luauDiagnostics": "live"}),
+        HERO,
+    );
     let output = stage.project.0.join("out/shared/Hero.luau");
     let before = std::fs::read(&output).unwrap();
     assert!(from(&stage.client.shown(&stage.hero), "luau-lsp").is_empty());

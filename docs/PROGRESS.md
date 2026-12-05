@@ -2976,10 +2976,10 @@ Verification: `cargo test -p mint-core --lib complete` (14 tests: one-name form 
 - [x] M2.4 Un-ignore `obs2_*`, add multi-error LSP + `mint check --message-format json` tests (`m2_single_file_mixed_*`, `m2_semantic_only_*`, `m2_struct_and_interface_*`, `m2_lsp_paused_notice_*`), record `D206` in `docs/DECISIONS.md`, and pass `scripts/check-all.sh`.
 
 ## R15 M3 Mint-native diagnostics, routed Luau diagnostics, and `luauDiagnostics` setting
-- [ ] M3.1 Fast Mint-native checks on unsaved text without a build for what Mint knows with certainty (`definite`/`probable`/`possible`), recording implemented vs left-out candidates in `docs/DECISIONS.md`.
-- [ ] M3.2 Label `luau-lsp` diagnostics with `source` and route delivery via `luauDiagnostics` (`on-save` default, `live`, `build-only`) in `initializationOptions`; validate invalid values cleanly without crashing.
-- [ ] M3.3 Narrow false-positive filter (and/or codegen fix in M4) for proven translation artefacts (`extends System` unused class alias warning), logged to the trace file when fired, documented in a false-positive filter table, and tested alongside near-misses that must still warn.
-- [ ] M3.4 Document `luauDiagnostics` and filter rules in `docs/LSP.md`, `docs/ZED.md`, `site/` (+ Thai mirrors where applicable), and pass `scripts/check-all.sh`.
+- [x] M3.1 Fast Mint-native checks on unsaved text without a build for what Mint knows with certainty (`definite`/`probable`/`possible`), recording implemented vs left-out candidates in `docs/DECISIONS.md` (`D207`: closed-world `Enum.<Variant>`, `Struct.<Member>`, `System.<Member>`, `Class.<Member>`, `self.<member>`/`self:<Method>()`, and direct `game:GetService("<Literal>")` via `MINT0320`, with full lexical/member shadowing and completion-probe `MARKER` exemption).
+- [x] M3.2 Label `luau-lsp` diagnostics with `source` (`"luau-lsp"`) and route delivery via `luauDiagnostics` (`"on-save"` default with `saved_hash` dirty tracking, `"live"`, `"build-only"`) in `initializationOptions`; validate invalid values cleanly via warning + trace fallback without crashing (`D207`).
+- [x] M3.3 Narrow false-positive filter for proven translation artefacts (`extends System` unused `className` alias prologue `Luau.LocalUnused`, `Observation 4`), logged to the trace file when fired, documented in the false-positive filter table in `docs/LSP.md`, and tested alongside near-misses (`round15_red.rs::m3_false_positive_filter_*` and `round15_real.rs::obs4_*`).
+- [x] M3.4 Document `luauDiagnostics` and filter rules in `docs/LSP.md`, `docs/ZED.md`, and `site/pages/reference/lsp.md` (`site_gen.py`), and pass `scripts/check-all.sh`.
 
 ## R15 M4 Types for classes
 - [ ] M4.1 Line-preserving `export type <ClassName>` for classes and components (`codegen.rs`, `codegen/component.rs`, `codegen/system.rs`) so cross-class references resolve even when `className != file_stem` or in subfolders (`src/x/n.mint`), and fix/diagnose `init.mint` Rojo path handling.

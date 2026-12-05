@@ -2606,5 +2606,40 @@ The ten steps of `mint packages sync`:
 
 **How to verify.** `crates/mint-cli/tests/round15_red.rs` (`obs2_*`, `m2_*`), `crates/mint-cli/tests/collect_all.rs`, `crates/mint-cli/tests/lsp_paused.rs`, `crates/mint-cli/tests/render_golden.rs`, `crates/mint-core/tests/round3_diagnostic_matrix.rs`, and `bash scripts/check-all.sh`.
 
+## D207: Fast Mint-native closed-world checks, `luauDiagnostics` routing, and narrow translation-artefact filtering (Round 15 M3)
+
+**Question.** While typing in `.mint`, relying on `luau-lsp` for every member or service typo means waiting for a clean Mint compile, a built `out/` tree, and `luau-lsp` analysis — or seeing noisy `luau-lsp` diagnostics on half-written unsaved edits and translation artefacts (`Luau.LocalUnused` on `extends System` when `className != file_stem`, Observation 4). Which checks can Mint perform natively on unsaved text without a build, which checks must remain in `luau-lsp`, how should `luau-lsp` diagnostics be routed in `mint lsp`, and which `luau-lsp` findings may be filtered?
+
+**Choices and reasons.**
+1. **Mint-native closed-world checks on unsaved text without `out/` or `luau-lsp` (`crates/mint-core/src/body/spike.rs`, `crates/mint-core/src/build/validate.rs`).**
+   - Implemented in `validate::project` (shared by `Session::check`, `mint check`, and `mint build`, running purely in memory on `BuildContext` without writing `out/` or invoking `luau-lsp`) using `MINT0320` (`Certainty::Probable`, `applicability: "none"`, `fix: ""`, with `did_you_mean` hints in the message when a close candidate exists):
+     - **`Enum.<Variant>`:** checks unshadowed dot/colon access on visible Mint `enum` modules whose `DataFile` parsed without errors (`data_errors.is_empty()`), after lowering valid `match`/`case` arms (`transform_with_enums` so `case Enum.Bad` continues to report `MINT0811`).
+     - **`Struct.<Member>`:** checks unshadowed module-table access on visible Mint `struct` modules (`new` and `clone`).
+     - **`System.<Member>` / `System:<Method>()`:** checks unshadowed access on same/shared-side `extends System` modules against declared fields, reactive `<Pascal>Changed` signals, signals, methods (plus private members, `maid`, `_init`, `_ready` inside the System itself, and `onReady`/`isReady` on `@replicated` Systems), skipping `new`/`Destroy` (already reported as `MINT1409`) and cross-side facades.
+     - **`Class.<Member>` / `Class:<Method>()`:** checks unshadowed module-table access on same/shared-side ordinary Mint classes whose inheritance and component hierarchy resolved completely (`hierarchy_complete`), against `new`, `is`, `cast`, `Destroy`, `HasTag`, `AddTag`, `RemoveTag`, own/inherited static fields, own/inherited/composed/delegated public & static methods (plus own private static fields/methods inside the class itself).
+     - **`self.<member>` / `self:<Method>()`:** inside non-static methods of ordinary Mint classes (`!is_system()`, `!is_component()`, `hierarchy_complete`), checks unshadowed `self` accesses against own/inherited/composed/plugin instance fields, reactive `<Pascal>Changed` signals, signals, `has` owned fields & delegated methods, instance methods, `maid`, `target` (under `@bind`), and `Object` methods (`Destroy`, `HasTag`, `AddTag`, `RemoveTag`), skipping `__`-prefixed runtime internals and ancestor private members (already reported as `MINT0212`).
+     - **Direct `game:GetService("<Literal>")`:** checks unshadowed literal service calls against `sides::is_service` (alongside `project_loader.rs`'s existing `MINT0901`/`MINT0902` side checks).
+   - Every check honours full `full_moon` lexical shadowing (`is_free(&collector.bindings, receiver)` for parameters, `local`/`const` bindings, `for` loops, `repeat...until`, `if local`/`if const`, and closures), caller member/service/package shadowing (`caller_shadow_names`), and always exempts `complete::probe::MARKER` (`"__mint_cursor__"`).
+   - **Candidates deliberately left in `luau-lsp` (not duplicated in Mint):**
+     - *Open-world Luau / Roblox `.d.luau` type names (`numebr`, `Part`, generic type arguments):* Mint does not parse `globalTypes.d.luau`; guessing type names caused the `MINT0102` false errors in Observation 1 (`obs1_`).
+     - *Member access on local variables, parameters, and arbitrary expressions (`a:MisspelledPing()`, `arg:BogusParamMethod()`):* requires full Luau flow/type inference and generic instantiation; keeping `Session::build` permissive here lets `out/` emit so `luau-lsp` checks strict structural types (`obs5_`, M4).
+     - *General Luau expression type mismatches, call argument counts/types, return-type checking, and nil narrowing:* owned by `luau-lsp` (D123).
+     - *Raw `require(...)` Instance paths:* depend on external Rojo tree mappings outside `src/`.
+     - *Save-stage lints:* remain governed by `onChange` so heuristic warnings never distract mid-keystroke.
+2. **Routed `luau-lsp` diagnostics via `initializationOptions.luauDiagnostics` (`crates/mint-cli/src/lsp/{server.rs,luau.rs}`).**
+   - Every `luau-lsp` diagnostic carries `source: "luau-lsp"` (Mint's own carry `source: "mint"`).
+   - `luauDiagnostics` accepts `"on-save"` (**default**), `"live"`, or `"build-only"`:
+     - `"on-save"`: tracks `saved_hash` on each open `Document` (`didOpen` and `didSave` update `saved_hash`; `didChange` sets `dirty = hash(text) != saved_hash`). While `dirty`, `luau_refresh` withholds `source: "luau-lsp"` diagnostics on that buffer while Mint's own diagnostics update live and `luau-lsp` stays synced in memory for hover, definition, and instant publish on `didSave` (or undo back to `saved_hash`).
+     - `"live"`: delivers `source: "luau-lsp"` diagnostics on unsaved `didChange` edits as well as saves.
+     - `"build-only"`: suppresses `luau-lsp` diagnostics (and `type-checking-paused` notes) in `mint lsp` so only `mint check` and `mint build` report them, while keeping hover, go-to-definition, completion, and inlay hints active when `luauLsp: true`.
+   - Any unrecognised string or non-string value in `initializationOptions.luauDiagnostics` emits a `window/showMessage` + `window/logMessage` warning naming the invalid value and valid modes (`"live"`, `"on-save"`, `"build-only"`), logs to the trace, and falls back to `"on-save"` without crashing.
+3. **Narrow translation-artefact filter (`codegen::filtered_alias_unused_artefact`, `lsp/luau.rs`, `check.rs`).**
+   - Filters **only** `Luau.LocalUnused` (`Variable '<alias>' is never used; prefix with '_' to silence`) when `<alias> != <file_stem>` and the diagnostic's generated Luau line and column match the exact compiler-emitted System prologue `local <file_stem> = {} :: any; local <alias> = <file_stem>; ` (`codegen/system.rs:895–905`, Observation 4).
+   - Records `filtered translation-artefact diagnostic on <file>: Luau.LocalUnused for System className alias '<alias>'` in the LSP trace whenever fired.
+   - Never filters author-written `local <alias> = ...` on any user line, unused `service` declarations, other unused locals, or `Unknown global 'script'` / `Unknown type` (Observation 5 proved hiding those masks broken cross-class types; M4 fixes their codegen/Rojo causes directly).
+
+**How to verify.** `crates/mint-cli/tests/round15_red.rs` (`m3_*`), `crates/mint-cli/tests/round15_real.rs` (`obs4_*`, `m3_real_*`), `crates/mint-cli/tests/{lsp_luau.rs,lsp_paused.rs,lsp_step3.rs}`, `scripts/site_gen.py --check`, and `bash scripts/check-all.sh`.
+
+
 
 
