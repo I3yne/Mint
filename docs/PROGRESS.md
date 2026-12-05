@@ -2997,8 +2997,8 @@ Verification: `cargo test -p mint-core --lib complete` (14 tests: one-name form 
 - [x] M6.3 Documented new completion contexts and bare-type scope in `docs/LSP.md`, `docs/ZED.md` (with owner check `R15-07`), and `site/pages/guide/editor.md` (+ Thai mirror `site/pages/th/guide/editor.md`, `reviewed: false`), and passed `scripts/check-all.sh`.
 
 ## R15 M7 Direction document (`docs/LSP_DIRECTION.md`)
-- [ ] M7.1 Write concise, evidence-backed `docs/LSP_DIRECTION.md` comparing (a) continuing as before, (b) Mint-native checks + routed `luau-lsp`, and (c) a Mint-owned Luau type checker, stating what Round 15 did, what remains, and what could not be measured.
-- [ ] M7.2 Pass `scripts/check-all.sh`.
+- [x] M7.1 Wrote concise, evidence-backed `docs/LSP_DIRECTION.md` (`D211`) comparing (a) relying on live `luau-lsp`, (b) Mint-native checks & completion + routed `luau-lsp` (`on-save` default), and (c) a Mint-owned Luau type checker, stating what Round 15 completed (`D205`–`D210`), what remains open under Option (b), and what could not be measured headless.
+- [x] M7.2 Passed `scripts/check-all.sh`.
 
 ## R15 M8 Consistency and closeout
 - [ ] M8.1 Regenerate generated references, counts, and golden files; verify every `--check` script and Thai mirrors (`reviewed: false`) for edited hand-written pages.

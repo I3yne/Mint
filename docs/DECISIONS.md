@@ -2692,3 +2692,18 @@ The ten steps of `mint packages sync`:
    - Enforced compiler rules at every position: duplicate member/parameter/type-alias names (including synthetic `@bind` `target`, self-aliases, and class-name/stem collisions) return `None`; `@replicated var` and `@remote static func` restrict offerings to `remote::resolve_type`-valid wire types (`number`, `string`, `boolean`, `Vector2`, `Vector3`, `CFrame`, `Color3`, plus `Side::Shared` `enum`s and wire-valid `struct`s; `Player` only on parameter 0 of `@server` `@remote static func`; `None` on `@client` `@remote` return types and non-`static` `@remote func`).
 
 **How to verify.** `crates/mint-cli/tests/round15_red.rs::{obs3_*,m6_*}`, `crates/mint-core/tests/complete_properties.rs` (`49` line beginnings, `5,715` compiled projects, `0` failures), `bash scripts/check-data.sh`, `bash scripts/check-site.sh`, and `bash scripts/check-all.sh`.
+
+## D211: Long-term language server direction (`docs/LSP_DIRECTION.md`, Round 15 M7)
+
+**Question.** Given the measurements in M0–M6 (`docs/ROUND15_FINDINGS.md`, `D205`–`D210`) and earlier LSP rounds (`Round 6 M6`, `Round 8`), should Mint (a) rely on live `luau-lsp` as primary feedback, (b) pair fast Mint-native checks and completion with routed `luau-lsp` (`on-save` default), or (c) build a Mint-owned Luau type checker to replace `luau-lsp`?
+
+**Choices and reasons.**
+1. **Adopt Option (b) and keep `luau-lsp` (documented in `docs/LSP_DIRECTION.md`).**
+   - Every Round 15 owner issue came from Mint's front-end line splitting (`M1`), single-error early return + whole-project compile gate (`M2`), missing closed-world unsaved checks / unrouted live `luau-lsp` delivery / `extends System` alias prologue (`M3`), `export type` file-stem mismatch + `init.mint` require paths (`M4`), or Zed's standalone Luau extension (`M5`) and missing top-level/type completion (`M6`) — none came from a defect in `luau-lsp`'s `--!strict` type solver.
+   - Option (b) delivers instant unsaved diagnostics and top-level/type completion without `out/`, `rojo`, or `luau-lsp` and while other files fail to compile, while retaining 100% parity with Luau `--!strict` and Roblox's `20,016`-line `globalTypes.d.luau` (`851 KB`) at save/build time and for hover, signature help, inlay hints, and `.` / `:` body completion.
+2. **Do not start Option (c) (a Mint-owned Luau type checker) now.**
+   - Replacing `luau-lsp` would save `~280–650 MB` RSS across two child processes and remove the `rojo` / `out/` bootstrap step, at the cost of re-implementing and perpetually tracking Luau's bidirectional inference, type refinements, generics/type packs, overloaded `declare extern type` hierarchies, and lints — while `70%` of the `2.4 s` 1,000-class check time (`1.7 s`) is currently Mint's own non-incremental cross-file passes (`D136`), not `luau-lsp`.
+   - `docs/LSP_DIRECTION.md` explicitly records remaining open work under Option (b) (`D136` incrementality, first-run `out/` setup, compound type completion, declaration hover, workspace `references`/`rename`) and what could not be measured headless (`R15-01`–`R15-08` in live Zed, 1,000-class body completion, and live Windows editor sessions).
+
+**How to verify.** `docs/LSP_DIRECTION.md` and `bash scripts/check-all.sh`.
+
