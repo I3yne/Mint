@@ -282,7 +282,11 @@ fn project(
                     edit,
                     broken,
                     Some(hover_at.clone()),
-                    json!({"debounceMs": 0, "rojo": tools.rojo.display().to_string()}),
+                    json!({
+                        "debounceMs": 0,
+                        "luauDiagnostics": "live",
+                        "rojo": tools.rojo.display().to_string()
+                    }),
                     loaded,
                 );
             }

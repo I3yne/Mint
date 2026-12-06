@@ -25,6 +25,17 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+/// Compiler-inferred declaration type hint on a `.mint` declaration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeclHint {
+    /// 1-based line in the `.mint` source.
+    pub line: usize,
+    /// 0-based UTF-8 byte offset within `line` where the `: Type` hint attaches.
+    pub byte_col: usize,
+    /// Display label (e.g. `": number"`, `": ()"`).
+    pub label: String,
+}
+
 /// One `.mint` file as the last check saw it.
 #[derive(Clone, Debug)]
 pub struct Source {
@@ -36,6 +47,8 @@ pub struct Source {
     pub output: PathBuf,
     /// The resolved schema: name, side, members and their lines.
     pub schema: crate::schema::ClassSchema,
+    /// Compiler-backed inlay hints on unannotated `var` and void `func` declarations.
+    pub decl_hints: Vec<DeclHint>,
     /// Positions in `Check::sources` of the files this one refers to
     /// (parent, imports, components).
     pub depends_on: Vec<usize>,
@@ -53,6 +66,9 @@ pub struct Check {
     pub outputs: Vec<(PathBuf, Vec<u8>)>,
     /// Source maps (JSON) by the path of the generated file they describe.
     pub maps: BTreeMap<PathBuf, Vec<u8>>,
+    /// Every readable `.mint` input discovered under `src` (including overlays),
+    /// populated even when `index_project` fails on a syntax error.
+    pub inputs: Vec<(PathBuf, String)>,
     /// The `.mint` files, when the project indexed. Empty when a file could
     /// not be read or parsed far enough to index the project.
     pub sources: Vec<Source>,
@@ -293,6 +309,12 @@ impl Session {
         };
         if !ctx.inputs.is_empty() && ctx.parsed.len() == ctx.inputs.len() {
             let parents = &ctx.parents;
+            let project_classes: Vec<&str> = ctx
+                .index
+                .classes()
+                .iter()
+                .filter_map(|entry| entry.schema.class_name.as_deref())
+                .collect();
             check.sources = (0..ctx.inputs.len())
                 .map(|id| {
                     let mut depends_on: Vec<usize> = ctx
@@ -303,16 +325,73 @@ impl Session {
                         .collect();
                     depends_on.sort_unstable();
                     depends_on.dedup();
+                    let decl_hints =
+                        compute_decl_hints(&ctx.inputs[id].1, &ctx.parsed[id], &project_classes);
+                    let mut schema = ctx.index.classes()[id].schema.clone();
+                    match ctx.parsed[id].header.kind {
+                        crate::parser::FileKind::Interface => {
+                            schema.file_kind = Some("interface".into());
+                        }
+                        crate::parser::FileKind::Struct => {
+                            schema.file_kind = Some("struct".into());
+                            if let Ok((data, _)) = crate::data_file::parse_recovering(
+                                &ctx.inputs[id].0,
+                                &ctx.inputs[id].1,
+                            ) {
+                                for member in data.members {
+                                    schema.fields.push(crate::schema::Field {
+                                        name: member.name,
+                                        type_name: member.type_name,
+                                        private: false,
+                                        is_static: false,
+                                        reactive: false,
+                                        ready: false,
+                                        annotations: vec![],
+                                        annotation_args: Default::default(),
+                                        line: member.span.line,
+                                        replication_index: None,
+                                        inferred_type: None,
+                                    });
+                                }
+                            }
+                        }
+                        crate::parser::FileKind::Enum => {
+                            schema.file_kind = Some("enum".into());
+                            if let Ok((data, _)) = crate::data_file::parse_recovering(
+                                &ctx.inputs[id].0,
+                                &ctx.inputs[id].1,
+                            ) {
+                                for member in data.members {
+                                    schema.fields.push(crate::schema::Field {
+                                        name: member.name,
+                                        type_name: None,
+                                        private: false,
+                                        is_static: true,
+                                        reactive: false,
+                                        ready: false,
+                                        annotations: vec![],
+                                        annotation_args: Default::default(),
+                                        line: member.span.line,
+                                        replication_index: None,
+                                        inferred_type: None,
+                                    });
+                                }
+                            }
+                        }
+                        crate::parser::FileKind::Class => {}
+                    }
                     Source {
                         path: ctx.inputs[id].0.clone(),
                         text: ctx.inputs[id].1.clone(),
                         output: ctx.output_path(id),
-                        schema: ctx.index.classes()[id].schema.clone(),
+                        schema,
+                        decl_hints,
                         depends_on,
                     }
                 })
                 .collect();
         }
+        check.inputs = std::mem::take(&mut ctx.inputs);
         match outcome {
             Ok(()) => {
                 check.diagnostics = std::mem::take(&mut ctx.warnings);
@@ -357,4 +436,235 @@ pub(super) fn build_once(
     mode: Option<crate::config::Mode>,
 ) -> Result<BuildReport> {
     Session::one_shot(root, target, mode).build()
+}
+
+fn byte_offset_to_line_col(text: &str, offset: usize) -> (usize, usize) {
+    let before = &text[..offset.min(text.len())];
+    let line = 1 + before.bytes().filter(|&b| b == b'\n').count();
+    let line_start = before.rfind('\n').map_or(0, |idx| idx + 1);
+    (line, before.len() - line_start)
+}
+
+fn block_has_value_return(block: &full_moon::ast::Block) -> bool {
+    use full_moon::ast::{LastStmt, Stmt};
+    if let Some(LastStmt::Return(ret)) = block.last_stmt()
+        && !ret.returns().is_empty()
+    {
+        return true;
+    }
+    for stmt in block.stmts() {
+        let found = match stmt {
+            Stmt::Do(s) => block_has_value_return(s.block()),
+            Stmt::While(s) => block_has_value_return(s.block()),
+            Stmt::Repeat(s) => block_has_value_return(s.block()),
+            Stmt::NumericFor(s) => block_has_value_return(s.block()),
+            Stmt::GenericFor(s) => block_has_value_return(s.block()),
+            Stmt::If(s) => {
+                block_has_value_return(s.block())
+                    || s.else_if().is_some_and(|list| {
+                        list.iter()
+                            .any(|branch| block_has_value_return(branch.block()))
+                    })
+                    || s.else_block().is_some_and(block_has_value_return)
+            }
+            // Nested functions own their own return statements.
+            Stmt::FunctionDeclaration(_) | Stmt::LocalFunction(_) => false,
+            _ => false,
+        };
+        if found {
+            return true;
+        }
+    }
+    false
+}
+
+fn find_field_name_end(decl_slice: &str, field_name: &str) -> Option<usize> {
+    // Locate `var <field_name>` as whole identifier tokens inside `decl_slice`.
+    let bytes = decl_slice.as_bytes();
+    let mut i = 0usize;
+    let mut saw_var = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'-' && bytes.get(i + 1) == Some(&b'-') {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'"' || b == b'\'' || b == b'`' {
+            let quote = b;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(bytes.len());
+                    continue;
+                }
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let from = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let word = &decl_slice[from..i];
+            if !saw_var {
+                if word == "var" {
+                    saw_var = true;
+                }
+            } else if word == field_name {
+                return Some(i);
+            }
+            continue;
+        }
+        let step = decl_slice[i..].chars().next().map_or(1, char::len_utf8);
+        i += step;
+    }
+    None
+}
+
+fn find_signature_close_paren(header_slice: &str) -> Option<usize> {
+    let bytes = header_slice.as_bytes();
+    let mut i = 0usize;
+    let mut depth = 0i32;
+    let mut opened = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'-' && bytes.get(i + 1) == Some(&b'-') {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'"' || b == b'\'' || b == b'`' {
+            let quote = b;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(bytes.len());
+                    continue;
+                }
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'(' {
+            depth += 1;
+            opened = true;
+        } else if b == b')' && opened {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i + 1);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn compute_decl_hints(
+    text: &str,
+    class: &crate::skeleton::ParsedClass,
+    project_classes: &[&str],
+) -> Vec<DeclHint> {
+    let mut local_type_aliases = Vec::new();
+    for range in &class.passthrough {
+        if let Some(slice) = text.get(range.clone()) {
+            let trimmed = slice.trim_start();
+            let after_type = trimmed
+                .strip_prefix("export")
+                .filter(|rest| rest.starts_with([' ', '\t']))
+                .map_or(trimmed, str::trim_start)
+                .strip_prefix("type")
+                .filter(|rest| rest.starts_with([' ', '\t']))
+                .map(str::trim_start);
+            if let Some(after_type) = after_type {
+                let name: String = after_type
+                    .chars()
+                    .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+                    .collect();
+                if crate::config::valid_identifier(&name) {
+                    local_type_aliases.push(name);
+                }
+            }
+        }
+    }
+
+    let mut hints = Vec::new();
+    for field in &class.fields {
+        if field.synthetic || field.type_range.is_some() {
+            continue;
+        }
+        let Some(expr) = field.initializer.as_deref() else {
+            continue;
+        };
+        let Some(ty) = crate::codegen::infer_type(expr, project_classes, &local_type_aliases)
+        else {
+            continue;
+        };
+        if ty.is_empty() || ty == "any" || ty == "unknown" {
+            continue;
+        }
+        let Some(decl_slice) = text.get(field.range.clone()) else {
+            continue;
+        };
+        let Some(rel_end) = find_field_name_end(decl_slice, &field.name) else {
+            continue;
+        };
+        let (line, byte_col) = byte_offset_to_line_col(text, field.range.start + rel_end);
+        hints.push(DeclHint {
+            line,
+            byte_col,
+            label: format!(": {ty}"),
+        });
+    }
+
+    let dummy = Path::new("");
+    for func in &class.functions {
+        if func.handler
+            || func.returns.is_some()
+            || func.return_range.is_some()
+            || matches!(func.name.as_str(), "_init" | "_ready" | "_destroy")
+        {
+            continue;
+        }
+        let Some(body) = text.get(func.body.clone()) else {
+            continue;
+        };
+        let Ok(lowered) = crate::body::prepass::transform(dummy, body, text, func.body.start)
+        else {
+            continue;
+        };
+        let Ok(ast) = full_moon::parse(&lowered.text) else {
+            continue;
+        };
+        if block_has_value_return(ast.nodes()) {
+            continue;
+        }
+        let Some(header_slice) = text.get(func.header.clone()) else {
+            continue;
+        };
+        let Some(rel_close) = find_signature_close_paren(header_slice) else {
+            continue;
+        };
+        let (line, byte_col) = byte_offset_to_line_col(text, func.header.start + rel_close);
+        hints.push(DeclHint {
+            line,
+            byte_col,
+            label: ": ()".to_owned(),
+        });
+    }
+
+    hints.sort_by_key(|h| (h.line, h.byte_col));
+    hints
 }

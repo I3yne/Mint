@@ -12,9 +12,10 @@ Mint has a language server, `mint lsp`, that works with any editor that speaks t
 | Go to definition: classes and members, across files | Mint |
 | Go to definition: locals and parameters | luau-lsp, through Mint |
 | Outline of the file | Mint |
-| Completion of annotations, keywords, bare types (`var a: `, parameter/return types, `type Name = `, `local b: `), and names after `extends`, `use`, `on` and the like | Mint |
+| Completion of annotations, keywords, bare types (`var a: `, parameter/return types, `struct` fields, `interface` methods, `type Name = `, `local b: `), and names after `extends`, `use`, `on` and the like | Mint |
 | Completion inside function bodies: members, locals, globals | luau-lsp, through Mint |
-| Signature help, inlay hints | luau-lsp, through Mint |
+| Signature help | luau-lsp, through Mint |
+| Inlay hints: `var` types and void `func` `: ()` on declarations; locals, calls and lambdas in bodies | Mint + luau-lsp |
 | Rename, references, formatting, code actions | not implemented |
 
 The [language server reference](../reference/lsp) has the details and the options.
@@ -88,7 +89,7 @@ The repository has an older VS Code extension in `extension/`. It is kept as it 
 - **Completion inside a function needs a project that compiles** apart from the line you are typing.
 - **Hover shows types, not documentation,** for the Roblox API.
 - **Unclosed delimiters stop scanning inside a file.** Independent declaration and body mistakes in a file are reported together, whereas an unclosed `{`, `(`, or string stops scanning of the rest of that file until closed.
-- **In Zed the completion menu does not always open by itself** after a space; `ctrl-space` opens it.
+- **Declaration spaces open completion where Mint expects a name or type.** Typing `: ` on a `var`, parameter, return type, or `local`, or a space after `extends`, `use`, `implements`, or `on`, triggers completion automatically; at the start of a blank line, use `ctrl-space` or start typing a keyword.
 
 ## Verified
 

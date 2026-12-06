@@ -78,7 +78,7 @@ The names `command`, `filetypes` and `rootPatterns` differ from client to client
 | `luauLsp` | `true` | Start luau-lsp for type checking, hover, definitions of locals, inlay hints, and completion and signature help inside function bodies. `false` turns all of them off. |
 | `luauDiagnostics` | `"on-save"` | When diagnostics from `luau-lsp` (`source: "luau-lsp"`) are shown in the editor. `"on-save"` withholds `luau-lsp` diagnostics on a file while it has unsaved edits and shows them as soon as the file is saved (or reverted to its saved text); Mint's own errors (`source: "mint"`) always update as you type. `"live"` shows `luau-lsp` diagnostics on unsaved edits too. `"build-only"` suppresses `luau-lsp` diagnostics in `mint lsp` so they appear only in `mint check` and `mint build` (hover, go-to-definition, completion, and inlay hints stay active when `luauLsp` is `true`). Any other value logs a warning once and falls back to `"on-save"`. |
 | `bodyCompletion` | `true` | Ask luau-lsp for completion and signature help inside function bodies. That starts a second luau-lsp process per project at the first such request. `false`: no second process; completion in a body offers Mint's own names only, and signature help is not announced. |
-| `inlayHints` | `true` | Answer `textDocument/inlayHint` with luau-lsp's hints. `false`: the capability is not announced and luau-lsp is not told to make hints. Your editor has its own switch as well, and in Zed that one is off by default. See "Inlay hints". |
+| `inlayHints` | `true` | Answer `textDocument/inlayHint` with Mint's declaration hints (`var` types and void `func` `: ()`) and luau-lsp's body hints. `false`: the capability is not announced and luau-lsp is not told to make hints. Your editor has its own switch as well, and in Zed that one is off by default. See "Inlay hints". |
 | `rojo` | `"rojo"` | The Rojo program, used for `rojo sourcemap`. |
 | `trace` | not set | Write a trace to this file (a path), or to the server's stderr (`"stderr"`). See [Trace](#trace). |
 
@@ -172,15 +172,15 @@ It does not wait for a check and does not need the project to compile. The text 
 | After `on` | The signals of the class and its parents, then the scheduled events of the class's side that have no handler yet. Inserted with the parameters: `Heartbeat(deltaTime: number)`. |
 | After `override func` | The parent's public methods that are not overridden yet, with their signature. |
 | After `has name :=` | Classes this class can own. After `has name := Class.new(...) delegates`: that class's public methods; continues after a comma. |
-| Type positions (`var name: `, `requires var name: `, `local name: `, parameter types, `func` return types, `type Name = `, `export type Name = `, and flat `A \| ` unions) | Luau built-in types (`boolean`, `number`, `string`, `any`, `buffer`, `never`, `nil`, `thread`, `unknown`, `vector`), bare `type` aliases declared in the same file, visible non-cyclic Mint types (`class`, `System`, `Component`, `interface`, `enum`, `struct`), and the 907 non-deprecated Roblox `Instance` classes and `DataType` names verified against both `spikes/roblox/API-Dump.json` and `spikes/analyze/globalTypes.d.luau` (`data/roblox-types.json`). On `@replicated var` and `@remote static func`, only wire-serializable types are offered (`Player` first on server remotes). |
+| Type positions (`var name: `, `requires var name: `, `local name: `, parameter types, `func` return types, `struct` fields, `interface` method signatures, `type Name = `, `export type Name = `, compound `{ x: }`, `(a: ) -> `, `val :: `, and multi-line type continuations) | Luau built-in types (`boolean`, `number`, `string`, `any`, `buffer`, `never`, `nil`, `thread`, `unknown`, `vector`), bare `type` aliases declared in the same file, visible non-cyclic Mint types (`class`, `System`, `Component`, `interface`, `enum`, `struct`), and the 907 non-deprecated Roblox `Instance` classes and `DataType` names verified against both `spikes/roblox/API-Dump.json` and `spikes/analyze/globalTypes.d.luau` (`data/roblox-types.json`). On `@replicated var` and `@remote static func`, only wire-serializable types are offered (`Player` first on server remotes). |
 | Start of a statement in a function body | `local`, `if`, `for`, `while`, `repeat`, and the names below. |
 | Where a name is used in a function body (a statement, after `=`, `(`, `,`, an operator, `return`, `if`, `while`, ...) | The names the compiler resolves there without `self.`: the class's fields, methods and signals, the ones it inherits, what `use`d components provide (in a `static func` only the static members), and the classes, components, interfaces, enums and structs of the project that the file's side can see. Then luau-lsp's items: see below. |
 
-Nothing is offered by Mint: in a comment or a string; when non-delimiter text follows the cursor on its line (inside a parameter list `)` / `,` and before `=` on a typed variable are allowed); in `enum`, `struct` and `interface` files; for the default value of a field (`var a: number = `); for duplicate member, parameter, or `type` alias names; and in a class whose header contradicts itself (two sides, one annotation twice).
+Nothing is offered by Mint: in a comment or a string; when unrelated non-delimiter text follows the cursor outside a type position; in `enum` files; for the default value of a field (`var a: number = `); for duplicate member, parameter, or `type` alias names; and in a class whose header contradicts itself (two sides, one annotation twice).
 
 Names are matched as written: `use`, `implements` and `has` take the name after `className`, which need not be the file's name.
 
-Each of Mint's items replaces the word being typed, from its first letter to the cursor, with plain text. There are no placeholders and no edits elsewhere in the file. The list is complete for the position (`isIncomplete: false`, with one exception below), in the order it should be shown (`sortText`). The trigger characters are `@`, and `.` and `:` for members in a function body; for the rest, editors ask as letters are typed.
+Each of Mint's items replaces the word being typed (including the remainder of an existing type identifier when editing or tabbing into a snippet placeholder in a type position) with plain text. There are no placeholders and no edits elsewhere in the file. The list is complete for the position (`isIncomplete: false`, with one exception below), in the order it should be shown (`sortText`). The trigger characters are `@`, `.`, `:`, and `" "` (space triggers are gated to header/declaration/type contexts and return empty on blank indentation lines and body expressions so ordinary spaces never pop up noise).
 
 The rules were found by compiling, and a test keeps them honest: it puts the cursor before every line of every file of a 22-file project, with 49 different line beginnings, accepts every item that is offered, finishes the declaration or the statement, and compiles the project (`crates/mint-core/tests/complete_properties.rs`; about 5,700 compiles). Two errors are allowed there, because they are about what the user writes next and not about the item: a class that `implements` an interface must still write its methods, and a host that `use`s a component must still provide what it requires.
 
@@ -223,24 +223,23 @@ The answer is luau-lsp's, unchanged: it shows the Luau signature, with `self` as
 
 ## Inlay hints
 
-An inlay hint is a small grey label the editor draws inside a line. Mint shows the ones luau-lsp makes, and none of its own:
+An inlay hint is a small grey label the editor draws inside a line. Mint combines exact compiler-backed hints on Mint `var` and void `func` declarations with luau-lsp's hints inside function bodies:
 
 ```
+var count = 0                     var count: number = 0
+func Move(where: Vector3)         func Move(where: Vector3): ()
 local left = hp - amount          local left: number = hp - amount
 Heal(left)                 ->     Heal(amount: left)
 for index, name in names do       for index: number, name: string in names do
 ```
 
-**Which hints.** Mint asks luau-lsp for four kinds: the type of a `local` and of a `for` variable, the name of the parameter at each argument of a call, the type of a parameter without one in a function value (`function(value)`), and the result type of a function value. luau-lsp leaves out a parameter name when the argument is a variable of the same name (`Heal(amount)`), and a type it cannot work out.
+**Which hints.** On Mint class declarations, the compiler emits `: <Type>` after unannotated `var` declarations when the initializer's type is known with certainty (`number`, `string`, `boolean`, Roblox constructors such as `Vector3.new(...)`, `Class.new(...)`, `Enum.Variant`), and `: ()` immediately after the closing `)` of unannotated void `func` declarations (excluding `_init`, `_ready`, and `_destroy`, and omitting any unannotated `func` that returns a value). Inside function bodies and top-level `local` statements, Mint asks luau-lsp for four kinds: the type of a `local` and of a `for` variable, the name of the parameter at each argument of a call, the type of a parameter without one in a function value (`function(value)`), and the result type of a function value. luau-lsp leaves out a parameter name when the argument is a variable of the same name (`Heal(amount)`), and neither Mint nor luau-lsp emits speculative hints when a type is unknown.
 
-**Where.** luau-lsp makes the hints for the generated Luau, so each one is placed in your `.mint` text before it is sent, by the rule used for hover: the name the hint belongs to must be a word you wrote, in a line that went into the Luau as you wrote it. That holds inside function bodies and in `local` statements at the top level of a file. A hint that has no such place is dropped:
+**Where.** luau-lsp makes its hints for the generated Luau, so each luau-lsp hint is placed in your `.mint` text before it is sent, by the rule used for hover: the name the hint belongs to must be a word you wrote, in a line that went into the Luau as you wrote it. Raw luau-lsp hints on lines Mint rewrites (`var`, `func`, `signal`, `className`, annotations, generated prologue/constructor/`is`/`cast`) are dropped and replaced only by Mint's own compiler-backed `var` and void `func` declaration hints (`D213`).
 
-- on the lines Mint rewrites: `var`, `func`, `signal`, the `className` line, annotations. A `func` line has no result-type hint, and the initial value of a `var` has no hints.
-- on Luau that Mint adds: the first line of the module, the constructor, `is`, `cast`.
+Where Mint puts `self.` or `self:` in front of a name (`Heal(hp)` is `self:Heal(self.hp)` in the Luau), the hint stands in front of the name you wrote.
 
-Where Mint puts `self.` or `self:` in front of a name (`Heal(hp)` is `self:Heal(self.hp)` in the Luau), the hint stands in front of the name you wrote. On a two-class test file luau-lsp 1.70.1 gave 43 hints, of which 29 are shown; the other 14 stand on generated lines.
-
-**The request.** The editor asks for a range of lines. luau-lsp 1.70.1 answers with the hints of the whole file whatever range it is asked for, so Mint cuts the answer to the range. A hint is `position`, `label` (one string), `kind`, and the padding luau-lsp gave. Its text edits ("insert this type") are not passed on, because they are edits of the generated file. The answer took 8 to 13 ms on that file.
+**The request.** The editor asks for a range of lines. luau-lsp 1.70.1 answers with the hints of the whole file whatever range it is asked for, so Mint merges its declaration hints and cuts the answer to the range. A hint is `position`, `label` (one string), `kind`, and padding. Text edits ("insert this type") are not passed on, because luau-lsp's edits belong to the generated file.
 
 **When there are none.** The hints belong to the text of the last check. In the moment between a keystroke and the next check, and while the file or the project does not compile, the answer is an empty list. When the check has caught up, the server sends `workspace/inlayHint/refresh`, and the editor asks again; it does so only for an editor that announces `workspace.inlayHint.refreshSupport`. The answer is also empty when luau-lsp is missing or has stopped, for a file outside a project, and when luau-lsp does not answer within 10 seconds.
 
@@ -248,7 +247,7 @@ Where Mint puts `self.` or `self:` in front of a name (`Heal(hp)` is `self:Heal(
 
 ## Limits
 
-- **Inlay hints follow the last check.** While the text does not compile there are none, and after an edit they come back with the next check. Hints on declaration lines (`var`, `func`, `signal`) are not shown at all.
+- **Inlay hints follow the last check.** While the text does not compile there are none, and after an edit they come back with the next check. `signal` lines and unannotated value-returning `func` declarations have no inlay hints.
 - **Inlay hints cannot be inserted.** Double-clicking a type hint to write the type into the file is luau-lsp's text edit for the generated Luau; Mint does not pass it on. Hints have no tooltip and cannot be clicked to go to the type.
 - **Completion and signature help in a body need the rest of the project to compile.** One error anywhere else, and luau-lsp is not asked (see "Inside function bodies"). Mint's own names are still offered.
 - **Completion and signature help in a body cost a check.** Each request compiles the project once to three times (one copy per repair tried) before luau-lsp is asked: 17 to 85 ms in all on a two-class project. On a large project a check takes much longer (see "Large projects are not live"); completion there was not measured.

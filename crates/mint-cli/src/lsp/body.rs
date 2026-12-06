@@ -323,16 +323,49 @@ impl Body {
             json!({"imports": {"enabled": false}, "enableFragmentAutocomplete": false});
         self.settings = settings;
         let first = self.disk_seen.is_empty();
+        let mut changed_on_disk = Vec::new();
+        let mut listed: HashSet<&Path> = HashSet::new();
+        for file in &prepared.sync.files {
+            listed.insert(&file.path);
+            let uri = text::path_to_uri(&file.path);
+            if !first {
+                let prev = self.disk_seen.get(&file.path).copied().unwrap_or(0);
+                if prev != file.disk {
+                    let change_type = match (prev, file.disk) {
+                        (0, _) => 1,
+                        (_, 0) => 3,
+                        _ => 2,
+                    };
+                    changed_on_disk.push(json!({"uri": uri, "type": change_type}));
+                }
+            }
+            self.disk_seen.insert(file.path.clone(), file.disk);
+        }
+        let gone_disk: Vec<(PathBuf, u64)> = self
+            .disk_seen
+            .iter()
+            .filter(|(path, _)| !listed.contains(path.as_path()))
+            .map(|(path, disk)| (path.clone(), *disk))
+            .collect();
+        for (path, prev_disk) in gone_disk {
+            self.disk_seen.remove(&path);
+            if !first && prev_disk != 0 {
+                changed_on_disk.push(json!({"uri": text::path_to_uri(&path), "type": 3}));
+            }
+        }
+        if !changed_on_disk.is_empty() {
+            self.notify(
+                "workspace/didChangeWatchedFiles",
+                json!({"changes": changed_on_disk}),
+            );
+        }
         if prepared.sync.sourcemap_changed || first {
             self.notify(
                 "workspace/didChangeWatchedFiles",
                 json!({"changes": [{"uri": text::path_to_uri(&prepared.sync.sourcemap), "type": 2}]}),
             );
         }
-        let mut changed_on_disk = Vec::new();
-        let mut listed: HashSet<&Path> = HashSet::new();
         for file in &prepared.sync.files {
-            listed.insert(&file.path);
             let content = if file.path == prepared.output {
                 Some(prepared.place.text.as_str())
             } else if file.differs {
@@ -374,12 +407,8 @@ impl Body {
                             json!({"textDocument": {"uri": uri}}),
                         );
                     }
-                    if !first && self.disk_seen.get(&file.path) != Some(&file.disk) {
-                        changed_on_disk.push(json!({"uri": uri, "type": 2}));
-                    }
                 }
             }
-            self.disk_seen.insert(file.path.clone(), file.disk);
         }
         let gone: Vec<PathBuf> = self
             .open
@@ -392,12 +421,6 @@ impl Body {
             self.notify(
                 "textDocument/didClose",
                 json!({"textDocument": {"uri": text::path_to_uri(&path)}}),
-            );
-        }
-        if !changed_on_disk.is_empty() {
-            self.notify(
-                "workspace/didChangeWatchedFiles",
-                json!({"changes": changed_on_disk}),
             );
         }
     }

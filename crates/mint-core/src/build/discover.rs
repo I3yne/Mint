@@ -151,10 +151,11 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
             }
         }
     }
+    ctx.inputs = inputs;
     // Index the complete project first so forward references, duplicate names,
     // side violations and inheritance cycles are detected before emitting files.
     let indexed = crate::project_loader::index_project(
-        &inputs,
+        &ctx.inputs,
         ctx.config.default_side,
         &ctx.plugins,
         &missing,
@@ -167,7 +168,6 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
             return Err(unreadable);
         }
     };
-    ctx.inputs = inputs;
     ctx.index = index;
     ctx.parsed = parsed;
     ctx.outputs = outputs;

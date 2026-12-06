@@ -292,7 +292,7 @@ fn a_member_of_a_field_is_asked_about_on_the_line_the_compiler_made() {
     let mut stage = Stage::new("body-field");
     assert_eq!(
         stage.hello["capabilities"]["completionProvider"]["triggerCharacters"],
-        json!(["@", ".", ":"])
+        json!(["@", ".", ":", " "])
     );
     // The first request starts luau-lsp and waits for it.
     let result = stage.ask("    position.");
@@ -643,7 +643,7 @@ fn body_completion_can_be_switched_off() {
     );
     assert_eq!(
         stage.hello["capabilities"]["completionProvider"]["triggerCharacters"],
-        json!(["@"])
+        json!(["@", ":", " "])
     );
     assert_eq!(stage.ask("    position."), nothing());
     let result = stage.ask("    le");
@@ -674,7 +674,7 @@ fn without_luau_lsp_mints_items_are_the_answer_and_the_message_comes_once() {
             assert!(before.is_empty(), "{before:?}");
             assert_eq!(
                 stage.hello["capabilities"]["completionProvider"]["triggerCharacters"],
-                json!(["@"])
+                json!(["@", ":", " "])
             );
         } else {
             assert_eq!(before.len(), 1, "{before:?}");

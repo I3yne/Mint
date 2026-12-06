@@ -1953,7 +1953,7 @@ The revised A–G systems-test-bed scope and final full gate are complete; no pl
 
 **How to flip.** `Body::stop` in `crates/mint-cli/src/lsp/body.rs`.
 
-## D157: Inlay hints are luau-lsp's, placed by the map, and on by default (Round 8)
+## D157: Inlay hints are luau-lsp's, placed by the map, and on by default (Round 8; declaration-line exclusion superseded by D213)
 
 **Question.** Which hints does a `.mint` file show, where, and who switches them?
 
@@ -2706,4 +2706,73 @@ The ten steps of `mint packages sync`:
    - `docs/LSP_DIRECTION.md` explicitly records remaining open work under Option (b) (`D136` incrementality, first-run `out/` setup, compound type completion, declaration hover, workspace `references`/`rename`) and what could not be measured headless (`R15-01`–`R15-08` in live Zed, 1,000-class body completion, and live Windows editor sessions).
 
 **How to verify.** `docs/LSP_DIRECTION.md` and `bash scripts/check-all.sh`.
+
+## D212: Space trigger gating, mid-word type replacement ranges, compound/multi-line type contexts, and `struct`/`interface` type completion (Round 15B; extends D210)
+
+**Question.** In live Zed 1.30.x, typing `var a: ` did not open completion automatically, editing or tabbing into an existing/snippet type (`var count: |number = 0`, `var count: num|ber = 0`) offered zero items, and compound (`{ x: | }`, `(a: |) -> |`, `typeof(x) | |`, `val :: |`), multi-line (`var count:\n    |`), `struct`, and `interface` type positions either returned empty or offered wrong member keywords. How should `mint lsp` and `mint_core::complete` handle Zed's keystroke flow and all Luau type positions without noisy popups on ordinary spaces?
+
+**Choices and reasons.**
+1. **Add `" "` to `completionProvider.triggerCharacters` (`["@", ".", ":", " "]`) with strict `" "` gating (`server.rs`, `lsp/complete.rs`).**
+   - Zed auto-requests completion after `var name: `, `extends `, `use `, `implements `, `on `, `func f(p: `, `func f(): `, and `local x: ` only when `" "` is in `triggerCharacters`.
+   - Whenever `context.triggerKind == 2` and `triggerCharacter == " "`, `lsp/complete.rs` returns an empty `CompletionList` immediately if `line_before_cursor.trim().is_empty()` (blank/indentation spaces) or `body::probe` applies (spaces inside function bodies), preventing popup spam on ordinary whitespace and preventing unnecessary `luau-lsp #2` queries on every space in a function body.
+2. **Replace full identifier spans in type positions (`Answer::end`, `suffix_after_word_code`).**
+   - `mint_core::complete::Answer` now carries `end: usize` alongside `from`. In type positions, `end` extends across any trailing identifier characters after the cursor (`suffix_word_len`), and lexical gates inspect `suffix_after_word_code` (`= ...`, `)`, `,`, `}`, `|`, `->`) rather than requiring `suffix_code.is_empty()`. Non-type positions keep `suffix_word_len == 0` so mid-word keyword edits preserve existing behaviour (`lsp_completion`).
+3. **Compound, multi-line, `::` cast, `struct`, and `interface` type dispatch (`complete.rs`, `complete/probe.rs`, `salvage.rs`).**
+   - Extended `mint_core::complete` to `FileKind::Struct` fields and `FileKind::Interface` method parameter/return types, nested table/tuple/function-arrow types (`{ x: | }`, `(a: |) -> |`, `(A | |)`), `::` type-cast RHS (`probe.rs::last_type_cast_rhs`), and multi-line `var` / `func` type continuations (`salvage::line_continues_expr`, breaking out when the next line starts a new member declaration via `starts_new_member_decl`).
+
+**How to verify.** `crates/mint-cli/tests/round15b_red.rs::r15b_a_*`, `crates/mint-cli/tests/round15b_real.rs::r15b_a_*`, and `crates/mint-core/tests/complete_properties.rs`.
+
+## D213: Compiler-backed inlay hints on Mint `var` and void `func` declarations alongside `luau-lsp` body hints (Round 15B; supersedes D157's declaration-line exclusion)
+
+**Question.** `D157` dropped all inlay hints on lines Mint rewrites (`var`, `func`, `signal`). Even if `luau-lsp` hints were kept there, Mint lowers unannotated `var x = 1` to `self.x = 1` inside `Class.new` (where `luau-lsp` emits zero property type hints) and lowers `Class` tables with `:: any` (causing `luau-lsp 1.70.1` to emit `: ...any` on methods and `: string` on `: string?`). How should `mint lsp` provide accurate, non-speculative inlay hints on Mint `var` and `func` declarations?
+
+**Choices and reasons.**
+1. **Compute exact `DeclHint`s in `mint-core` (`build/session.rs::compute_decl_hints`, `Source::decl_hints`).**
+   - For `FileKind::Class` unannotated `var` declarations (`field.type_range.is_none()`): uses `skeleton::infer_field_type` plus exact `Class.new(...)` / `Enum.Variant` resolution against known project types to emit `: <Type>` (`kind = 1`, `paddingLeft = false`, `paddingRight = false`) immediately after the field identifier. When the initializer type cannot be proven with certainty (e.g., arbitrary calls or complex expressions), no hint is emitted.
+   - For `FileKind::Class` unannotated void `func` declarations (`!func.has_return_type`, excluding lifecycle `_init`, `_ready`, `_destroy`): verifies the function body contains no value-returning `return <expr>` outside nested `function` literals and places `: ()` (`kind = 1`) immediately after the closing `)` of the parameter list (supporting both single-line and multi-line signatures). Unannotated value-returning `func` declarations omit the hint rather than guessing.
+2. **Merge and clip in `lsp/hints.rs` while keeping `D157`'s filter on generated `luau-lsp` lines.**
+   - `lsp/hints.rs` keeps dropping `luau-lsp`'s raw hints on rewritten declaration lines (preventing `: ...any` and `: string`-for-`string?` artefacts) and merges `Source::decl_hints` into the sorted hint list, respecting `Options::inlay_hints`, `Options::luau`, client `variableTypes` / `functionReturnTypes` preferences, requested line-range clipping, and UTF-8/UTF-16/UTF-32 column conversion.
+
+**How to verify.** `crates/mint-cli/tests/round15b_red.rs::r15b_b_*`, `crates/mint-cli/tests/round15b_real.rs::r15b_b_*`, `crates/mint-cli/tests/lsp_hints.rs`, and `crates/mint-cli/tests/lsp_hints_real.rs`.
+
+## D214: Current-state project input capture (`Check::inputs`), `watched_pending` tracking, and explicit `class_name` indexing (Round 15B)
+
+**Question.** Why did project class names (`Position`, `Goblin`, `Spatial`) intermittently disappear or revert to old renamed names (`GoblinKind`) in type completion across multi-file Zed editing sessions?
+
+**Choices and reasons.**
+1. **Capture `Check::inputs` before `load_sources_cached` can fail (`build/discover.rs`, `build/session.rs`).**
+   - Whenever any file in the project failed to parse (including the half-typed declaration being completed!), `Check::sources` was empty, and `lsp/complete.rs::project_files` fell back to `project.compiled` — resurrecting stale class names from an older build and hiding newly created files.
+   - `discover::run` now populates `ctx.inputs` (`Check::inputs`) immediately after source discovery, before `load_sources_cached` runs. `project_files` prefers `project.last` (`sources`, else `inputs`) overlaid with all open editor buffers, never falling back over `project.last` to stale `project.compiled`, and uses `Project::watched_pending` so disk re-scans happen only when file-watcher events are still unindexed (zero disk reads per keystroke).
+2. **Match `schema.class_name` only across files (`complete.rs`).**
+   - Cross-file lookup in `mint_core::complete` now matches `entry.schema.class_name` only (never `entry.stem`), preventing `Sub/init.mint` (`stem == "init"`) or files where `className != stem` from colliding or mis-resolving, while preserving self-stem alias checks inside the active file.
+
+**How to verify.** `crates/mint-cli/tests/round15b_red.rs::{r15b_c_*,r15b_step2_*}`, `crates/mint-cli/tests/round15b_real.rs::{r15b_c_*,r15b_step2_*}`, and `crates/mint-cli/tests/lsp_cost.rs`.
+
+## D215: Structural `leads_back` cycle check, `disk_seen` overlay tracking, and `.luau`-before-`sourcemap.json` watcher ordering (Round 15B)
+
+**Question.** Why did project class references inside function bodies (`World`, `World.`, `Goblin.new()`) intermittently fail across warm/cold sessions, tab close, `$/cancelRequest`, or newly built classes?
+
+**Choices and reasons.**
+1. **Structural `leads_back` graph traversal (`complete.rs`).**
+   - `complete.rs::leads_back` previously used `contains_word(&entry.source, target)` over raw file text — so if `World/init.mint` contained the word `"Hello"` inside `print("Hello from World")` or a comment, `leads_back("World", "Hello")` returned `true` and dropped `World` from `Hello.mint`'s completion scope.
+   - Replaced `contains_word` with structural traversal over real Mint dependencies (`schema.parent`, `schema.components`, `schema.implements`, `schema.owned_fields`, and `import` headers).
+2. **Track `disk_seen` independently of temporary overlays and order `.luau` before `sourcemap.json` (`lsp/body.rs`, `lsp/luau.rs`).**
+   - Both `Proxy::sync` (`luau.rs`) and `Body::give` (`body.rs`) now record `disk_seen` (`0` when not yet written to `out/`) even while an in-memory `didOpen` overlay is open on a child `luau-lsp`, ensuring `FileChangeType::CREATED` (`1`) rather than `CHANGED` (`2`) is sent when `mint build` materializes a new `.luau` module on disk, and always emit `.luau` `didChangeWatchedFiles` events strictly before `sourcemap.json` (`type = 2`).
+
+**How to verify.** `crates/mint-cli/tests/round15b_red.rs::{r15b_d_*,r15b_step2_*}` and `crates/mint-cli/tests/round15b_real.rs::{r15b_d_*,r15b_step2_*}`.
+
+## D216: Navigation and `salvage::parse_schema` parity for spaceless type colons, `struct`/`enum`/`interface` outlines, and unnamed `init.mint` stems (Round 15B Step 4)
+
+**Question.** During the Round 15B Step 4 seven-surface bug hunt (`docs/ROUND15B_BUGHUNT.md`), `textDocument/definition` and `textDocument/documentSymbol` exhibited five defects (`BH-1`–`BH-4`, `BH-6`): stale `project.compiled` fallback when active buffers failed to parse, unnamed `Sub/init.mint` hijacking `local init` definitions, `class_line` jumping to line 1 comments on `struct`/`enum`/`interface`/`name` files, spaceless `pos:Position` / `pos::Position` misparsing `:` as a method call, and `salvage::parse_schema` / `Source::schema` omitting `file_kind` and members on `struct`/`enum`/`interface` files.
+
+**Choices and reasons.**
+1. **`lsp/features.rs` (`word_and_qualifier`, `class_line`, `index`, `mint_definition`, `document_symbols`).**
+   - `word_and_qualifier` treats `::` as a Luau cast (`qualifier = None`) and single `:` as a method call (`other:Get()`) only when followed by Luau call arguments (`(`, `{`, string literal), keeping spaceless `:Type` and `::Type` navigable as bare type names.
+   - `class_line` locates `className`, `name`, `struct`, `enum`, or `interface` headers after comments/annotations.
+   - `Server::index` uses `project.last` (`sources`, else `inputs`) plus all open project buffers, and `mint_definition` matches cross-file classes strictly on `schema.class_name.as_deref() == Some(name)`.
+2. **`salvage::parse_schema` and `build/session.rs` (`Source::schema`).**
+   - `salvage::parse_schema` now recognizes `enum`, `struct`, `interface`, `use`, `implements`, and `import` headers and recovers `enum` variants, `struct` fields, and bodyless `interface` `func`/`signal` declarations; `session.rs` populates `file_kind` and `fields` on `Source::schema` so `documentSymbol` reports `STRUCT` (`23`), `ENUM` (`10`, children `ENUM_MEMBER = 22`), and `INTERFACE` (`11`) consistently in both saved and unsaved states.
+
+**How to verify.** `crates/mint-cli/tests/round15b_red.rs::r15b_step4_*`, `crates/mint-cli/tests/round15b_real.rs::r15b_step4_*`, and `crates/mint-cli/tests/lsp_navigation.rs`.
+
 

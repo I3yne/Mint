@@ -137,6 +137,7 @@ fn the_real_luau_lsp_gives_hints_that_stand_in_the_source() {
     assert!(found[generic].2.starts_with(": "), "{:?}", found[generic]);
     found.remove(generic);
     let mut wanted = vec![
+        hint(7, "(amount: number, cause: string)", true, ": ()"),
         hint(8, "left", true, ": number"),
         hint(9, "point", true, ": {| across: number, down: number |}"),
         hint(10, "other", true, ": Enemy"),

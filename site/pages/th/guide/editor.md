@@ -1,6 +1,6 @@
 ---
 translationOf: guide/editor.md
-sourceHash: 6cfbcc34474c4289
+sourceHash: 614630dd6d95ccf2
 reviewed: false
 ---
 
@@ -18,9 +18,10 @@ Mint มี language server คือ `mint lsp` ซึ่งใช้ได้�
 | ไปยังนิยาม: class และสมาชิก ข้ามไฟล์ | Mint |
 | ไปยังนิยาม: ตัวแปร local และพารามิเตอร์ | luau-lsp ผ่าน Mint |
 | โครงร่าง (outline) ของไฟล์ | Mint |
-| completion ของ annotation คำสงวน ชื่อ type (`var a: `, พารามิเตอร์/ค่าที่คืน, `type Name = `, `local b: `) และชื่อหลัง `extends`, `use`, `on` และคำทำนองเดียวกัน | Mint |
+| completion ของ annotation คำสงวน ชื่อ type (`var a: `, พารามิเตอร์/ค่าที่คืน, field ของ `struct`, method ของ `interface`, `type Name = `, `local b: `) และชื่อหลัง `extends`, `use`, `on` และคำทำนองเดียวกัน | Mint |
 | completion ภายในเนื้อหาของฟังก์ชัน: สมาชิก ตัวแปร local และ global | luau-lsp ผ่าน Mint |
-| signature help และ inlay hint | luau-lsp ผ่าน Mint |
+| signature help | luau-lsp ผ่าน Mint |
+| inlay hint: type ของ `var` และ `: ()` ของ `func` บนบรรทัดประกาศ; ตัวแปร local การเรียกใช้ และฟังก์ชันย่อยในเนื้อหา | Mint + luau-lsp |
 | rename, references, การจัดรูปแบบ และ code action | ยังไม่ได้ทำ |
 
 [ข้อมูลอ้างอิงของ language server](../reference/lsp) มีรายละเอียดและตัวเลือก
@@ -94,7 +95,7 @@ repository มี extension ของ VS Code ตัวเก่าอยู่�
 - **completion ภายในฟังก์ชันต้องการโปรเจกต์ที่คอมไพล์ผ่าน** ยกเว้นบรรทัดที่คุณกำลังพิมพ์
 - **hover แสดง type ไม่ใช่เอกสาร** สำหรับ API ของ Roblox
 - **เครื่องหมายวงเล็บหรือสตริงที่ไม่ได้ปิดจะหยุดการอ่านส่วนที่เหลือของไฟล์** ข้อผิดพลาดของการประกาศและเนื้อหาฟังก์ชันที่เป็นอิสระต่อกันในไฟล์เดียวกันจะถูกรายงานพร้อมกัน แต่ `{`, `(` หรือสตริงที่ไม่ได้ปิดจะหยุดการอ่านส่วนที่เหลือของไฟล์นั้นจนกว่าจะปิดให้ครบ
-- **ใน Zed เมนู completion ไม่ได้เปิดเองเสมอไป** หลังเว้นวรรค กด `ctrl-space` เพื่อเปิด
+- **การเว้นวรรคในจุดประกาศเปิดเมนู completion โดยอัตโนมัติ** การพิมพ์ `: ` หลัง `var` พารามิเตอร์ ค่าที่คืน หรือ `local` หรือเว้นวรรคหลัง `extends`, `use`, `implements` หรือ `on` จะเปิดเมนู completion ทันที ส่วนต้นบรรทัดว่างให้กด `ctrl-space` หรือเริ่มพิมพ์คำสงวน
 
 ## ตรวจสอบแล้ว {#verified}
 

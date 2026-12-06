@@ -462,15 +462,17 @@ fn body_use(beginning: &str) -> Option<(&'static str, &'static str, &'static str
 /// For a beginning that ends at a type annotation position: how the line is
 /// closed after the type, and whether offered types can be combined into one
 /// flat `{ t0: T0, ... }` table type.
-fn type_use(beginning: &str) -> Option<(&'static str, bool)> {
+fn type_use(beginning: &str, in_interface: bool) -> Option<(&'static str, bool, bool)> {
     match beginning {
-        "    local zz9: " => Some((" = (nil :: any)", true)),
-        "type Zz9 = " | "export type Zz9 = " | "var zz9: " => Some(("", true)),
-        "func Zz9(p: " => Some((")\nend", true)),
-        "func Zz9(): " => Some(("\n    return (nil :: any)\nend", true)),
-        "@replicated var zz9: " => Some(("", false)),
+        "    local zz9: " => Some((" = (nil :: any)", true, false)),
+        "type Zz9 = " | "export type Zz9 = " | "var zz9: " => Some(("", true, false)),
+        "func Zz9(p: " if in_interface => Some((")", true, true)),
+        "func Zz9(): " if in_interface => Some(("", true, true)),
+        "func Zz9(p: " => Some((")\nend", true, false)),
+        "func Zz9(): " => Some(("\n    return (nil :: any)\nend", true, false)),
+        "@replicated var zz9: " => Some(("", false, false)),
         "@remote\nstatic func Zz9(player: " | "@remote\nstatic func Zz9(player: Player, arg: " => {
-            Some((")\nend", false))
+            Some((")\nend", false, false))
         }
         _ => None,
     }
@@ -570,7 +572,14 @@ fn sweep(part: usize, parts: usize) -> Tally {
                     head.rsplit('\n').next().unwrap().chars().count() + 1,
                     "no word is typed, so the items start at the cursor"
                 );
-                if let Some((close, allow_table)) = type_use(beginning) {
+                let in_interface = text.trim_start().starts_with("interface ");
+                if let Some((close, allow_table, allow_missing_impl)) =
+                    type_use(beginning, in_interface)
+                {
+                    let mut type_allowed = BTreeSet::new();
+                    if allow_missing_impl {
+                        type_allowed.insert("MINT1314");
+                    }
                     if allow_table {
                         let include_roblox = roblox_checked_for_beginning.insert(beginning.clone());
                         let candidates: Vec<&Item> = answer
@@ -589,7 +598,7 @@ fn sweep(part: usize, parts: usize) -> Tally {
                             &mut project,
                             name,
                             &format!("{head}{{ {fields} }}{close}{tail}"),
-                            &BTreeSet::new(),
+                            &type_allowed,
                         ) {
                             Ok(()) => {
                                 for item in &candidates {
@@ -604,7 +613,7 @@ fn sweep(part: usize, parts: usize) -> Tally {
                                         &mut project,
                                         name,
                                         &format!("{head}{}{close}{tail}", item.insert),
-                                        &BTreeSet::new(),
+                                        &type_allowed,
                                     ) {
                                         Ok(()) => {
                                             *accepted.entry(item.label.clone()).or_default() += 1;
@@ -629,7 +638,7 @@ fn sweep(part: usize, parts: usize) -> Tally {
                                 &mut project,
                                 name,
                                 &format!("{head}{}{close}{tail}", item.insert),
-                                &BTreeSet::new(),
+                                &type_allowed,
                             ) {
                                 Ok(()) => {
                                     *accepted.entry(item.label.clone()).or_default() += 1;

@@ -22,6 +22,7 @@ const FIELD: u8 = 8;
 const ENUM: u8 = 10;
 const INTERFACE: u8 = 11;
 const FUNCTION: u8 = 12;
+const ENUM_MEMBER: u8 = 22;
 const STRUCT: u8 = 23;
 const EVENT: u8 = 24;
 
@@ -115,7 +116,25 @@ fn word_and_qualifier(line: &str, column: usize) -> Option<(String, usize, Optio
         return None;
     }
     let mut qualifier = None;
-    if start >= 2 && matches!(chars[start - 1], '.' | ':') && is_word(chars[start - 2]) {
+    let sep = if start >= 1 {
+        Some(chars[start - 1])
+    } else {
+        None
+    };
+    let is_member_sep = match sep {
+        Some('.') => start < 2 || chars[start - 2] != '.',
+        Some(':') => {
+            // `::` is a Luau type cast (`val::Position`), never a method call.
+            // A single `:` is a method call (`other:Get()`) only when followed by
+            // Luau call arguments (`(`, `{`, string literal); otherwise (`pos:Position`,
+            // `var x:Position`, `{ x:Position }`) it is a type annotation colon.
+            let is_double_colon = start >= 2 && chars[start - 2] == ':';
+            let after_word = chars[end..].iter().copied().find(|ch| !ch.is_whitespace());
+            !is_double_colon && matches!(after_word, Some('(' | '{' | '"' | '\'' | '['))
+        }
+        _ => false,
+    };
+    if is_member_sep && start >= 2 && is_word(chars[start - 2]) {
         let stop = start - 1;
         let mut from = stop;
         while from > 0 && is_word(chars[from - 1]) {
@@ -125,7 +144,7 @@ fn word_and_qualifier(line: &str, column: usize) -> Option<(String, usize, Optio
         if from == 0 || !matches!(chars[from - 1], '.' | ':') {
             qualifier = Some(chars[from..stop].iter().collect());
         }
-    } else if start >= 1 && matches!(chars[start - 1], '.' | ':') {
+    } else if is_member_sep && start >= 1 {
         // `).name`, `].name`: a member of something that is not a name.
         qualifier = Some(String::new());
     }
@@ -159,10 +178,18 @@ fn member_line(schema: &ClassSchema, name: &str) -> Option<usize> {
         })
 }
 
-/// The line of the class declaration in a source: `className`, else line 1.
+/// The line of the type/class declaration in a source (`className`, `name`,
+/// `struct`, `enum`, `interface`), else line 1.
 fn class_line(text: &str) -> usize {
     text.lines()
-        .position(|line| line.trim_start().starts_with("className"))
+        .position(|line| {
+            let code = line.split("--").next().unwrap_or("").trim_start();
+            let first = code.split_whitespace().next().unwrap_or("");
+            matches!(
+                first,
+                "className" | "name" | "struct" | "enum" | "interface"
+            )
+        })
         .map_or(1, |at| at + 1)
 }
 
@@ -275,6 +302,11 @@ impl Server {
             }
             value
         };
+        let field_kind = if schema.file_kind.as_deref() == Some("enum") {
+            ENUM_MEMBER
+        } else {
+            FIELD
+        };
         let mut children = Vec::new();
         for field in &schema.fields {
             let mut detail = field
@@ -288,7 +320,10 @@ impl Server {
                         .to_owned(),
                 );
             }
-            children.push((field.line, symbol(&field.name, detail, FIELD, field.line)));
+            children.push((
+                field.line,
+                symbol(&field.name, detail, field_kind, field.line),
+            ));
         }
         for method in &schema.methods {
             let params: Vec<String> = method
@@ -358,35 +393,71 @@ impl Server {
 
     /// The project's classes as they are now. A file that is open and has
     /// moved on from the text the index was built from is indexed again from
-    /// the buffer, so a location is never a line of an older text.
-    fn index(&self, check: &Check, at: &At) -> Vec<Entry> {
-        let mut entries: Vec<Entry> = check
-            .sources
-            .iter()
-            .map(|source| {
-                let current = self
-                    .open_document(&source.path)
-                    .map(|(_, document)| mint_core::paths::normalise_text(&document.text))
-                    .filter(|text| *text != source.text);
-                match current {
-                    Some(text) => Entry {
+    /// the buffer, so a location is never a line of an older text. When the
+    /// latest check failed before indexing `sources`, `check.inputs` and open
+    /// project buffers supply the current files without falling back to stale
+    /// `project.compiled` names.
+    fn index(&self, check: Option<&Check>, at: &At) -> Vec<Entry> {
+        let mut entries = Vec::new();
+        if let Some(check) = check {
+            if !check.sources.is_empty() {
+                for source in &check.sources {
+                    let current = self
+                        .open_document(&source.path)
+                        .map(|(_, document)| mint_core::paths::normalise_text(&document.text))
+                        .filter(|text| *text != source.text);
+                    match current {
+                        Some(text) => entries.push(Entry {
+                            schema: mint_core::salvage::parse_schema(
+                                &text,
+                                &mint_core::paths::display_path(&source.path),
+                                source.schema.side,
+                            ),
+                            path: source.path.clone(),
+                            text,
+                        }),
+                        None => entries.push(Entry {
+                            path: source.path.clone(),
+                            schema: source.schema.clone(),
+                            text: source.text.clone(),
+                        }),
+                    }
+                }
+            } else {
+                for (path, input_text) in &check.inputs {
+                    let text = self
+                        .open_document(path)
+                        .map(|(_, document)| mint_core::paths::normalise_text(&document.text))
+                        .unwrap_or_else(|| input_text.clone());
+                    entries.push(Entry {
                         schema: mint_core::salvage::parse_schema(
                             &text,
-                            &mint_core::paths::display_path(&source.path),
-                            source.schema.side,
+                            &mint_core::paths::display_path(path),
+                            mint_core::config::Side::Shared,
                         ),
-                        path: source.path.clone(),
+                        path: path.clone(),
                         text,
-                    },
-                    None => Entry {
-                        path: source.path.clone(),
-                        schema: source.schema.clone(),
-                        text: source.text.clone(),
-                    },
+                    });
                 }
-            })
-            .collect();
-        // A new file that no check has indexed yet.
+            }
+        }
+        // Any open buffer in this project that the check has not indexed yet.
+        for document in self.documents.values() {
+            if document.root.as_deref() == Some(&at.root)
+                && !entries.iter().any(|entry| entry.path == document.path)
+            {
+                let text = mint_core::paths::normalise_text(&document.text);
+                entries.push(Entry {
+                    schema: mint_core::salvage::parse_schema(
+                        &text,
+                        &mint_core::paths::display_path(&document.path),
+                        mint_core::config::Side::Shared,
+                    ),
+                    path: document.path.clone(),
+                    text,
+                });
+            }
+        }
         if !entries.iter().any(|entry| entry.path == at.path) {
             entries.push(Entry {
                 schema: mint_core::salvage::parse_schema(
@@ -411,18 +482,19 @@ impl Server {
         let Some((word, _, qualifier)) = word_and_qualifier(content, at.column) else {
             return (None, None);
         };
-        // The newest check that got as far as indexing the project.
-        let Some(check) = self.projects.get(&at.root).and_then(|project| {
-            project
-                .last
-                .as_ref()
-                .filter(|check| !check.sources.is_empty())
-                .or(project.compiled.as_ref())
-        }) else {
-            return (None, None);
-        };
+        let check = self
+            .projects
+            .get(&at.root)
+            .and_then(|project| project.last.as_deref().or(project.compiled.as_deref()));
         let index = self.index(check, at);
-        let class_named = |name: &str| index.iter().find(|entry| class_name(&entry.schema) == name);
+        // Only files declaring an explicit class/enum/struct/interface name are
+        // addressable across files; unnamed files (such as `Sub/init.mint`)
+        // must never hijack local variables of the same stem.
+        let class_named = |name: &str| {
+            index
+                .iter()
+                .find(|entry| entry.schema.class_name.as_deref() == Some(name))
+        };
         // A member of a class or of one of its parents.
         let member_of = |class: &Entry, name: &str| -> Option<Value> {
             let mut current = class;

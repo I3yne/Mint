@@ -120,6 +120,77 @@ fn has_word(line: &str, word: &str) -> bool {
         .any(|found| found == word)
 }
 
+/// Whether `text` ends inside the type expression on the right-hand side of `::`
+/// (outside strings and not inside `typeof(...)`).
+pub(super) fn last_type_cast_rhs(text: &str) -> Option<&str> {
+    let mut quote = None;
+    let mut last_cast = None;
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(_) if b == b'\\' => {
+                i = (i + 2).min(bytes.len());
+                continue;
+            }
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None => match b {
+                b'"' | b'\'' | b'`' => quote = Some(b),
+                b':' if bytes.get(i + 1) == Some(&b':') && bytes.get(i + 2) != Some(&b':') => {
+                    if !text[..i].trim().is_empty() {
+                        last_cast = Some(i + 2);
+                    }
+                    i += 2;
+                    continue;
+                }
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    let rhs = &text[last_cast?..];
+    let mut stack: Vec<(char, usize)> = Vec::new();
+    let mut prev = '\0';
+    for (idx, ch) in rhs.char_indices() {
+        match ch {
+            '(' | '{' | '[' | '<' => stack.push((ch, idx)),
+            ')' | '}' | ']' => {
+                let expected = match ch {
+                    ')' => '(',
+                    '}' => '{',
+                    _ => '[',
+                };
+                if stack.pop().map(|(open, _)| open) != Some(expected) {
+                    return None;
+                }
+            }
+            '>' if prev != '-' => {
+                if stack.pop().map(|(open, _)| open) != Some('<') {
+                    return None;
+                }
+            }
+            ',' | ';' | '=' if stack.is_empty() => return None,
+            _ => {}
+        }
+        prev = ch;
+    }
+    if let Some(('(', open_at)) = stack.last()
+        && rhs[..*open_at].trim_end().ends_with("typeof")
+    {
+        return None;
+    }
+    if stack.is_empty()
+        && ["then", "do", "else", "elseif", "and", "or"]
+            .into_iter()
+            .any(|kw| has_word(rhs, kw))
+    {
+        return None;
+    }
+    Some(rhs)
+}
+
 /// The copies of the buffer to compile for a completion request, or `None`
 /// when the cursor is not at a place in a function body where a name is
 /// used: outside a body, in a comment or a string, in a number, or where a
@@ -237,6 +308,9 @@ fn probe_at(request: &Request<'_>, in_call: bool) -> Option<Probe> {
         .split(|ch: char| !is_word(ch))
         .next()
         .unwrap_or("");
+    if !quoted && !in_call && last_type_cast_rhs(code_before).is_some() {
+        return None;
+    }
     if !quoted
         && matches!(first, "local" | "const" | "for")
         && !code_before.contains('=')

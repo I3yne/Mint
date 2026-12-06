@@ -181,9 +181,11 @@ fn hint(text: &str, line: u64, needle: &str, after: bool, label: &str) -> (u64, 
     )
 }
 
-/// What the server shows of the stand-in's hints for `HERO`.
+/// What the server shows of the stand-in's hints for `HERO`, plus Mint's
+/// own declaration hints (`: ()` on unannotated void `func Damage`).
 fn expected() -> Vec<(u64, u64, String, u64)> {
     vec![
+        hint(HERO, 6, "(amount: number, cause: string)", true, ": ()"),
         hint(HERO, 7, "left", true, ": TypeOf_left"),
         hint(HERO, 8, "note", true, ": TypeOf_note"),
         hint(HERO, 8, "far", true, ": TypeOf_far"),
@@ -286,16 +288,23 @@ fn lines_mint_rewrote_get_no_hint() {
     // the prologue on line 1 (`local Hero = ...`, `require(...)`),
     assert!(generated[0].contains("local Hero") && generated[0].contains("require("));
     assert!(shown.iter().all(|hint| hint.0 != 0), "{shown:#?}");
-    // the two `func` lines, which are `function Hero.Name(self: ...)` there
-    // (a result type after the `)`),
+    // the two `func` lines, which are `function Hero.Name(self: ...)` there:
+    // luau-lsp's `: Returns` is dropped on both; unannotated void `Damage`
+    // gets Mint's own `: ()`, while annotated `Heal` gets nothing,
     for line in [6, 17] {
         assert!(
             generated[line].starts_with("function Hero."),
             "{}",
             generated[line]
         );
-        assert!(shown.iter().all(|hint| hint.0 != line as u64), "{shown:#?}");
+        assert!(
+            shown
+                .iter()
+                .all(|hint| !(hint.0 == line as u64 && hint.2 == ": Returns")),
+            "{shown:#?}"
+        );
     }
+    assert!(shown.iter().all(|hint| hint.0 != 17), "{shown:#?}");
     // the constructor and what else stands below the last source line,
     let source_lines = HERO.split('\n').count();
     assert!(
@@ -379,7 +388,7 @@ fn only_the_asked_range_is_answered() {
     // Lines without hints, an empty range, a range below the file, a range
     // the wrong way round.
     for range in [
-        lines(0, 6),
+        lines(0, 5),
         lines(14, 21),
         json!({"start": {"line": 7, "character": 0}, "end": {"line": 7, "character": 0}}),
         lines(500, 600),
@@ -447,13 +456,15 @@ fn an_unsaved_buffer_gets_hints_for_its_text() {
     stage.client.settle();
     let shown = stage.all();
     let mut wanted = vec![
+        hint(&text, 6, "(amount: number, cause: string)", true, ": ()"),
         hint(&text, 7, "extra", true, ": TypeOf_extra"),
         hint(&text, 7, "hp", false, "arg:"),
     ];
-    // Everything below moved down by one line.
+    // Everything below line 6 moved down by one line.
     wanted.extend(
         expected()
             .into_iter()
+            .filter(|(line, _, _, _)| *line > 6)
             .map(|(line, character, label, kind)| (line + 1, character, label, kind)),
     );
     assert_eq!(shown, wanted);

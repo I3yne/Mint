@@ -69,7 +69,7 @@ pub struct Options {
     pub luau_diagnostics: LuauDiagnostics,
     /// Ask a second luau-lsp for completion inside function bodies (D153).
     pub body_completion: bool,
-    /// Answer inlay hint requests with luau-lsp's hints (D157).
+    /// Answer inlay hint requests with Mint declaration hints and luau-lsp body hints (D213).
     pub inlay_hints: bool,
     /// The Rojo program, for `rojo sourcemap`.
     pub rojo: String,
@@ -313,6 +313,10 @@ pub(super) struct Project {
     pub(super) luau: super::luau::Proxy,
     /// The second luau-lsp, for completion inside function bodies.
     pub(super) body: super::body::Body,
+    /// Set by `workspace/didChangeWatchedFiles` until a check finishes at the
+    /// latest generation, so completion re-reads disk sources before the
+    /// background check lands.
+    pub(super) watched_pending: bool,
     /// When the project's last document closed; `None` while one is open.
     idle_since: Option<Instant>,
 }
@@ -876,9 +880,9 @@ impl Server {
                 .unwrap_or(false);
         let in_bodies = self.options.luau && self.options.body_completion;
         let triggers = if in_bodies {
-            json!(["@", ".", ":"])
+            json!(["@", ".", ":", " "])
         } else {
-            json!(["@"])
+            json!(["@", ":", " "])
         };
         let mut capabilities = json!({
             "positionEncoding": self.encoding.name(),
@@ -1007,6 +1011,9 @@ impl Server {
                     );
                 }
                 for root in roots {
+                    if let Some(project) = self.projects.get_mut(&root) {
+                        project.watched_pending = true;
+                    }
                     self.schedule(&root, true, Duration::ZERO);
                 }
             }
@@ -1052,6 +1059,7 @@ impl Server {
                     compiled: None,
                     luau: super::luau::Proxy::new(root),
                     body: super::body::Body::new(root),
+                    watched_pending: false,
                     idle_since: None,
                 }
             })
@@ -1631,6 +1639,7 @@ impl Server {
                 project.compiled = Some(check.clone());
             }
             project.last = Some(check.clone());
+            project.watched_pending = false;
         }
         self.luau_after_check(&root, &check, luau, generation);
         self.trace_state(&root);

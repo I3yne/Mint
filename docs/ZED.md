@@ -749,3 +749,28 @@ Run `cargo install --path crates/mint-cli --locked` and `bash scripts/check-all.
 - **R15-08 (Core editor regression check):** Confirm `mint lsp` starts cleanly in Zed and existing hover, go-to-definition (across files and on locals/parameters), document outline, snippets, signature help, and inlay hints continue to work as in Round 8 (`Z01`–`Z18`).
   - **Status:** Automated LSP and Zed extension suites green (`lsp_*`, `zed_extension`, `zed_check.py`); **owner check pending in live Zed**.
 
+## Round 15B owner checks
+
+Reinstall `mint` (`cargo install --path crates/mint-cli --locked`), restart language servers in Zed (`editor: restart language server`), and verify the four Round 15B live-editor fixes plus bug-hunt navigation improvements (`docs/ROUND15B_BUGHUNT.md`):
+
+- **R15B-01 (`var` and compound/snippet/multi-line type completion):**
+  1. Type `var pos: ` character-by-character: confirm the completion menu opens automatically after the space (no manual `ctrl-space` required) and offers Luau built-ins, project classes/structs/enums/interfaces (`Position`, `Goblin`, `World`), and Roblox types (`Vector3`, `Part`, ...), while typing spaces on a blank indented line or inside `local x = 1 + ` does **not** pop up noisy completions.
+  2. Expand the `var` snippet (`var ${1:name}: ${2:number} = ${3:0}`), tab to `number`, and type `Pos`: confirm `Position` is offered and replaces `number` cleanly without leaving `Positionber`.
+  3. Confirm type completion also works inside `{ x: | }`, `(a: |) -> |`, `var pos:\n    |`, `struct` fields, and `interface` signatures.
+  - **Status:** Verified over Zed JSON-RPC (`round15b_red::r15b_a_*`, `round15b_real::r15b_a_*`, `complete_properties`); **owner check pending in live Zed**.
+- **R15B-02 (Declaration inlay hints on `var` and void `func`):**
+  1. Enable Zed inlay hints (`"inlay_hints": { "enabled": true }` or `editor: toggle inlay hints`).
+  2. Write `var count = 0`, `var origin = Position.new()`, and `func move(pos: Position)` (with no return value): confirm `: number`, `: Position`, and `: ()` appear cleanly on the declaration lines alongside body `local` and call-argument hints, while `func _init()` and annotated `var x: number = 0` get no duplicate/spurious hints.
+  - **Status:** Verified against real `luau-lsp 1.70.1` (`round15b_real::r15b_b_*`, `lsp_hints_real`); **owner check pending in live Zed**.
+- **R15B-03 (Deterministic project class names in type positions):**
+  1. Across a multi-file project (including subfolders, `World/init.mint`, and files where `className` differs from filename), rename a class in another tab or add a new `.mint` file, then type `func move(position: ` in `Hello.mint`: confirm the current class names (`Position`, `World`, renamed class) always appear and old renamed names never linger, even while another file has an incomplete line.
+  - **Status:** Verified via warm-vs-cold differential harness (`round15b_real::{r15b_c_*,r15b_step2_*}`); **owner check pending in live Zed**.
+- **R15B-04 (Deterministic class references in code — `World`, `Goblin.new()`):**
+  1. Inside `func move(position: Position)`, type `local w = Wor` and `local g = Goblin.`: confirm `World`, `Goblin`, `.new()`, and static members appear reliably on the first try, after closing `World/init.mint`, and after adding + building a new class while Zed is already open.
+  - **Status:** Verified against real `luau-lsp 1.70.1` + `rojo 7.7.0` (`round15b_real::{r15b_d_*,r15b_step2_*}`); **owner check pending in live Zed**.
+- **R15B-05 (Outline & Go-To-Definition on `struct`, `enum`, `interface`, and spaceless `:Type`):**
+  1. Open a `struct`, `enum`, or `interface` file and make an unsaved edit: confirm Zed's outline keeps all fields, variants, methods, and signals.
+  2. Run Go-To-Definition on spaceless `func check(pos:Position)` or `pos::Position`: confirm Zed jumps directly to the `struct Position` line (not line 1 comments).
+  - **Status:** Verified over JSON-RPC (`round15b_red::r15b_step4_*`, `round15b_real::r15b_step4_*`); **owner check pending in live Zed**.
+
+

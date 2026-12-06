@@ -54,7 +54,7 @@ Translated: 57. Reviewed: 37. Not translated (shown in English with a notice): 0
 | `site/pages/th/project/limits.md` | `site/pages/project/limits.md` | NOT reviewed | no | 2026-12-04 |
 | `site/pages/th/reference/index.md` | `site/pages/reference/index.md` | reviewed | no | 2026-12-04 |
 | `site/pages/th/reference/keywords.md` | `site/pages/reference/keywords.md` | NOT reviewed | no | 2026-12-04 |
-| `site/pages/th/reference/language.md` | `site/pages/reference/language.md` | NOT reviewed | no | 2026-12-04 |
+| `site/pages/th/reference/language.md` | `site/pages/reference/language.md` | NOT reviewed | no | 2026-12-05 |
 | `site/pages/th/reference/packages.md` | `site/pages/reference/packages.md` | NOT reviewed | no | 2026-12-04 |
 | `site/pages/th/reference/plugin-config.md` | `site/pages/reference/plugin-config.md` | NOT reviewed | no | 2026-12-04 |
 | `site/pages/th/reference/plugins-built-in.md` | `site/pages/reference/plugins-built-in.md` | NOT reviewed | no | 2026-12-04 |

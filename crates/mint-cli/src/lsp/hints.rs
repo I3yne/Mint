@@ -412,16 +412,39 @@ impl Server {
                 let map = check.map(&source.output)?;
                 let generated = std::str::from_utf8(check.output(&source.output)?).ok()?;
                 let pair = Pair::new(&map, &source.text, generated);
-                Some((
-                    translate(&pair, span, result, luau, self.encoding),
-                    source.path.clone(),
-                ))
+                let (given, mut hints) = translate(&pair, span, result, luau, self.encoding);
+                let mut decl_shown = 0usize;
+                for decl in &source.decl_hints {
+                    let source_line = pair.source_line(decl.line);
+                    let scalar_col = 1 + source_line
+                        .get(..decl.byte_col)
+                        .map_or(0, |head| head.chars().count());
+                    let at = (decl.line, scalar_col);
+                    if !span.holds(at) {
+                        continue;
+                    }
+                    decl_shown += 1;
+                    let char_pos = text::character(source_line, scalar_col, self.encoding);
+                    let item = json!({
+                        "position": text::position(decl.line - 1, char_pos),
+                        "label": decl.label,
+                        "kind": 1,
+                        "paddingLeft": false,
+                        "paddingRight": false,
+                    });
+                    let target = ((decl.line - 1) as u64, char_pos);
+                    let idx = hints.partition_point(|existing| {
+                        existing["position"]["line"].as_u64().unwrap_or(0) < target.0
+                    });
+                    hints.insert(idx, item);
+                }
+                Some(((given, decl_shown, hints), source.path.clone()))
             });
-        let Some(((given, hints), path)) = found else {
+        let Some(((given, decl_shown, hints), path)) = found else {
             return json!([]);
         };
         trace!(
-            "inlay hints for {}: luau-lsp gave {given}, {} are shown",
+            "inlay hints for {}: luau-lsp gave {given}, mint added {decl_shown}, {} are shown",
             trace::shown(&path, Some(root)),
             hints.len()
         );

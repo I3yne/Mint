@@ -86,26 +86,20 @@ fn read_sources(directory: &Path, files: &mut Vec<(PathBuf, String)>) {
 
 impl Server {
     /// Every `.mint` file of the project other than the one at `at`, as
-    /// (path, text): the buffer of an open document, else the text of the
-    /// last check that indexed the project, else (a project that has not
-    /// been indexed since the server started, because a file in it does not
-    /// parse) the files as they are on disk.
+    /// (path, text): the buffer of an open document, else `Check::inputs` of
+    /// the last check when no watched-file notification is pending, else the
+    /// files as they are on disk.
     fn other_files(&self, at: &At, src: &Path) -> Vec<(PathBuf, String)> {
-        let checked = self.projects.get(&at.root).and_then(|project| {
-            project
-                .last
-                .as_ref()
-                .filter(|check| !check.sources.is_empty())
-                .or(project.compiled.as_ref())
+        let inputs = self.projects.get(&at.root).and_then(|project| {
+            if project.watched_pending {
+                None
+            } else {
+                project.last.as_ref().map(|check| &check.inputs)
+            }
         });
         let mut files: Vec<(PathBuf, String)> = vec![];
-        match checked {
-            Some(check) => files.extend(
-                check
-                    .sources
-                    .iter()
-                    .map(|source| (source.path.clone(), source.text.clone())),
-            ),
+        match inputs {
+            Some(list) => files.extend(list.iter().cloned()),
             None => read_sources(&at.root.join(src), &mut files),
         }
         files.retain(|(path, _)| *path != at.path && self.open_document(path).is_none());
@@ -130,8 +124,30 @@ impl Server {
         let Some(at) = self.at(params) else {
             return Some(rpc::response(id, nothing()));
         };
+        let space_trigger = params["context"]["triggerKind"].as_u64() == Some(2)
+            && params["context"]["triggerCharacter"].as_str() == Some(" ");
+        if space_trigger {
+            let starts = text::line_starts(&at.text);
+            let line_content = text::line_text(&at.text, &starts, at.line - 1);
+            let before_cursor: String = line_content
+                .chars()
+                .take(at.column.saturating_sub(1))
+                .collect();
+            if before_cursor.trim().is_empty() {
+                return Some(rpc::response(id, nothing()));
+            }
+        }
         let (items, probe) = self.own_items(&at, Want::Completion);
+        if space_trigger && probe.is_some() {
+            return Some(rpc::response(id, nothing()));
+        }
         let Some(probe) = probe else {
+            super::trace::trace!(
+                "completion {}:{} -> {} mint item(s) (no body probe)",
+                super::trace::shown(&at.path, Some(&at.root)),
+                at.line,
+                items.len()
+            );
             return Some(rpc::response(
                 id,
                 json!({"isIncomplete": false, "items": items}),
@@ -230,10 +246,10 @@ impl Server {
         };
         let starts = text::line_starts(&at.text);
         let content = text::line_text(&at.text, &starts, at.line - 1);
-        // The typed word, from its first character to the cursor.
+        // The typed word, from its first character to its end.
         let range = json!({
             "start": text::position(at.line - 1, text::character(content, answer.start, self.encoding)),
-            "end": text::position(at.line - 1, text::character(content, at.column, self.encoding)),
+            "end": text::position(at.line - 1, text::character(content, answer.end, self.encoding)),
         });
         let items: Vec<Value> = answer
             .items

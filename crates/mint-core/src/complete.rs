@@ -65,12 +65,14 @@ pub struct Item {
     pub detail: String,
 }
 
-/// The items for a position, and where the word they replace starts.
+/// The items for a position, and where the word they replace starts and ends.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
     /// Column (1-based, in characters) of the first character of the word
     /// being typed; the cursor's column when no word has been started.
     pub start: usize,
+    /// Column (1-based, in characters) just past the word being replaced.
+    pub end: usize,
     pub items: Vec<Item>,
 }
 
@@ -145,6 +147,14 @@ struct LineState {
     pending_remote_to: bool,
     /// Open `(`, `{` and `[` in the function body so far.
     brackets: i32,
+    /// Open `(`, `{` and `[` at top level (`depth == 0`) so far.
+    top_brackets: i32,
+    /// A `func` or `on` parameter list `(` is still open above this line.
+    sig_open: bool,
+    /// The nearest code line above ends with an expression continuation.
+    prev_continues: bool,
+    /// Strictly inside an open `enum` / `struct` / `interface` block.
+    special_inside: bool,
     /// The code of the nearest line above that has any.
     previous: String,
     class: LineClass,
@@ -167,6 +177,7 @@ struct Owned {
 /// One file, as far as its text tells without compiling.
 struct Summary<'a> {
     stem: &'a str,
+    raw_text: &'a str,
     /// The name the file declares: `className`, or the name after
     /// `interface`, `enum`, `struct`.
     declared: Option<String>,
@@ -200,6 +211,8 @@ struct Summary<'a> {
     bare_type_aliases: BTreeSet<String>,
     /// Declared `(field, type)` pairs when `kind == FileKind::Struct`.
     struct_fields: Vec<(String, Option<String>)>,
+    /// Declared member names when `kind == FileKind::Interface`.
+    interface_members: BTreeSet<String>,
     words: HashSet<&'a str>,
     lines: Vec<LineState>,
     /// Lines that are not blank.
@@ -229,11 +242,197 @@ impl Summary<'_> {
         }
         names.extend(self.schema.methods.iter().map(|method| method.name.clone()));
         names.extend(self.schema.signals.iter().map(|signal| signal.name.clone()));
+        names.extend(self.interface_members.iter().cloned());
         for owned in &self.owned {
             names.insert(owned.field.clone());
             names.extend(owned.delegates.iter().cloned());
         }
         names
+    }
+
+    /// Whether this file genuinely references `target` as an unshadowed class,
+    /// type, or header target (matching `project_loader` `MINT0601` rules while
+    /// ignoring comments, strings, local variables, parameters, fields, and
+    /// table/member property names).
+    fn actually_references(&self, target: &str) -> bool {
+        if !self.words.contains(target) {
+            return false;
+        }
+        let dummy = std::path::Path::new("");
+        let type_mentions = |ty: &str| -> bool {
+            let chunk = format!("type __MintRef = {ty}");
+            crate::body::type_references(&chunk)
+                .is_some_and(|refs| refs.iter().any(|r| r.name == target))
+                || crate::body::typeof_value_references(&chunk, &[])
+                    .is_ok_and(|refs| refs.iter().any(|r| r.0 == target))
+        };
+        let expr_mentions = |expr: &str, shadowed: &BTreeSet<String>| -> bool {
+            if shadowed.contains(target) {
+                return false;
+            }
+            let lowered = crate::body::prepass::transform(dummy, expr, expr, 0)
+                .map(|p| p.text)
+                .unwrap_or_else(|_| expr.to_owned());
+            crate::body::free_references(&format!("\nreturn {lowered}"), &[], 1)
+                .is_ok_and(|refs| refs.iter().any(|r| r.name == target))
+                || (!self.type_aliases.contains(target)
+                    && crate::body::type_references(&format!("local __x = {lowered}"))
+                        .is_some_and(|refs| refs.iter().any(|r| r.name == target)))
+        };
+        match self.kind {
+            FileKind::Enum => false,
+            FileKind::Struct => match crate::data_file::parse(dummy, self.raw_text) {
+                Ok(data) => {
+                    if data.name == target {
+                        return false;
+                    }
+                    let shadowed: BTreeSet<String> =
+                        data.members.iter().map(|m| m.name.clone()).collect();
+                    data.members.iter().any(|member| {
+                        member.type_name.as_deref().is_some_and(&type_mentions)
+                            || member
+                                .default
+                                .as_deref()
+                                .is_some_and(|def| expr_mentions(def, &shadowed))
+                    })
+                }
+                Err(_) => true,
+            },
+            FileKind::Interface => match crate::interface_file::parse(dummy, self.raw_text) {
+                Ok(iface) => {
+                    iface.name != target
+                        && iface.members.iter().any(|m| {
+                            m.returns.as_deref().is_some_and(&type_mentions)
+                                || m.params
+                                    .iter()
+                                    .any(|p| p.type_name.as_deref().is_some_and(&type_mentions))
+                        })
+                }
+                Err(_) => true,
+            },
+            FileKind::Class | FileKind::System | FileKind::Component => {
+                let Ok(class) = crate::skeleton::parse_class(dummy, self.raw_text, Some(self.side))
+                else {
+                    return true;
+                };
+                let schema = &class.header.schema;
+                if schema.parent == target
+                    || schema.components.iter().any(|c| c.target == target)
+                    || schema.implements.iter().any(|i| i.name == target)
+                    || schema
+                        .annotation_args
+                        .get("bind")
+                        .is_some_and(|bound| bound == target)
+                {
+                    return true;
+                }
+                if !self.type_aliases.contains(target) {
+                    let in_schema_types = schema
+                        .fields
+                        .iter()
+                        .any(|f| f.type_name.as_deref().is_some_and(&type_mentions))
+                        || schema.methods.iter().any(|m| {
+                            m.returns.as_deref().is_some_and(&type_mentions)
+                                || m.params
+                                    .iter()
+                                    .any(|p| p.type_name.as_deref().is_some_and(&type_mentions))
+                        })
+                        || schema.signals.iter().any(|s| {
+                            s.params
+                                .iter()
+                                .any(|p| p.type_name.as_deref().is_some_and(&type_mentions))
+                        })
+                        || schema.ons.iter().any(|h| {
+                            h.params
+                                .iter()
+                                .any(|p| p.type_name.as_deref().is_some_and(&type_mentions))
+                        })
+                        || schema.requirements.iter().any(|r| {
+                            r.type_name.as_deref().is_some_and(&type_mentions)
+                                || r.returns.as_deref().is_some_and(&type_mentions)
+                                || r.params
+                                    .iter()
+                                    .any(|p| p.type_name.as_deref().is_some_and(&type_mentions))
+                        });
+                    if in_schema_types {
+                        return true;
+                    }
+                }
+                let own = self.own_members();
+                for decl in &class.fields {
+                    if let Some(init) = decl.initializer.as_deref()
+                        && expr_mentions(init, &own)
+                    {
+                        return true;
+                    }
+                }
+                for method in &schema.methods {
+                    for param in &method.params {
+                        if let Some(def) = param.default.as_deref()
+                            && expr_mentions(def, &own)
+                        {
+                            return true;
+                        }
+                    }
+                }
+                for range in &class.passthrough {
+                    if let Some(decl) = self.raw_text.get(range.clone()) {
+                        if !self.type_aliases.contains(target)
+                            && crate::body::type_references(decl)
+                                .is_some_and(|refs| refs.iter().any(|r| r.name == target))
+                        {
+                            return true;
+                        }
+                        let locals =
+                            crate::codegen::file_locals_before(&class, self.raw_text, range.start);
+                        if !own.contains(target)
+                            && !locals.iter().any(|l| l == target)
+                            && crate::body::free_references(&format!("\n{decl}"), &[], 1)
+                                .is_ok_and(|refs| refs.iter().any(|r| r.name == target))
+                        {
+                            return true;
+                        }
+                    }
+                }
+                for func in &class.functions {
+                    let Some(body) = self.raw_text.get(func.body.clone()) else {
+                        continue;
+                    };
+                    let lowered = crate::body::prepass::transform(
+                        dummy,
+                        body,
+                        self.raw_text,
+                        func.body.start,
+                    )
+                    .map(|p| p.text)
+                    .unwrap_or_else(|_| body.to_owned());
+                    if !self.type_aliases.contains(target)
+                        && crate::body::type_references(&lowered)
+                            .is_some_and(|refs| refs.iter().any(|r| r.name == target))
+                    {
+                        return true;
+                    }
+                    let locals =
+                        crate::codegen::file_locals_before(&class, self.raw_text, func.body.start);
+                    if !own.contains(target) && !locals.iter().any(|l| l == target) {
+                        let params: Vec<_> = func
+                            .params
+                            .iter()
+                            .map(|p| crate::body::ParamSpec {
+                                name: p.name.clone(),
+                                source_location: None,
+                            })
+                            .collect();
+                        if crate::body::free_references(&format!("\n{lowered}"), &params, func.line)
+                            .is_ok_and(|refs| refs.iter().any(|r| r.name == target))
+                        {
+                            return true;
+                        }
+                    }
+                }
+                false
+            }
+        }
     }
 }
 
@@ -247,22 +446,139 @@ fn code(raw: &str) -> &str {
     .trim()
 }
 
+fn long_bracket_eqs(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes.get(start) != Some(&b'[') {
+        return None;
+    }
+    let mut at = start + 1;
+    while bytes.get(at) == Some(&b'=') {
+        at += 1;
+    }
+    (bytes.get(at) == Some(&b'[')).then_some(at - start - 1)
+}
+
+fn skip_long_bracket(bytes: &[u8], start: usize, eqs: usize) -> usize {
+    let mut at = start + 2 + eqs;
+    while at < bytes.len() {
+        if bytes[at] == b']' {
+            let mut cursor = at + 1;
+            let mut matched = 0usize;
+            while matched < eqs && bytes.get(cursor) == Some(&b'=') {
+                cursor += 1;
+                matched += 1;
+            }
+            if matched == eqs && bytes.get(cursor) == Some(&b']') {
+                return cursor + 1;
+            }
+        }
+        at += 1;
+    }
+    bytes.len()
+}
+
+/// Identifier words outside comments and string literals (still scanning `{...}`
+/// interpolations inside backtick strings).
 fn words(text: &str) -> HashSet<&str> {
     let mut found = HashSet::new();
-    let mut start = None;
-    for (at, ch) in text.char_indices() {
-        let is_word = ch.is_alphanumeric() || ch == '_';
-        match (start, is_word) {
-            (None, true) => start = Some(at),
-            (Some(from), false) => {
-                found.insert(&text[from..at]);
-                start = None;
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    let mut interp_stack: Vec<usize> = Vec::new();
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'-' && bytes.get(i + 1) == Some(&b'-') {
+            if let Some(eqs) = long_bracket_eqs(bytes, i + 2) {
+                i = skip_long_bracket(bytes, i + 2, eqs);
+            } else {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
             }
-            _ => {}
+            continue;
         }
-    }
-    if let Some(from) = start {
-        found.insert(&text[from..]);
+        if b == b'"' || b == b'\'' {
+            let quote = b;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(bytes.len());
+                    continue;
+                }
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'`' {
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i = (i + 2).min(bytes.len());
+                    continue;
+                }
+                if bytes[i] == b'`' {
+                    i += 1;
+                    break;
+                }
+                if bytes[i] == b'{' {
+                    interp_stack.push(1);
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if let Some(depth) = interp_stack.last_mut() {
+            if b == b'{' {
+                *depth += 1;
+                i += 1;
+                continue;
+            }
+            if b == b'}' {
+                *depth -= 1;
+                i += 1;
+                if *depth == 0 {
+                    interp_stack.pop();
+                    // Resume backtick string until closing `` ` `` or next `{`.
+                    while i < bytes.len() {
+                        if bytes[i] == b'\\' {
+                            i = (i + 2).min(bytes.len());
+                            continue;
+                        }
+                        if bytes[i] == b'`' {
+                            i += 1;
+                            break;
+                        }
+                        if bytes[i] == b'{' {
+                            interp_stack.push(1);
+                            i += 1;
+                            break;
+                        }
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+        }
+        if let Some(eqs) = long_bracket_eqs(bytes, i) {
+            i = skip_long_bracket(bytes, i, eqs);
+            continue;
+        }
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let from = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            found.insert(&text[from..i]);
+            continue;
+        }
+        // Skip non-identifier UTF-8 scalar cleanly.
+        let step = text[i..].chars().next().map_or(1, char::len_utf8);
+        i += step;
     }
     found
 }
@@ -311,6 +627,29 @@ fn bracket_delta(line: &str) -> i32 {
     delta
 }
 
+/// `(` opened minus `)` closed, outside strings.
+fn paren_delta(line: &str) -> i32 {
+    let mut delta = 0;
+    let mut quote = None;
+    let mut chars = line.chars();
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some(_) if ch == '\\' => {
+                chars.next();
+            }
+            Some(open) if ch == open => quote = None,
+            Some(_) => {}
+            None => match ch {
+                '"' | '\'' | '`' => quote = Some(ch),
+                '(' => delta += 1,
+                ')' => delta -= 1,
+                _ => {}
+            },
+        }
+    }
+    delta
+}
+
 /// `has field := Class.new(...) delegates A, B`, as far as it is written.
 fn owned(rest: &str) -> Option<Owned> {
     let rest = rest.strip_prefix("has")?;
@@ -351,6 +690,7 @@ fn summarise<'a>(
 ) -> Summary<'a> {
     let mut summary = Summary {
         stem,
+        raw_text: text,
         declared: None,
         kind: FileKind::Class,
         side: default_side.unwrap_or(Side::Shared),
@@ -374,6 +714,7 @@ fn summarise<'a>(
         type_aliases: BTreeSet::new(),
         bare_type_aliases: BTreeSet::new(),
         struct_fields: vec![],
+        interface_members: BTreeSet::new(),
         words: words(text),
         lines: vec![],
         significant: 0,
@@ -389,10 +730,14 @@ fn summarise<'a>(
     let mut pending: Vec<String> = vec![];
     let mut pending_remote_to = false;
     let mut brackets = 0i32;
+    let mut top_brackets = 0i32;
+    let mut sig_parens = 0i32;
+    let mut prev_continues = false;
     let mut previous = String::new();
-    // `enum`, `struct` and `interface` files have no members this module
-    // knows: every line after the first is treated as a body.
+    // `enum`, `struct` and `interface` files have no class members; track
+    // whether we are still inside the top-level declaration block.
     let mut special = false;
+    let mut special_depth = 0i32;
     for raw in text.split('\n') {
         let line = code(raw);
         summary.lines.push(LineState {
@@ -401,6 +746,10 @@ fn summarise<'a>(
             pending: pending.clone(),
             pending_remote_to,
             brackets,
+            top_brackets,
+            sig_open: sig_parens > 0,
+            prev_continues,
+            special_inside: special && special_depth == 1,
             previous: previous.clone(),
             class: LineClass::Blank,
             header_block,
@@ -409,6 +758,8 @@ fn summarise<'a>(
         if line.is_empty() {
             continue;
         }
+        let line_prev_continues = prev_continues && !starts_new_member_decl(line);
+        prev_continues = salvage::line_continues_expr(line);
         summary.significant += 1;
         previous = line.to_owned();
         let index = summary.lines.len() - 1;
@@ -432,28 +783,71 @@ fn summarise<'a>(
             }
             continue;
         }
+        if sig_parens > 0 {
+            summary.lines[index].class = LineClass::Member;
+            sig_parens += paren_delta(line);
+            top_brackets = (top_brackets + bracket_delta(line)).max(0);
+            if sig_parens <= 0 {
+                sig_parens = 0;
+                top_brackets = 0;
+                let extra = salvage::block_delta_after(line, false)
+                    - i32::from(salvage::opens_member(line));
+                depth = (1 + extra).max(0);
+                brackets = if depth == 0 {
+                    0
+                } else {
+                    bracket_delta(line).max(0)
+                };
+            }
+            pending.clear();
+            pending_remote_to = false;
+            continue;
+        }
         if special || depth > 0 {
-            if special && summary.kind == FileKind::Struct && line != "end" {
-                if let Some((fname, ftail)) = line.split_once(':') {
-                    let fname = fname.trim();
-                    if valid_identifier(fname) {
-                        let ftype = ftail.split_once('=').map_or(ftail, |(ty, _)| ty).trim();
-                        summary.struct_fields.push((
-                            fname.to_owned(),
-                            (!ftype.is_empty()).then(|| ftype.to_owned()),
-                        ));
+            if special && special_depth == 1 && line != "end" {
+                if summary.kind == FileKind::Struct {
+                    if let Some((fname, ftail)) = line.split_once(':') {
+                        let fname = fname.trim();
+                        if valid_identifier(fname) {
+                            let ftype = ftail.split_once('=').map_or(ftail, |(ty, _)| ty).trim();
+                            summary.struct_fields.push((
+                                fname.to_owned(),
+                                (!ftype.is_empty()).then(|| ftype.to_owned()),
+                            ));
+                        }
+                    } else if valid_identifier(line) {
+                        summary.struct_fields.push((line.to_owned(), None));
                     }
-                } else if valid_identifier(line) {
-                    summary.struct_fields.push((line.to_owned(), None));
+                } else if summary.kind == FileKind::Interface
+                    && let Some(after_kw) = line
+                        .strip_prefix("func")
+                        .or_else(|| line.strip_prefix("signal"))
+                        .filter(|rest| rest.starts_with([' ', '\t']))
+                {
+                    let mname: String = after_kw
+                        .trim_start()
+                        .chars()
+                        .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+                        .collect();
+                    if valid_identifier(&mname) {
+                        summary.interface_members.insert(mname);
+                    }
                 }
             }
             summary.lines[index].class = LineClass::Body;
-            depth = (depth + salvage::block_delta(line)).max(0);
-            brackets = if depth == 0 {
-                0
+            if special {
+                if line == "end" {
+                    special_depth = (special_depth - 1).max(0);
+                }
+                top_brackets = (top_brackets + bracket_delta(line)).max(0);
             } else {
-                (brackets + bracket_delta(line)).max(0)
-            };
+                depth = (depth + salvage::block_delta_after(line, line_prev_continues)).max(0);
+                brackets = if depth == 0 {
+                    0
+                } else {
+                    (brackets + bracket_delta(line)).max(0)
+                };
+            }
             pending.clear();
             pending_remote_to = false;
             continue;
@@ -504,6 +898,11 @@ fn summarise<'a>(
                     }
                     summary.lines[index].class = LineClass::Body;
                     special = true;
+                    special_depth = if line.ends_with(" end") || line == "end" {
+                        0
+                    } else {
+                        1
+                    };
                     headers_open = false;
                     continue;
                 }
@@ -574,22 +973,23 @@ fn summarise<'a>(
             }
         }
         summary.lines[index].class = LineClass::Member;
-        if annotations.is_empty() {
+        if annotations.is_empty() && top_brackets == 0 && !line_prev_continues {
             let mut parts = line.split([' ', '\t']).filter(|part| !part.is_empty());
             let (first, second) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-            summary.lines[index].late_header = matches!(
-                first,
-                "extends"
-                    | "use"
-                    | "className"
-                    | "name"
-                    | "tags"
-                    | "service"
-                    | "package"
-                    | "implements"
-                    | "pooled"
-            ) || (matches!(first, "dynamic" | "tracked")
-                && second == "tags");
+            let looks_like_expr = second.starts_with(['=', ':', '.', '(']);
+            summary.lines[index].late_header = !looks_like_expr
+                && (matches!(
+                    first,
+                    "extends"
+                        | "use"
+                        | "className"
+                        | "name"
+                        | "tags"
+                        | "service"
+                        | "package"
+                        | "implements"
+                        | "pooled"
+                ) || (matches!(first, "dynamic" | "tracked") && second == "tags"));
         }
         if !annotations.is_empty() && rest.is_empty() {
             summary
@@ -662,12 +1062,21 @@ fn summarise<'a>(
                 }
             }
         }
-        depth = (depth + salvage::block_delta(line)).max(0);
-        brackets = if depth == 0 {
-            0
+        let opens_sig = salvage::opens_member(line);
+        let p_delta = paren_delta(line);
+        if opens_sig && p_delta > 0 {
+            sig_parens = p_delta;
+            top_brackets = (top_brackets + bracket_delta(line)).max(0);
         } else {
-            bracket_delta(line).max(0)
-        };
+            depth = (depth + salvage::block_delta_after(line, line_prev_continues)).max(0);
+            if depth == 0 {
+                top_brackets = (top_brackets + bracket_delta(line)).max(0);
+                brackets = 0;
+            } else {
+                top_brackets = 0;
+                brackets = bracket_delta(line).max(0);
+            }
+        }
     }
     summary.kind = match (summary.kind, summary.parent.as_str()) {
         (FileKind::Class, "System") => FileKind::System,
@@ -823,35 +1232,44 @@ impl World<'_> {
             .find(|other| other.declared.as_deref() == Some(name))
     }
 
-    /// Another file mentions this class. A superset of the real references:
-    /// the name as a word anywhere in the text.
+    /// Another file references this class by its declared name.
     fn referenced_elsewhere(&self) -> bool {
+        let Some(mine) = self.me.declared.as_deref() else {
+            return false;
+        };
         self.others
             .iter()
-            .any(|other| other.words.contains(self.me.name()) || other.words.contains(self.me.stem))
+            .any(|other| other.actually_references(mine))
     }
 
     fn has_child(&self) -> bool {
-        self.others.iter().any(|other| {
-            !other.parent.is_empty()
-                && (other.parent == self.me.name() || other.parent == self.me.stem)
-        })
+        let Some(mine) = self.me.declared.as_deref() else {
+            return false;
+        };
+        self.others
+            .iter()
+            .any(|other| !other.parent.is_empty() && other.parent == mine)
     }
 
-    /// A chain of mentions leads from `start` back to the file being edited:
-    /// referring to `start` from here would close a cycle.
+    /// A chain of real references leads from `start` back to the file being
+    /// edited: referring to `start` from here would close a cycle (MINT0601).
     fn leads_back(&self, start: &Summary<'_>) -> bool {
-        let mine = [self.me.name(), self.me.stem];
+        let Some(mine) = self.me.declared.as_deref() else {
+            return false;
+        };
         let mut seen = vec![false; self.others.len()];
         let mut queue: Vec<&Summary<'_>> = vec![start];
         while let Some(current) = queue.pop() {
-            if mine.iter().any(|name| current.words.contains(name)) {
+            if current.actually_references(mine) {
                 return true;
             }
             for (index, other) in self.others.iter().enumerate() {
                 if !seen[index]
                     && !std::ptr::eq(other, current)
-                    && (current.words.contains(other.name()) || current.words.contains(other.stem))
+                    && other
+                        .declared
+                        .as_deref()
+                        .is_some_and(|name| current.actually_references(name))
                 {
                     seen[index] = true;
                     queue.push(other);
@@ -1276,7 +1694,10 @@ impl World<'_> {
         let other_side_class = self.others.iter().any(|other| {
             other.side != Side::Shared
                 && other.side != side
-                && (me.words.contains(other.name()) || me.words.contains(other.stem))
+                && other
+                    .declared
+                    .as_deref()
+                    .is_some_and(|name| me.actually_references(name))
         });
         let wrong_event = me.schema.ons.iter().any(|on| {
             events().iter().any(|event| {
@@ -1873,24 +2294,239 @@ impl World<'_> {
                 .is_ok()
     }
 
-    fn union_prefix_names(&self, text: &str) -> Option<BTreeSet<String>> {
+    fn valid_complete_type_expr(&self, text: &str) -> bool {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        // Top-level union / intersection
+        if let Some(branches) = split_top_level_union_or_inter(trimmed)
+            && branches.len() > 1
+        {
+            let mut seen_bare = BTreeSet::new();
+            for (op, branch) in branches {
+                if !self.valid_complete_type_expr(branch) {
+                    return false;
+                }
+                if op != Some('&') {
+                    let base = branch.trim().trim_end_matches('?').trim();
+                    if valid_identifier(base) && !seen_bare.insert(base.to_owned()) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+        // Top-level function type `(params) -> Ret` or `<T>(params) -> Ret`
+        if let Some((lhs, rhs)) = split_top_level_arrow(trimmed) {
+            let lhs = lhs.trim();
+            let lhs = if lhs.starts_with('<') {
+                lhs.split_once('>').map_or(lhs, |(_, rest)| rest.trim())
+            } else {
+                lhs
+            };
+            return lhs.starts_with('(')
+                && lhs.ends_with(')')
+                && self.valid_complete_type_expr(rhs);
+        }
+        let base = trimmed.trim_end_matches('?').trim();
+        if base.is_empty() {
+            return false;
+        }
+        if (base.starts_with('{') && base.ends_with('}'))
+            || (base.starts_with('(') && base.ends_with(')'))
+        {
+            return balanced_type_brackets(base);
+        }
+        if let Some(rest) = base.strip_prefix("typeof")
+            && rest.trim_start().starts_with('(')
+            && base.ends_with(')')
+        {
+            return balanced_type_brackets(base);
+        }
+        if let Some((head, args)) = base.split_once('<')
+            && base.ends_with('>')
+        {
+            let head = head.trim();
+            let inner = &args[..args.len() - 1];
+            let head_ok = valid_identifier(head)
+                && (self.me.type_aliases.contains(head) || self.is_known_type(head));
+            let pkg_ok = head.split_once('.').is_some_and(|(pkg, name)| {
+                self.me.package_names.contains(pkg.trim()) && valid_identifier(name.trim())
+            });
+            return (head_ok || pkg_ok)
+                && split_top_level_commas(inner)
+                    .is_some_and(|parts| parts.iter().all(|p| self.valid_complete_type_expr(p)));
+        }
+        if let Some((pkg, name)) = base.split_once('.') {
+            return self.me.package_names.contains(pkg.trim()) && valid_identifier(name.trim());
+        }
+        matches!(base, "true" | "false")
+            || (base.starts_with(['"', '\'']) && base.len() >= 2 && base.ends_with(&base[..1]))
+            || (valid_identifier(base) && self.is_known_type(base))
+    }
+
+    fn type_expr_prefix(&self, text: &str) -> Option<BTreeSet<String>> {
         let trimmed = text.trim();
         if trimmed.is_empty() {
             return Some(BTreeSet::new());
         }
-        let without_bar = trimmed.strip_suffix('|')?;
-        if without_bar.ends_with('|') {
-            return None;
+        if let Some(branches) = split_top_level_union_or_inter(trimmed)
+            && branches.len() > 1
+        {
+            let ((last_op, last_branch), earlier) = branches.split_last()?;
+            let mut seen_union = BTreeSet::new();
+            for (op, branch) in earlier {
+                let b = branch.trim();
+                if !self.valid_complete_type_expr(b) {
+                    return None;
+                }
+                if *op != Some('&') {
+                    let base = b.trim_end_matches('?').trim();
+                    if valid_identifier(base) && !seen_union.insert(base.to_owned()) {
+                        return None;
+                    }
+                }
+            }
+            let inner = self.type_expr_prefix(last_branch)?;
+            if last_branch.trim().is_empty() && *last_op == Some('|') {
+                return Some(seen_union);
+            }
+            return Some(inner);
         }
-        let mut seen = BTreeSet::new();
-        for branch in without_bar.split('|') {
-            let base = branch.trim().trim_end_matches('?').trim();
-            if !valid_identifier(base) || !self.is_known_type(base) || !seen.insert(base.to_owned())
-            {
-                return None;
+
+        // Scan open brackets in `trimmed` (ignoring `>` in `->`).
+        let mut stack: Vec<(char, usize)> = Vec::new();
+        let mut prev = '\0';
+        for (idx, ch) in trimmed.char_indices() {
+            match ch {
+                '(' | '{' | '[' | '<' => stack.push((ch, idx)),
+                ')' | '}' | ']' => {
+                    let expected = match ch {
+                        ')' => '(',
+                        '}' => '{',
+                        _ => '[',
+                    };
+                    if stack.pop().map(|(open, _)| open) != Some(expected) {
+                        return None;
+                    }
+                }
+                '>' if prev != '-' => match stack.pop() {
+                    Some(('<', _)) => {}
+                    _ => return None,
+                },
+                _ => {}
+            }
+            prev = ch;
+        }
+
+        if let Some(&(open_ch, open_idx)) = stack.last() {
+            let before_open = trimmed[..open_idx].trim();
+            let inside_open = &trimmed[open_idx + 1..];
+            return match open_ch {
+                '<' => {
+                    let head = stack
+                        .get(stack.len().wrapping_sub(2))
+                        .map_or(before_open, |&(_, outer_idx)| {
+                            trimmed[outer_idx + 1..open_idx].trim()
+                        });
+                    let head = head
+                        .rsplit([':', ',', '|', '&', '(', '{', '[', '=', '>'])
+                        .next()
+                        .unwrap_or(head)
+                        .trim();
+                    if head.is_empty() || head == "typeof" {
+                        return None;
+                    }
+                    let head_ok = valid_identifier(head)
+                        || head.split_once('.').is_some_and(|(pkg, name)| {
+                            valid_identifier(pkg.trim()) && valid_identifier(name.trim())
+                        });
+                    if !head_ok {
+                        return None;
+                    }
+                    let parts = split_top_level_delims(inside_open, &[','])?;
+                    let (last, earlier) = parts.split_last()?;
+                    if !earlier.iter().all(|p| self.valid_complete_type_expr(p)) {
+                        return None;
+                    }
+                    self.type_expr_prefix(last)
+                }
+                '[' => {
+                    let outer_is_brace = stack
+                        .get(stack.len().wrapping_sub(2))
+                        .is_some_and(|&(ch, _)| ch == '{');
+                    if !outer_is_brace {
+                        return None;
+                    }
+                    self.type_expr_prefix(inside_open)
+                }
+                '{' => {
+                    let segs = split_top_level_delims(inside_open, &[',', ';'])?;
+                    let (last_seg, _) = segs.split_last()?;
+                    let seg = last_seg.trim_start();
+                    let seg = seg
+                        .strip_prefix("read")
+                        .or_else(|| seg.strip_prefix("write"))
+                        .filter(|rest| rest.starts_with([' ', '\t', '[']))
+                        .map_or(seg, str::trim_start);
+                    if let Some(after_bracket) = seg.strip_prefix('[') {
+                        let (_, after_close) = after_bracket.split_once(']')?;
+                        let rhs = after_close.trim_start().strip_prefix(':')?;
+                        if rhs.starts_with(':') {
+                            return None;
+                        }
+                        self.type_expr_prefix(rhs)
+                    } else if let Some((fname, rhs)) = seg.split_once(':') {
+                        if rhs.starts_with(':') || !valid_identifier(fname.trim()) {
+                            return None;
+                        }
+                        self.type_expr_prefix(rhs)
+                    } else if segs.len() == 1 {
+                        // Array-table shorthand `{ | }`
+                        self.type_expr_prefix(seg)
+                    } else {
+                        None
+                    }
+                }
+                '(' => {
+                    if before_open.ends_with("typeof") {
+                        return None;
+                    }
+                    let segs = split_top_level_delims(inside_open, &[','])?;
+                    let (last_seg, _) = segs.split_last()?;
+                    let seg = last_seg.trim_start();
+                    if let Some(after_dots) = seg.strip_prefix("...") {
+                        let rhs = after_dots.trim_start().strip_prefix(':')?;
+                        if rhs.starts_with(':') {
+                            return None;
+                        }
+                        self.type_expr_prefix(rhs)
+                    } else if let Some((pname, rhs)) = seg.split_once(':') {
+                        if rhs.starts_with(':') || !valid_identifier(pname.trim()) {
+                            return None;
+                        }
+                        self.type_expr_prefix(rhs)
+                    } else {
+                        self.type_expr_prefix(seg)
+                    }
+                }
+                _ => None,
+            };
+        }
+
+        if let Some((lhs, rhs)) = split_top_level_arrow(trimmed) {
+            let lhs = lhs.trim();
+            let lhs = if lhs.starts_with('<') {
+                lhs.split_once('>').map_or(lhs, |(_, rest)| rest.trim())
+            } else {
+                lhs
+            };
+            if lhs.starts_with('(') && lhs.ends_with(')') && balanced_type_brackets(lhs) {
+                return self.type_expr_prefix(rhs);
             }
         }
-        Some(seen)
+        None
     }
 
     fn is_free_member_name(&self, name: &str) -> bool {
@@ -1900,9 +2536,7 @@ impl World<'_> {
     }
 
     fn local_type_items(&self, before: &str, suffix_code: &str) -> Option<Vec<Item>> {
-        if !(suffix_code.is_empty()
-            || (suffix_code.starts_with('=') && !suffix_code.starts_with("==")))
-        {
+        if !valid_type_suffix(suffix_code, true) {
             return None;
         }
         let rest = before
@@ -1910,15 +2544,61 @@ impl World<'_> {
             .or_else(|| before.strip_prefix("const"))
             .filter(|after| after.starts_with([' ', '\t']))?
             .trim_start();
-        if rest.contains('=') {
+        if has_top_level_eq(rest) {
             return None;
         }
         let (var_name, rhs) = rest.split_once(':')?;
         if rhs.starts_with(':') || !valid_identifier(var_name.trim()) {
             return None;
         }
-        let already = self.union_prefix_names(rhs)?;
+        let already = self.type_expr_prefix(rhs)?;
         Some(self.type_items(&already))
+    }
+
+    fn cast_type_items(&self, before: &str, suffix_code: &str) -> Option<Vec<Item>> {
+        if !valid_type_suffix(suffix_code, false) {
+            return None;
+        }
+        let rhs = probe::last_type_cast_rhs(before)?;
+        let already = self.type_expr_prefix(rhs)?;
+        Some(self.type_items(&already))
+    }
+
+    fn struct_field_type_items(&self, before: &str, suffix_code: &str) -> Option<Vec<Item>> {
+        if !valid_type_suffix(suffix_code, true) || has_top_level_eq(before) {
+            return None;
+        }
+        let (fname, rhs) = before.split_once(':')?;
+        let fname = fname.trim();
+        if rhs.starts_with(':')
+            || !valid_identifier(fname)
+            || self
+                .me
+                .struct_fields
+                .iter()
+                .any(|(existing, _)| existing == fname)
+        {
+            return None;
+        }
+        let already = self.type_expr_prefix(rhs)?;
+        Some(self.type_items(&already))
+    }
+
+    fn interface_member_type_items(&self, before: &str, suffix_code: &str) -> Option<Vec<Item>> {
+        let kw = before.split([' ', '\t']).next().unwrap_or("");
+        if !matches!(kw, "func" | "signal") {
+            return None;
+        }
+        let after_kw = before[kw.len()..].strip_prefix([' ', '\t'])?.trim_start();
+        let mname: String = after_kw
+            .chars()
+            .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+            .collect();
+        if !self.is_free_member_name(&mname) {
+            return None;
+        }
+        let after_name = after_kw[mname.len()..].trim_start();
+        self.signature_type_items(after_name, suffix_code, kw == "func", false)
     }
 
     fn signature_type_items(
@@ -1955,7 +2635,7 @@ impl World<'_> {
         }
         if let Some(close) = close_at {
             // Cursor is after `)`: must be return-type position `): <ret_prefix>`.
-            if !allow_return || !suffix_code.is_empty() {
+            if !allow_return || !valid_type_suffix(suffix_code, false) {
                 return None;
             }
             let params_str = inside[..close].trim();
@@ -1966,7 +2646,7 @@ impl World<'_> {
                 return None;
             }
             if remote {
-                if self.me.side == Side::Client {
+                if !suffix_code.is_empty() || self.me.side == Side::Client {
                     return None;
                 }
                 let first = parsed_params.first()?;
@@ -1984,12 +2664,12 @@ impl World<'_> {
                 }
                 return Some(self.wire_type_items());
             }
-            let already = self.union_prefix_names(ret_prefix)?;
+            let already = self.type_expr_prefix(ret_prefix)?;
             return Some(self.type_items(&already));
         }
 
-        // Cursor is inside `(` before `)`: `suffix_code` may be empty or start with `)` or `,`.
-        if !(suffix_code.is_empty() || suffix_code.starts_with([')', ','])) {
+        // Cursor is inside `(` before `)`.
+        if !valid_type_suffix(suffix_code, true) {
             return None;
         }
         let segments = split_top_level_commas(inside)?;
@@ -2003,7 +2683,7 @@ impl World<'_> {
             }
             parsed_earlier.push((pname, pty));
         }
-        if current.contains('=') {
+        if has_top_level_eq(current) {
             return None;
         }
         let (cur_name, cur_rhs) = current.split_once(':')?;
@@ -2015,7 +2695,9 @@ impl World<'_> {
         {
             return None;
         }
-        if let Some(after_comma) = suffix_code.strip_prefix(',') {
+        if let Some(after_comma) = suffix_code.strip_prefix(',')
+            && has_unmatched_close_paren(after_comma)
+        {
             let tail_params = after_comma
                 .split_once(')')
                 .map_or(after_comma, |(before_close, _)| before_close);
@@ -2067,7 +2749,7 @@ impl World<'_> {
                 Side::Shared => None,
             };
         }
-        let already = self.union_prefix_names(cur_rhs)?;
+        let already = self.type_expr_prefix(cur_rhs)?;
         Some(self.type_items(&already))
     }
 
@@ -2077,16 +2759,17 @@ impl World<'_> {
         before: &str,
         glued: bool,
         suffix_code: &str,
+        mid_word: bool,
     ) -> Option<Vec<Item>> {
         if state.pending.is_empty() {
-            if suffix_code.is_empty() && !glued && before == "export" {
+            if !mid_word && suffix_code.is_empty() && !glued && before == "export" {
                 return Some(vec![item("type", ItemKind::Keyword, "a type alias")]);
             }
             if let Some(items) = self.local_type_items(before, suffix_code) {
                 return Some(items);
             }
             // `type Name = |` and `export type Name = |`
-            if suffix_code.is_empty() {
+            if valid_type_suffix(suffix_code, false) {
                 let after_type = before
                     .strip_prefix("export")
                     .filter(|rest| rest.starts_with([' ', '\t']))
@@ -2095,7 +2778,7 @@ impl World<'_> {
                     .filter(|rest| rest.starts_with([' ', '\t']))
                     .map(str::trim_start);
                 if let Some(after_type) = after_type {
-                    let (lhs, rhs) = after_type.split_once('=')?;
+                    let (lhs, rhs) = split_first_top_level_eq(after_type)?;
                     if rhs.starts_with('=') {
                         return None;
                     }
@@ -2111,9 +2794,11 @@ impl World<'_> {
                             .and_then(|s| s.strip_suffix('>'))
                             .is_some_and(|inner| {
                                 !inner.trim().is_empty()
-                                    && inner.split(',').all(|p| {
-                                        let p = p.split_once('=').map_or(p, |(n, _)| n).trim();
-                                        valid_identifier(p)
+                                    && split_top_level_commas(inner).is_some_and(|parts| {
+                                        parts.iter().all(|p| {
+                                            let p = p.split_once('=').map_or(*p, |(n, _)| n).trim();
+                                            valid_identifier(p)
+                                        })
                                     })
                             });
                     if !params_ok
@@ -2124,7 +2809,7 @@ impl World<'_> {
                     {
                         return None;
                     }
-                    let mut excluded = self.union_prefix_names(rhs)?;
+                    let mut excluded = self.type_expr_prefix(rhs)?;
                     excluded.insert(alias_name);
                     return Some(self.type_items(&excluded));
                 }
@@ -2141,7 +2826,7 @@ impl World<'_> {
                     .filter(|rest| rest.starts_with([' ', '\t']))
                     .map(str::trim_start)
                 {
-                    if !suffix_code.is_empty() || after_var.contains('=') {
+                    if !valid_type_suffix(suffix_code, false) || has_top_level_eq(after_var) {
                         return None;
                     }
                     let (vname, rhs) = after_var.split_once(':')?;
@@ -2149,7 +2834,7 @@ impl World<'_> {
                     if rhs.starts_with(':') || !self.is_free_member_name(vname) {
                         return None;
                     }
-                    let already = self.union_prefix_names(rhs)?;
+                    let already = self.type_expr_prefix(rhs)?;
                     return Some(self.type_items(&already));
                 }
                 if let Some(after_func) = req_rest
@@ -2199,9 +2884,7 @@ impl World<'_> {
         let kw = decl.split([' ', '\t']).next().unwrap_or("");
         match kw {
             "var" => {
-                if !(suffix_code.is_empty()
-                    || (suffix_code.starts_with('=') && !suffix_code.starts_with("==")))
-                {
+                if !valid_type_suffix(suffix_code, true) {
                     return None;
                 }
                 let allowed = self.after(&annotations, &modifiers, remote_to)?;
@@ -2209,7 +2892,7 @@ impl World<'_> {
                     return None;
                 }
                 let after_var = decl["var".len()..].strip_prefix([' ', '\t'])?.trim_start();
-                if after_var.contains('=') {
+                if has_top_level_eq(after_var) {
                     return None;
                 }
                 let (vname, rhs) = after_var.split_once(':')?;
@@ -2218,7 +2901,9 @@ impl World<'_> {
                     return None;
                 }
                 if annotations.iter().any(|a| a == "replicated") {
-                    if vname.starts_with("__r")
+                    if !(suffix_code.is_empty()
+                        || (suffix_code.starts_with('=') && !suffix_code.starts_with("==")))
+                        || vname.starts_with("__r")
                         || matches!(vname, "id" | "Destroy" | "HasTag" | "AddTag" | "RemoveTag")
                         || (self.me.kind == FileKind::System
                             && matches!(vname, "onReady" | "isReady"))
@@ -2228,7 +2913,7 @@ impl World<'_> {
                     }
                     return Some(self.wire_type_items());
                 }
-                let already = self.union_prefix_names(rhs)?;
+                let already = self.type_expr_prefix(rhs)?;
                 Some(self.type_items(&already))
             }
             "func" => {
@@ -2301,14 +2986,199 @@ impl World<'_> {
     }
 }
 
-fn split_top_level_commas(text: &str) -> Option<Vec<&str>> {
+fn valid_type_suffix(suffix_code: &str, allow_eq: bool) -> bool {
+    suffix_code.is_empty()
+        || (allow_eq && suffix_code.starts_with('=') && !suffix_code.starts_with("=="))
+        || suffix_code.starts_with(['}', ')', ']', '>', ',', ';', '|', '&', '?'])
+        || suffix_code.starts_with("->")
+}
+
+fn has_unmatched_close_paren(text: &str) -> bool {
+    let mut depth = 0i32;
+    let mut prev = '\0';
+    for ch in text.chars() {
+        match ch {
+            '(' | '{' | '[' | '<' => depth += 1,
+            ')' => {
+                if depth == 0 {
+                    return true;
+                }
+                depth -= 1;
+            }
+            '}' | ']' => depth = (depth - 1).max(0),
+            '>' if prev != '-' => depth = (depth - 1).max(0),
+            _ => {}
+        }
+        prev = ch;
+    }
+    false
+}
+
+fn balanced_type_brackets(text: &str) -> bool {
+    let mut stack = Vec::new();
+    let mut prev = '\0';
+    for ch in text.chars() {
+        match ch {
+            '(' | '{' | '[' | '<' => stack.push(ch),
+            ')' => {
+                if stack.pop() != Some('(') {
+                    return false;
+                }
+            }
+            '}' => {
+                if stack.pop() != Some('{') {
+                    return false;
+                }
+            }
+            ']' => {
+                if stack.pop() != Some('[') {
+                    return false;
+                }
+            }
+            '>' if prev != '-' => match stack.pop() {
+                Some('<') => {}
+                _ => return false,
+            },
+            _ => {}
+        }
+        prev = ch;
+    }
+    stack.is_empty()
+}
+
+fn has_top_level_eq(text: &str) -> bool {
+    split_first_top_level_eq(text).is_some()
+}
+
+fn split_first_top_level_eq(text: &str) -> Option<(&str, &str)> {
+    let mut depth = 0i32;
+    let mut prev = '\0';
+    let bytes = text.as_bytes();
+    for (idx, ch) in text.char_indices() {
+        match ch {
+            '(' | '{' | '[' | '<' => depth += 1,
+            ')' | '}' | ']' => depth = (depth - 1).max(0),
+            '>' if prev != '-' => depth = (depth - 1).max(0),
+            '=' if depth == 0
+                && prev != '='
+                && prev != '~'
+                && prev != '<'
+                && prev != '>'
+                && prev != ':'
+                && bytes.get(idx + 1) != Some(&b'=') =>
+            {
+                return Some((&text[..idx], &text[idx + 1..]));
+            }
+            _ => {}
+        }
+        prev = ch;
+    }
+    None
+}
+
+fn split_top_level_arrow(text: &str) -> Option<(&str, &str)> {
+    let mut depth = 0i32;
+    let mut prev = '\0';
+    let bytes = text.as_bytes();
+    for (idx, ch) in text.char_indices() {
+        match ch {
+            '(' | '{' | '[' | '<' => depth += 1,
+            ')' | '}' | ']' => depth = (depth - 1).max(0),
+            '>' if prev != '-' => depth = (depth - 1).max(0),
+            '-' if depth == 0 && bytes.get(idx + 1) == Some(&b'>') => {
+                return Some((&text[..idx], &text[idx + 2..]));
+            }
+            _ => {}
+        }
+        prev = ch;
+    }
+    None
+}
+
+fn split_top_level_union_or_inter(text: &str) -> Option<Vec<(Option<char>, &str)>> {
     let mut parts = Vec::new();
     let mut depth = 0i32;
+    let mut prev = '\0';
+    let mut start = 0usize;
+    let mut pending_op = None;
+    for (idx, ch) in text.char_indices() {
+        match ch {
+            '(' | '{' | '[' | '<' => depth += 1,
+            ')' | '}' | ']' => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+            }
+            '>' if prev != '-' => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+            }
+            '|' | '&' if depth == 0 => {
+                if text.as_bytes().get(idx + 1) == Some(&(ch as u8)) {
+                    return None;
+                }
+                parts.push((pending_op, &text[start..idx]));
+                pending_op = Some(ch);
+                start = idx + 1;
+            }
+            _ => {}
+        }
+        prev = ch;
+    }
+    parts.push((pending_op, &text[start..]));
+    Some(parts)
+}
+
+fn split_top_level_delims<'a>(text: &'a str, delims: &[char]) -> Option<Vec<&'a str>> {
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut prev = '\0';
     let mut start = 0usize;
     for (idx, ch) in text.char_indices() {
         match ch {
             '(' | '{' | '[' | '<' => depth += 1,
-            ')' | '}' | ']' | '>' => {
+            ')' | '}' | ']' => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+            }
+            '>' if prev != '-' => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+            }
+            _ if depth == 0 && delims.contains(&ch) => {
+                parts.push(&text[start..idx]);
+                start = idx + 1;
+            }
+            _ => {}
+        }
+        prev = ch;
+    }
+    parts.push(&text[start..]);
+    Some(parts)
+}
+
+fn split_top_level_commas(text: &str) -> Option<Vec<&str>> {
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut prev = '\0';
+    let mut start = 0usize;
+    for (idx, ch) in text.char_indices() {
+        match ch {
+            '(' | '{' | '[' | '<' => depth += 1,
+            ')' | '}' | ']' => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+            }
+            '>' if prev != '-' => {
                 depth -= 1;
                 if depth < 0 {
                     return None;
@@ -2320,6 +3190,7 @@ fn split_top_level_commas(text: &str) -> Option<Vec<&str>> {
             }
             _ => {}
         }
+        prev = ch;
     }
     if depth != 0 {
         return None;
@@ -2493,6 +3364,32 @@ pub fn known_global(name: &str) -> bool {
         .any(|known| known == name)
 }
 
+fn starts_new_member_decl(code_line: &str) -> bool {
+    let trimmed = code_line.trim_start();
+    if trimmed.starts_with('@') {
+        return true;
+    }
+    let first = trimmed
+        .split(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+        .next()
+        .unwrap_or("");
+    matches!(
+        first,
+        "var"
+            | "func"
+            | "signal"
+            | "on"
+            | "has"
+            | "requires"
+            | "type"
+            | "export"
+            | "private"
+            | "static"
+            | "override"
+            | "reactive"
+    )
+}
+
 const MODIFIERS: [&str; 4] = ["private", "static", "override", "reactive"];
 
 /// Completion at a position, from Mint's own index. `None` when the context
@@ -2508,15 +3405,14 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
     }
     let prefix: String = chars[..cursor].iter().collect();
     let suffix: String = chars[cursor..].iter().collect();
-    if suffix
-        .chars()
-        .next()
-        .is_some_and(|ch| ch.is_alphanumeric() || ch == '_')
-    {
-        return None;
-    }
+    let suffix_word_len = chars[cursor..]
+        .iter()
+        .take_while(|ch| ch.is_alphanumeric() || **ch == '_')
+        .count();
+    let mid_word = suffix_word_len > 0;
     let suffix_trimmed = suffix.trim();
-    let suffix_code = code(&suffix);
+    let suffix_after_word: String = chars[cursor + suffix_word_len..].iter().collect();
+    let suffix_after_word_code = code(&suffix_after_word);
     // In a comment or a string.
     if prefix.contains("--")
         || prefix
@@ -2534,6 +3430,8 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
         .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
         .count();
     let start = cursor - word_length + 1;
+    let word_end = cursor + 1;
+    let type_end = cursor + suffix_word_len + 1;
     let typed: String = chars[cursor - word_length..cursor].iter().collect();
     if typed.chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
         return None;
@@ -2548,12 +3446,13 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
 
     // The file without the line being typed: what the cursor's line is
     // depends on the lines around it, not on its own half-written text.
+    let cur_idx = request.line - 1;
     let mut blanked = String::with_capacity(request.text.len());
     for (index, line) in lines.iter().enumerate() {
         if index > 0 {
             blanked.push('\n');
         }
-        if index + 1 != request.line {
+        if index != cur_idx {
             blanked.push_str(line);
         }
     }
@@ -2563,42 +3462,88 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
         request.default_side,
         request.plugins,
     );
-    if matches!(
-        me.kind,
-        FileKind::Enum | FileKind::Struct | FileKind::Interface
-    ) {
+    if me.kind == FileKind::Enum {
         return None;
     }
-    let state = me.lines.get(request.line - 1)?.clone();
+    let state = me.lines.get(cur_idx)?.clone();
+    let type_answer = |items: Vec<Item>| {
+        Some(Answer {
+            start,
+            end: type_end,
+            items,
+        })
+    };
+    let answer = |items: Vec<Item>| {
+        Some(Answer {
+            start,
+            end: word_end,
+            items,
+        })
+    };
+
+    if matches!(me.kind, FileKind::Struct | FileKind::Interface) {
+        if !state.special_inside {
+            return None;
+        }
+        let kind = me.kind;
+        let world = World {
+            me,
+            others: request
+                .files
+                .iter()
+                .map(|file| summarise(file.text, file.stem, request.default_side, request.plugins))
+                .collect(),
+            plugins: request.plugins,
+            packages: request.packages,
+        };
+        let items = if kind == FileKind::Struct {
+            world.struct_field_type_items(before, suffix_after_word_code)
+        } else {
+            world.interface_member_type_items(before, suffix_after_word_code)
+        };
+        return items.and_then(type_answer);
+    }
+
     if me.contradiction && state.depth == 0 {
         return None;
     }
     let header_below = me.lines[request.line..]
         .iter()
         .any(|line| line.class == LineClass::Header || line.late_header);
+    let unindented_new_decl = !raw.starts_with([' ', '\t']) && starts_new_member_decl(before);
+    let in_multiline_decl = state.depth == 0
+        && !state.headers_open
+        && state.header_block.is_none()
+        && !unindented_new_decl
+        && (state.sig_open
+            || state.top_brackets > 0
+            || (state.prev_continues && !starts_new_member_decl(before)));
     let alone = me.significant == 0;
-    let header_ok = state.headers_open;
-    let member_ok = state.depth == 0 && !header_below;
+    let header_ok = state.headers_open && !in_multiline_decl;
+    let member_ok = state.depth == 0 && !header_below && !in_multiline_decl;
     let body = state.depth > 0;
+    let others: Vec<Summary<'_>> = request
+        .files
+        .iter()
+        .map(|file| summarise(file.text, file.stem, request.default_side, request.plugins))
+        .collect();
     let world = World {
         me,
-        others: request
-            .files
-            .iter()
-            .map(|file| summarise(file.text, file.stem, request.default_side, request.plugins))
-            .collect(),
+        others,
         plugins: request.plugins,
         packages: request.packages,
     };
-    let answer = |items: Vec<Item>| Some(Answer { start, items });
 
     if body {
         if statement_start(&state)
-            && let Some(items) = world.local_type_items(before, suffix_code)
+            && let Some(items) = world.local_type_items(before, suffix_after_word_code)
         {
-            return answer(items);
+            return type_answer(items);
         }
-        if !suffix_trimmed.is_empty() {
+        if let Some(items) = world.cast_type_items(before, suffix_after_word_code) {
+            return type_answer(items);
+        }
+        if mid_word || !suffix_trimmed.is_empty() {
             return None;
         }
         let statement = before.is_empty() && statement_start(&state);
@@ -2627,7 +3572,7 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
                         .me
                         .lines
                         .get(*index)
-                        .is_some_and(|line| line.depth == 0)
+                        .is_some_and(|line| line.depth == 0 && !line.sig_open)
                 })
                 .and_then(|index| lines.get(index))
                 .map_or("", |line| code(line));
@@ -2636,6 +3581,90 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
             return None;
         }
         return answer(items);
+    }
+
+    // Multi-line member type annotations (`var name:\n    |`, `var pos: {\n    x: |\n}`,
+    // `func move(\n    position: |\n)`).
+    if in_multiline_decl && !header_below {
+        let mut decl_idx = cur_idx;
+        while decl_idx > 0 {
+            let prev_idx = decl_idx - 1;
+            let prev_state = &world.me.lines[prev_idx];
+            if prev_state.class == LineClass::Blank {
+                decl_idx = prev_idx;
+                continue;
+            }
+            decl_idx = prev_idx;
+            if !prev_state.sig_open && prev_state.top_brackets == 0 && !prev_state.prev_continues {
+                break;
+            }
+        }
+        if world
+            .me
+            .lines
+            .get(decl_idx)
+            .is_some_and(|s| s.class == LineClass::Member)
+        {
+            let mut joined_before = String::new();
+            for line in &lines[decl_idx..cur_idx] {
+                let piece = code(line);
+                if !piece.is_empty() {
+                    if !joined_before.is_empty() {
+                        joined_before.push(' ');
+                    }
+                    joined_before.push_str(piece);
+                }
+            }
+            if !before.is_empty() {
+                if !joined_before.is_empty() {
+                    joined_before.push(' ');
+                }
+                joined_before.push_str(before);
+            }
+            let mut joined_suffix = suffix_after_word_code.to_owned();
+            for line in lines.iter().skip(request.line).take(8) {
+                let piece = code(line);
+                if !piece.is_empty() {
+                    if !joined_suffix.is_empty() {
+                        joined_suffix.push(' ');
+                    }
+                    joined_suffix.push_str(piece);
+                }
+            }
+            let mut decl_blanked = String::with_capacity(request.text.len());
+            for (index, line) in lines.iter().enumerate() {
+                if index > 0 {
+                    decl_blanked.push('\n');
+                }
+                if !(decl_idx..=cur_idx).contains(&index) {
+                    decl_blanked.push_str(line);
+                }
+            }
+            let me_decl = summarise(
+                &decl_blanked,
+                request.stem,
+                request.default_side,
+                request.plugins,
+            );
+            if let Some(decl_state) = me_decl.lines.get(decl_idx).cloned() {
+                let decl_world = World {
+                    me: me_decl,
+                    others: world.others,
+                    plugins: request.plugins,
+                    packages: request.packages,
+                };
+                if let Some(items) = decl_world.member_type_or_luau_items(
+                    &decl_state,
+                    &joined_before,
+                    false,
+                    &joined_suffix,
+                    mid_word,
+                ) {
+                    return type_answer(items);
+                }
+            }
+            return None;
+        }
     }
 
     // The names of a list as far as it is written: `A, B,` means the
@@ -2662,7 +3691,7 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
             .is_some_and(|rest| rest.trim_start().starts_with('{'))
     });
     if let Some(kind) = state.header_block.or(opening) {
-        if !suffix_trimmed.is_empty() || !header_ok {
+        if mid_word || !suffix_trimmed.is_empty() || !header_ok {
             return None;
         }
         let written = before
@@ -2676,11 +3705,12 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
     }
 
     if member_ok
-        && let Some(items) = world.member_type_or_luau_items(&state, before, glued, suffix_code)
+        && let Some(items) =
+            world.member_type_or_luau_items(&state, before, glued, suffix_after_word_code, mid_word)
     {
-        return answer(items);
+        return type_answer(items);
     }
-    if !suffix_trimmed.is_empty() {
+    if mid_word || !suffix_trimmed.is_empty() {
         return None;
     }
 

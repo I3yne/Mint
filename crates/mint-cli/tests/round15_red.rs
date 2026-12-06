@@ -1735,7 +1735,7 @@ fn m6_top_level_luau_keywords_and_type_aliases_offer_valid_items_without_duplica
     );
     assert_eq!(
         init["capabilities"]["completionProvider"]["triggerCharacters"],
-        json!(["@", ".", ":"])
+        json!(["@", ".", ":", " "])
     );
 
     let hero_path = project.path("shared/Hero.mint");

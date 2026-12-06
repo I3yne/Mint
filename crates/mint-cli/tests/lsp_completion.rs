@@ -133,7 +133,7 @@ fn the_server_announces_completion_with_the_at_sign_as_its_trigger() {
     let result = client.initialize(json!({}), json!({"luauLsp": false}));
     assert_eq!(
         result["capabilities"]["completionProvider"],
-        json!({"triggerCharacters": ["@"]})
+        json!({"triggerCharacters": ["@", ":", " "]})
     );
     assert_eq!(client.shutdown(), 0);
 }
