@@ -130,7 +130,7 @@ mint check
 rojo build default.project.json -o demo.rbxlx
 ```
 
-Without `rojo` on your `PATH`, `mint check` fails instead with `cannot run rojo sourcemap: No such file or directory (os error 2)` and exit code 2 — the message never mentions `rojo`, so if you see it, add `rojo` to `PATH` and try again.
+Without `rojo` on your `PATH`, `mint check` fails with exit code 2 (`cannot run rojo sourcemap: ...`) and points you to `mint setup` for installation steps — add `rojo` to `PATH` and try again.
 
 `mint check` must print `Mint check passed.` — it is what actually parsed your `Audit.luau` and resolved the `require(script.Parent.Mint.TableUtil)` inside it (through `rojo`'s sourcemap). `mint build` alone verifies only that your templates render and the `.mint` files compile; it does not analyze anything.
 

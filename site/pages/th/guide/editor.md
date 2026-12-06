@@ -1,6 +1,6 @@
 ---
 translationOf: guide/editor.md
-sourceHash: 76531b1494c66fe3
+sourceHash: c7d423d905410c52
 reviewed: false
 ---
 
@@ -14,13 +14,13 @@ Mint มี language server คือ `mint lsp` ซึ่งใช้ได้�
 |---|---|
 | ข้อผิดพลาดและ lint ของ Mint ขณะพิมพ์ | Mint |
 | ข้อผิดพลาดของ type ที่บรรทัดของไฟล์ `.mint` | luau-lsp ผ่าน Mint |
-| hover ภายในเนื้อหาของฟังก์ชัน | luau-lsp ผ่าน Mint |
-| ไปยังนิยาม: class และสมาชิก ข้ามไฟล์ | Mint |
+| hover ภายในเนื้อหาของฟังก์ชัน และบน annotation ชื่อ `service` และอีเวนต์ของ `on` | Mint + luau-lsp |
+| ไปยังนิยาม: class สมาชิก `delegates`, `super`, `override` เป้าหมายของ `on` และ `type`/`const`/`local` ในไฟล์เดียวกัน | Mint |
 | ไปยังนิยาม: ตัวแปร local และพารามิเตอร์ | luau-lsp ผ่าน Mint |
-| โครงร่าง (outline) ของไฟล์ | Mint |
-| completion ของ annotation คำสงวน ชื่อ type (`var a: `, พารามิเตอร์/ค่าที่คืน, field ของ `struct`, method ของ `interface`, `type Name = `, `local b: `) และชื่อหลัง `extends`, `use`, `on` และคำทำนองเดียวกัน | Mint |
-| completion ภายในเนื้อหาของฟังก์ชัน: สมาชิก ตัวแปร local และ global | luau-lsp ผ่าน Mint |
-| signature help | luau-lsp ผ่าน Mint |
+| โครงร่าง (outline) ของไฟล์ (`var`, `const`, `local`, `type`, `func`, `signal`, `on`, `requires`, `struct`, `enum`, `interface`) | Mint |
+| completion ของ annotation และอาร์กิวเมนต์ คำสงวน ชื่อ type (`var a: `, พารามิเตอร์/ค่าที่คืน, field ของ `struct`, method ของ `interface`, `type Name = `, `local b: `, `{ x: }`) และชื่อหลัง `extends`, `use`, `requires`, `delegates`, `on`, `match`/`case`, `is` และ `replicate(` | Mint |
+| completion ในเนื้อหาฟังก์ชันและค่าเริ่มต้นของการประกาศ (`var`, `const`, `local`, `has`, ค่าเริ่มต้นพารามิเตอร์ `func`, ค่าเริ่มต้น field ของ `struct`): สมาชิก ตัวแปร local, global และ `Instance.new("...")` | luau-lsp ผ่าน Mint |
+| signature help ในเนื้อหาฟังก์ชันและค่าเริ่มต้นของการประกาศ | luau-lsp ผ่าน Mint |
 | inlay hint: type ของ `var` และ `has` (รวมถึงอาเรย์และดิกชันนารี) อาร์กิวเมนต์ของ `<Class>.new(...)` พารามิเตอร์ของ `on` และ `: ()` ของ `func` บนบรรทัดประกาศ; ตัวแปร local การเรียกใช้ และฟังก์ชันย่อยในเนื้อหา | Mint + luau-lsp |
 | rename, references, การจัดรูปแบบ และ code action | ยังไม่ได้ทำ |
 
@@ -92,10 +92,10 @@ repository มี extension ของ VS Code ตัวเก่าอยู่�
 
 - **"Type checking is paused."** ขณะที่ไฟล์ใดก็ตามของโปรเจกต์มีข้อผิดพลาดของ Mint จะไม่มีการสร้างอะไรใหม่ luau-lsp จึงตรวจไฟล์ที่เปลี่ยนไปไม่ได้ ไฟล์เหล่านั้นจะแสดงบรรทัดข้อมูลหนึ่งบรรทัดแทนข้อผิดพลาดของ type ให้แก้ข้อผิดพลาดของ Mint
 - **"Failed to load sourcemap.json for workspace '...' ... Studio Plugin".** ถ้าติดตั้ง Luau extension แยกต่างหากของ Zed ไว้ แล้วเปิดไฟล์ `.luau` (เช่น `out/*.luau`) Zed จะรัน `luau-lsp` แยกอีกตัวที่มองหา `sourcemap.json` ที่รากของโปรเจกต์ (`mint lsp` เก็บ sourcemap ของตัวเองไว้ที่ `.mint/lsp/sourcemap.json`) ใน `.zed/settings.json` ให้ตั้งค่า `"languages": { "Luau": { "language_servers": ["!luau-lsp", "..."] } }` หรือชี้ `lsp.luau-lsp.settings.luau-lsp.sourcemap.sourcemapFile` ไปที่ `".mint/lsp/sourcemap.json"`
-- **completion ภายในฟังก์ชันต้องการโปรเจกต์ที่คอมไพล์ผ่าน** ยกเว้นบรรทัดที่คุณกำลังพิมพ์
+- **completion ของนิพจน์ผ่าน luau-lsp (ในเนื้อหาฟังก์ชันและค่าเริ่มต้นของการประกาศ) ต้องการโปรเจกต์ที่คอมไพล์ผ่าน** ยกเว้นบรรทัดที่คุณกำลังพิมพ์ ส่วนชื่อในโปรเจกต์และสมาชิกที่ Mint รู้จักเองยังใช้ได้เสมอ
 - **hover แสดง type ไม่ใช่เอกสาร** สำหรับ API ของ Roblox
 - **เครื่องหมายวงเล็บหรือสตริงที่ไม่ได้ปิดจะหยุดการอ่านส่วนที่เหลือของไฟล์** ข้อผิดพลาดของการประกาศและเนื้อหาฟังก์ชันที่เป็นอิสระต่อกันในไฟล์เดียวกันจะถูกรายงานพร้อมกัน แต่ `{`, `(` หรือสตริงที่ไม่ได้ปิดจะหยุดการอ่านส่วนที่เหลือของไฟล์นั้นจนกว่าจะปิดให้ครบ
-- **การเว้นวรรคในจุดประกาศเปิดเมนู completion โดยอัตโนมัติ** การพิมพ์ `: ` หลัง `var` พารามิเตอร์ ค่าที่คืน หรือ `local` หรือเว้นวรรคหลัง `extends`, `use`, `implements` หรือ `on` จะเปิดเมนู completion ทันที ส่วนต้นบรรทัดว่างให้กด `ctrl-space` หรือเริ่มพิมพ์คำสงวน
+- **การเว้นวรรคในจุดประกาศเปิดเมนู completion โดยอัตโนมัติ** การพิมพ์ `: ` หลัง `var` พารามิเตอร์ ค่าที่คืน หรือ `local` การพิมพ์ `= ` / `:= ` ในค่าเริ่มต้นของการประกาศ หรือเว้นวรรคหลัง `extends`, `use`, `implements`, `requires` หรือ `on` จะเปิดเมนู completion ทันที ส่วนต้นบรรทัดว่างให้กด `ctrl-space` หรือเริ่มพิมพ์คำสงวน
 
 ## ตรวจสอบแล้ว {#verified}
 

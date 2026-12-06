@@ -67,7 +67,7 @@ pub struct Options {
     pub luau: bool,
     /// Deliver luau-lsp diagnostics on save, live, or only in CLI builds.
     pub luau_diagnostics: LuauDiagnostics,
-    /// Ask a second luau-lsp for completion inside function bodies (D153).
+    /// Ask a second luau-lsp for completion and signature help in expressions and declaration initializers (D153).
     pub body_completion: bool,
     /// Answer inlay hint requests with Mint declaration hints and luau-lsp body hints.
     pub inlay_hints: super::hints::HintSettings,

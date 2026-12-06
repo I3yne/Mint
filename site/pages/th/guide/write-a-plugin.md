@@ -1,6 +1,6 @@
 ---
 translationOf: guide/write-a-plugin.md
-sourceHash: b69a32543c90fcd9
+sourceHash: d4800f35f2ae1060
 reviewed: false
 ---
 
@@ -136,7 +136,7 @@ mint check
 rojo build default.project.json -o demo.rbxlx
 ```
 
-ถ้าไม่มี `rojo` ใน `PATH` ของคุณ `mint check` จะล้มเหลวด้วย `cannot run rojo sourcemap: No such file or directory (os error 2)` และ exit code 2 แทน — ข้อความไม่ได้เอ่ยถึง `rojo` เลย ถ้าเจอแบบนี้ให้เพิ่ม `rojo` เข้า `PATH` แล้วลองใหม่
+ถ้าไม่มี `rojo` ใน `PATH` ของคุณ `mint check` จะล้มเหลวด้วย exit code 2 (`cannot run rojo sourcemap: ...`) พร้อมแนะนำให้รัน `mint setup` เพื่อดูวิธีติดตั้ง — ให้เพิ่ม `rojo` เข้า `PATH` แล้วลองใหม่
 
 `mint check` ต้องพิมพ์ `Mint check passed.` — มันคือสิ่งที่แยกวิเคราะห์ `Audit.luau` ของคุณจริงๆ และ resolve `require(script.Parent.Mint.TableUtil)` ภายในไฟล์นั้น (ผ่าน sourcemap ของ `rojo`) `mint build` อย่างเดียวตรวจเพียงว่า template ของคุณ render สำเร็จและไฟล์ `.mint` คอมไพล์ผ่านเท่านั้น มันไม่ได้ analyze อะไรเลย
 

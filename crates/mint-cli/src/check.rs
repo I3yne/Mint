@@ -497,7 +497,11 @@ pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), St
         .arg(&config.project)
         .current_dir(&root)
         .output()
-        .map_err(|e| format!("cannot run rojo sourcemap: {e}"))?;
+        .map_err(|e| {
+            format!(
+                "cannot run rojo sourcemap: {e}\nhint: install `rojo` and put it on PATH; run `mint setup` for installation steps"
+            )
+        })?;
     if !rojo.status.success() {
         return Err(format!(
             "rojo sourcemap failed: {}",
@@ -552,7 +556,12 @@ pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), St
                 .is_some_and(|extension| extension == "luau")
         }))
         .output()
-        .map_err(|e| format!("cannot run {}: {e}", analyzer.display()))?;
+        .map_err(|e| {
+            format!(
+                "cannot run {}: {e}\nhint: install `luau-lsp` or set `analyzer` in mint.config; run `mint setup` for installation steps",
+                analyzer.display()
+            )
+        })?;
     let out = root.join(&config.out);
     let cache = root.join(&config.cache);
     let mut parsed = 0;

@@ -168,7 +168,7 @@ on Startup()
 end
 ```
 
-Own signals and supported service event paths connect in the ready phase and disconnect on destruction. The scheduler shares connections per event and orders class batches using `before`, `after`, and `priority`; cycles are errors. Supported RunService events and sides are listed in `data/events.json` and `data/sides.json`. Startup phases run via the generated per-side bootstrap; see the plan and S07 for ordering and Studio checks. Debug isolates scheduler errors per object; release isolates per batch.
+Own signals and supported service event paths connect in the ready phase and disconnect on destruction. The scheduler shares connections per event and orders class batches using `before`, `after`, and `priority` (or `phase`); cycles are errors. Supported RunService events and sides are listed in `data/events.json` and `data/sides.json`. Startup phases run via the generated per-side bootstrap; see the plan and S07 for ordering and Studio checks. Debug isolates scheduler errors per object; release isolates per batch.
 
 `tags A, B` declares static tags. `dynamic tags` enables `AddTag`/`RemoveTag`; `HasTag` tests membership. `tracked tags A, B` makes those tags available through `Mint.getTagged("A")` and tracked change signals. `tagsStrict` and the config `tags` list validate literal names. Dynamic expressions cannot always be checked statically. Instances are removed from tracking on destruction.
 

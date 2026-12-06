@@ -1309,3 +1309,51 @@ fn r15d_step4_bughunt_red_repros() {
         "Signature mismatch: expected '(self: Hero, fn: (number) -> boolean) -> { ok: boolean }'"
     );
 }
+
+#[test]
+fn r15d_step5_missing_rojo_mentions_mint_setup_in_cli_and_lsp() {
+    let fake = fake_luau_lsp();
+    let project = TempProject::new(
+        "r15d-step5-missing-rojo",
+        &format!("analyzer = {}\n", fake.display()),
+        &[("Hero.mint", "className Hero\nvar hp: number = 100\n")],
+    );
+    build(&project.0);
+
+    // 1. `mint check` with an empty PATH (no `rojo`) must name `rojo` and point to `mint setup`.
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("check")
+        .current_dir(&project.0)
+        .env("PATH", "")
+        .output()
+        .expect("run mint check with empty PATH");
+    assert_eq!(out.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("rojo") && stderr.contains("mint setup"),
+        "missing `rojo` in `mint check` must mention `rojo` and `mint setup`; got:\n{stderr}"
+    );
+
+    // 2. `mint lsp` with a missing `rojo` binary must also mention `mint setup` in `window/showMessage`.
+    let mut client = Client::start_with(&[]);
+    client.initialize(
+        json!({}),
+        json!({ "debounceMs": 20, "rojo": "/nonexistent-mint-test-dir/rojo" }),
+    );
+    let hero = project.0.join("src/Hero.mint");
+    client.open(&hero, "className Hero\nvar hp: number = 100\n");
+    client.settle();
+    let shown_msgs: Vec<String> = client
+        .notifications
+        .iter()
+        .filter(|n| n["method"] == "window/showMessage")
+        .filter_map(|n| n["params"]["message"].as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        shown_msgs
+            .iter()
+            .any(|m| m.contains("rojo") && m.contains("mint setup")),
+        "missing `rojo` in `mint lsp` must mention `mint setup` in `window/showMessage`; got {shown_msgs:?}"
+    );
+    assert_eq!(client.shutdown(), 0);
+}

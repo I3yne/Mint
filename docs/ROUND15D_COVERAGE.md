@@ -159,3 +159,14 @@ Legend:
 - **Cells classified `deliberately none`:** `139` across `6` architectural/test-locked rules
 - **Cells classified `fix now` (fixed in Step 3):** `29` cells grouped into **`12` gap groups (`G01`–`G12`)**
 - **Cells classified `not possible this round`:** `2` cells (`1` blocker: `tree-sitter-cli@0.25.10` binary host for `const` in `tree-sitter-mint/grammar.js`)
+
+---
+
+## 5. Step 3 & Step 4 Completion Status (`D218`)
+
+All **`12` gap groups (`G01`–`G12`, `29` cells)** plus **`3` Step 4 syntax/honesty bug clusters (`R15D-BH1`–`R15D-BH3`)** and the **missing-`rojo` `mint setup` hint** are implemented, tested red-before-green, and verified against real `luau-lsp 1.70.1` + `rojo 7.7.0`:
+
+- **`G01`–`G07` (Completion & Signature Help):** `089147c` — `probe_decl_initializer` across `var` (`allow_self` gated to `@ready var`), `const`, top-level `local`, `has`, `func` parameter defaults, and `struct` field defaults (`Instance.new("|")`, `=`/`:=` space trigger, `luau-lsp`-first snippet member merge), plus `@` annotation args & custom `plugin.config` annotations, `const` member keyword, `requires var`/`func`, `has ... delegates`, `on ... before`/`after`/`priority`/`phase`, `match`/`case`, `is`, and `replicate(...)` (`round15d_red`, `round15d_real`, `complete_probe`, `complete_properties --release`).
+- **`G08`–`G12` (Hover, Definition, Document Symbols, Tree-sitter Outline, Snippets):** `089147c` — Markdown hover on annotations, `service` names, and `on` engine events; go-to-definition on `delegates` methods, `super.Method`, `override func`, `on` signal/field targets, and same-file `type`/`const`/`local`; `documentSymbol` for `const`, `local`, `type`/`export type`, `on`, and `requires`; `zed/languages/mint/outline.scm` (`export type`, `type function`, `60` outline items across `9` test files, `19/19` `zed_check.py`); and `29` Zed snippets (`zed/snippets/mint.json` + `zed_snippets.rs`).
+- **`R15D-BH1`–`R15D-BH3` (Syntax Robustness & Diagnostic Honesty, `efb7f7e`):** `787` mutated buffers across `67` `.mint` files + `30` partial-syntax forms (`docs/ROUND15B_BUGHUNT.md` §6); honest `MINT0120` with header recovery on bare/malformed `@`, `salvage::parse_schema` header preservation across `package`, multi-line `service`/`package` blocks, bare `@`, and unclosed `@(`, and `mint_core::codegen::humanize_mint_type_aliases` rewriting synthetic `__mint_*` multi-line type aliases back to the author's declared type in both `mint check` and `mint lsp`.
+

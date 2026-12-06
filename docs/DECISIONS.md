@@ -2792,5 +2792,26 @@ The ten steps of `mint packages sync`:
 
 **How to verify.** `crates/mint-core/src/codegen.rs::tests::infer_type_with_enums_handles_tables_enums_and_conservative_limits`, `crates/mint-cli/tests/round15c_red.rs`, and `crates/mint-cli/tests/round15c_real.rs` (`--ignored`).
 
+## D218: Declaration-initializer completion & signature help, whole-language LSP/Zed coverage (`G01`–`G12`), syntax recovery, and `__mint_*` type-alias humanization (Round 15D)
+
+**Question.** Owner verification of Round 15C (`d37cb9f`) confirmed all Zed checks up to `R15C-04` passed, leaving completion silent outside `func` bodies (`var` initializers and other outside-`func` expressions) and motivating a full-language LSP/editor coverage audit (`docs/ROUND15D_COVERAGE.md`) and syntax robustness sweep (`docs/ROUND15B_BUGHUNT.md` §6).
+
+**Choices and reasons.**
+1. **Declaration-initializer probing (`G01`, `probe.rs`, `complete.rs`, `lsp/{complete,body}.rs`).**
+   - `probe_at` previously rejected every cursor outside `func`/`on` bodies (`me.lines[index].depth == 0` or `FileKind::Struct`). Added `probe_decl_initializer` covering `var` (`allow_self = true` only on `@ready var`), `const`, top-level `local`, `has name :=`, `func` parameter default values, and `struct` field defaults (by wrapping the `struct` probe expression inside a temporary synthetic probe function so generated Luau compiles cleanly for the second `luau-lsp` process).
+   - Enforced `!ask.probe.allow_self` in `body.rs::keep_item` before `known_global("self")` (since `"self"` is in `data/reserved-globals.json`), kept `luau-lsp`'s snippet-formatted `.`/`:` items ahead of Mint's deterministic `receiver_member_items` fallback, added `Instance.new("|")` creatable Roblox class completion, and gated `TriggerCharacter(" ")` to `= ` / `:= ` declaration initializers without regressing blank-line or body-space suppression.
+2. **Whole-language completion, hover, definition, symbol, outline, and snippet gaps (`G02`–`G12`).**
+   - Extended `mint_core::complete` (`G02`–`G07`) for `@replicated`/`@remote` key-value arguments and custom `plugin.config` annotations, `const` at member level, `requires var`/`func`, `has ... delegates`, `on ... before`/`after`/`priority`/`phase`, and body `match`/`case` (`Enum.Variant`), `is`, and `replicate(...)`.
+   - Added Markdown hover (`G08`) on Mint annotations, `service` names, and `on` engine events while preserving `D155` null-hover invariants on bare keywords, rewritten declaration headers, and annotation argument keys; fixed go-to-definition (`G09`) on `delegates` methods (skipping synthetic `owned::resolve` entries where `method.line == has_line`), `super.Method`, `override func`, `on` signal/field targets, and same-file `type`/`const`/`local`; expanded `documentSymbol` (`G10`) with `const`, `local`, `type`/`export type`, `on`, and `requires`; updated `zed/languages/mint/outline.scm` (`G11`: `export type`, `type function`) and `zed/snippets/mint.json` (`G12`: `29` snippets).
+   - Recorded `tree-sitter-cli@0.25.10` regeneration (blocked on `release-assets.githubusercontent.com` in the sandbox, preventing `const`/`phase` additions to `data/keywords.json` via `zed_check.py:601`) as the single `"not possible this round"` item in `docs/ROUND15D_COVERAGE.md`.
+3. **Syntax mutation robustness, `humanize_mint_type_aliases`, and missing-`rojo` setup hint (`R15D-BH1`–`R15D-BH3`).**
+   - Bare/malformed `@` (`R15D-BH1`) now emits `MINT0120: expected an annotation name after '@'` in both `parser.rs` (recovering cleanly across subsequent headers) and `skeleton.rs` rather than cascading `MINT0102: code outside func`.
+   - `salvage::parse_schema` (`R15D-BH2`) preserves headers across `package`, multi-line `service { ... }` / `package { ... }` blocks, bare `@`, and unclosed `@(`.
+   - `codegen::humanize_mint_type_aliases` (`R15D-BH3`) rewrites synthetic `type __mint_* = <rhs>;` multi-line aliases (`__mint_fty_*`, `__mint_sty_*`, `__mint_mp_*`, `__mint_mr_*`, `__mint_msig_*`) back to the author's compact Luau type in both `check.rs::parse_analyzer` and `lsp/luau.rs::map_findings` before `luau_fix`, keeping golden `.luau` output byte-identical.
+   - Missing `rojo` (and missing `luau-lsp` in `mint check`) now names the tool and points to `mint setup` in both CLI and `mint lsp`.
+
+**How to verify.** `crates/mint-core/tests/complete_probe.rs`, `crates/mint-core/tests/complete_properties.rs` (`--release`), `crates/mint-cli/tests/round15d_red.rs`, `crates/mint-cli/tests/round15d_real.rs` (`--ignored`), and `python3 scripts/zed_check.py`.
+
+
 
 

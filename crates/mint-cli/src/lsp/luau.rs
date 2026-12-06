@@ -259,7 +259,7 @@ impl Preparer {
                 Err(error) => {
                     let _ = std::fs::remove_file(&temp_sourcemap);
                     sync.blocked = Some(format!(
-                        "Mint: type checking is off: cannot run `{rojo} sourcemap` ({error}). luau-lsp needs the Rojo sourcemap to find modules; install Rojo or set `rojo` in the server options. Mint's own diagnostics are not affected."
+                        "Mint: type checking is off: cannot run `{rojo} sourcemap` ({error}). luau-lsp needs the Rojo sourcemap to find modules; install Rojo (run `mint setup` for instructions) or set `rojo` in the server options. Mint's own diagnostics are not affected."
                     ));
                 }
             }

@@ -28,7 +28,7 @@ Translated: 57. Reviewed: 37. Not translated (shown in English with a notice): 0
 | `site/pages/th/guide/classes.md` | `site/pages/guide/classes.md` | reviewed | no | 2026-12-04 |
 | `site/pages/th/guide/components.md` | `site/pages/guide/components.md` | reviewed | no | 2026-12-04 |
 | `site/pages/th/guide/debugging.md` | `site/pages/guide/debugging.md` | reviewed | no | 2026-12-04 |
-| `site/pages/th/guide/editor.md` | `site/pages/guide/editor.md` | NOT reviewed | no | 2026-12-05 |
+| `site/pages/th/guide/editor.md` | `site/pages/guide/editor.md` | NOT reviewed | no | 2026-12-06 |
 | `site/pages/th/guide/from-gdscript.md` | `site/pages/guide/from-gdscript.md` | reviewed | no | 2026-12-04 |
 | `site/pages/th/guide/from-luau.md` | `site/pages/guide/from-luau.md` | reviewed | no | 2026-12-04 |
 | `site/pages/th/guide/index.md` | `site/pages/guide/index.md` | NOT reviewed | no | 2026-12-04 |

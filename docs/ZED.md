@@ -788,6 +788,34 @@ Reinstall `mint` (`cargo install --path crates/mint-cli --locked`), restart lang
   - **Status:** Verified (`round15c_red::r15c_error_lines_suppress_inlay_hints`, `round15c_real::r15c_real_warm_vs_cold_inlay_hint_differential_and_examples`); **owner check pending in live Zed**.
 - **R15C-04 (Per-kind `inlayHints` switches):**
   1. In `.zed/settings.json`, set `"inlayHints": { "fieldTypes": false, "parameterNames": "literals" }` under `lsp.mint-lsp.initialization_options` and save: confirm `var`/`has` field type hints and non-literal call-argument parameter names hide while body `local` type hints and literal argument names remain.
-  - **Status:** Verified against real `luau-lsp 1.70.1` (`round15c_real`); **owner check pending in live Zed**.
+  - **Status:** Verified against real `luau-lsp 1.70.1` (`round15c_real`); **verified by owner in live Zed (`d37cb9f`)**.
+
+## Round 15D owner checks
+
+Reinstall `mint` (`cargo install --path crates/mint-cli --locked`), rebuild the Zed dev extension (`zed: install dev extension` on `zed/`), restart language servers in Zed (`editor: restart language server`), and verify (`docs/ROUND15D_COVERAGE.md`, `docs/ROUND15B_BUGHUNT.md` §6):
+
+- **R15D-01 (Completion and signature help outside `func` bodies — `var`, `const`, `local`, `has`, `func` defaults, `struct` defaults):**
+  1. In a class file, type `var pos = ` (and press `ctrl-space` or type `Pos` / `Vector3.` / `Enum.Material.` / `Goblin.` / `Instance.new("`): confirm visible project classes/structs/enums, Luau/Roblox globals (`Vector3`, `math`, `Enum`), `.`/`:` members, and creatable Roblox class names inside `Instance.new("|")` appear just as they do inside a `func` body, while `self` is excluded on ordinary `var` and offered on `@ready var`.
+  2. Repeat on `const ORIGIN = `, top-level `local OFFSET = `, `has pet := Goblin.`, `func Hit(dmg: number = `, and inside a `struct` file on `origin: Vector3 = Vector3.`: confirm completion and `(` / `,` signature help (`var x = Goblin.new():Hurt(`) work across all six outside-`func` initializer sites.
+  - **Status:** Verified against real `luau-lsp 1.70.1` + `rojo 7.7.0` (`round15d_real`, `round15d_red`); **owner check pending in live Zed**.
+- **R15D-02 (Annotations, declaration clauses, and Mint body constructs):**
+  1. Type `@replicated(` and `@remote(`: confirm argument keys (`rate`, `priority`, `mode`, `to`, `rateLimit`, `reliable`, `timeout`) and values (`"always"`, `"changed"`, `all`, `true`, `false`) complete; in a project with a custom `plugin.config`, confirm custom `@` annotations complete on matching targets.
+  2. Confirm `const` completes at member start, `var`/`func` complete after `requires ` in a `Component`, `delegates` completes after `has inv := Inventory.new() `, `before`/`after`/`priority`/`phase` (and peer system/class names) complete after `on Heartbeat(dt: number) `, and `match`/`case` (`Enum.Variant`), `is` (classes/interfaces), and `replicate(` (`@replicated` fields) complete inside function bodies.
+  - **Status:** Verified over JSON-RPC and real `luau-lsp 1.70.1` (`round15d_red`, `round15d_real`); **owner check pending in live Zed**.
+- **R15D-03 (Hover on annotations, services, and engine events):**
+  1. Hover `@server` / `@replicated`, `Workspace` on `service Workspace`, and `Heartbeat` on `on Heartbeat(dt: number)`: confirm concise Markdown hover cards appear, while hovering bare keywords (`var`, `func`, `if`, `end`) and rewritten declaration names still shows nothing (`D155`).
+  - **Status:** Verified against real `luau-lsp 1.70.1` (`round15d_real`, `lsp_navigation`); **owner check pending in live Zed**.
+- **R15D-04 (Go-to-definition, document symbols, Tree-sitter outline, and new snippets):**
+  1. Run Go-to-Definition on a method name in `has inv := Inventory.new() delegates Add` (jumps to `func Add` in `Inventory.mint`, not the `has` line), `super.Hurt` and `override func Hurt` (jumps to `Base.mint`'s `func Hurt`), `on Defeated` / `on inv.Updated`, and a same-file `type Pair` or `const MAX`: confirm each jumps to the declaration line.
+  2. Open Zed's outline panel on a file containing `const`, `local`, `type` / `export type`, `on`, and `requires`: confirm all appear in source order.
+  3. Type `const`, `ready`, `reactive`, `service`, `tagcomp`, `type`, and `requires`: confirm the 7 new Zed snippets expand cleanly (`29` snippets total).
+  - **Status:** Verified (`round15d_real`, `zed_check.py` `19/19`, `zed_snippets`); **owner check pending in live Zed**.
+- **R15D-05 (Syntax robustness & multi-line diagnostic honesty):**
+  1. Type a bare `@` above `className Hero`: confirm a single `MINT0120: expected an annotation name after '@'` appears on `@` without cascading a bogus error onto `className Hero`.
+  2. Under `typeStrict = true`, write a multi-line `var pos: {\n    x: number\n} = "wrong"` and save: confirm both Zed and `mint check` report `Expected this to be '{ x: number }', but got 'string'` with zero internal `__mint_*` alias names.
+  - **Status:** Verified (`round15d_red::r15d_step4_*`, `round15d_real::r15d_step4_*`); **owner check pending in live Zed**.
+- **R15D-06 (Missing `rojo` hint):**
+  1. Run `PATH="" ~/.cargo/bin/mint check` in a built project (or set `"rojo": "/nonexistent/rojo"` temporarily): confirm the error names `rojo` and directs you to `mint setup`.
+  - **Status:** Verified (`round15d_red::r15d_step5_missing_rojo_mentions_mint_setup_in_cli_and_lsp`).
 
 
