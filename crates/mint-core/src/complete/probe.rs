@@ -49,6 +49,8 @@ pub struct Probe {
     /// For a free name: the global the marker is a member of in the copies.
     /// `None` for a member and in a string, where the marker stands alone.
     pub holder: Option<&'static str>,
+    /// Whether `self` is in scope at this cursor position.
+    pub allow_self: bool,
     /// The copies to compile, in the order to try them.
     pub copies: Vec<Copy>,
 }
@@ -192,6 +194,330 @@ pub(super) fn last_type_cast_rhs(text: &str) -> Option<&str> {
     Some(rhs)
 }
 
+/// Whether `text` has a top-level `=` (outside brackets/angles/strings, and not `==`, `~=`, `<=`, `>=`, `:=`).
+fn top_level_eq_pos(text: &str) -> Option<usize> {
+    let mut quote = None;
+    let mut depth = 0i32;
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(_) if b == b'\\' => {
+                i = (i + 2).min(bytes.len());
+                continue;
+            }
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None => match b {
+                b'"' | b'\'' | b'`' => quote = Some(b),
+                b'(' | b'{' | b'[' | b'<' => depth += 1,
+                b')' | b'}' | b']' => depth = (depth - 1).max(0),
+                b'>' if i == 0 || bytes[i - 1] != b'-' => depth = (depth - 1).max(0),
+                b'=' if depth == 0 => {
+                    let prev = i.checked_sub(1).and_then(|p| bytes.get(p)).copied();
+                    let next = bytes.get(i + 1).copied();
+                    if !matches!(prev, Some(b'=' | b'~' | b'<' | b'>' | b':')) && next != Some(b'=')
+                    {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Top-level `:` (not `::`) outside brackets/angles/strings.
+fn top_level_colon_pos(text: &str) -> Option<usize> {
+    let mut quote = None;
+    let mut depth = 0i32;
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(_) if b == b'\\' => {
+                i = (i + 2).min(bytes.len());
+                continue;
+            }
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None => match b {
+                b'"' | b'\'' | b'`' => quote = Some(b),
+                b'(' | b'{' | b'[' | b'<' => depth += 1,
+                b')' | b'}' | b']' => depth = (depth - 1).max(0),
+                b'>' if i == 0 || bytes[i - 1] != b'-' => depth = (depth - 1).max(0),
+                b':' if depth == 0 && bytes.get(i + 1) != Some(&b':') => return Some(i),
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    None
+}
+
+fn strip_leading_modifiers(mut s: &str) -> &str {
+    loop {
+        let trimmed = s.trim_start();
+        let next = ["private", "static", "override", "reactive"]
+            .into_iter()
+            .find_map(|kw| {
+                trimmed
+                    .strip_prefix(kw)
+                    .filter(|rest| rest.starts_with([' ', '\t']))
+            });
+        match next {
+            Some(rest) => s = rest,
+            None => return trimmed,
+        }
+    }
+}
+
+/// Whether `rest` (starting with `func `) has an unclosed parameter list whose
+/// active parameter has `: <Type> = <default_prefix>`.
+fn is_func_param_default(rest: &str) -> bool {
+    let Some(after_func) = rest
+        .strip_prefix("func")
+        .filter(|s| s.starts_with([' ', '\t']))
+        .map(str::trim_start)
+    else {
+        return false;
+    };
+    let name_len = after_func.chars().take_while(|ch| is_word(*ch)).count();
+    if name_len == 0 {
+        return false;
+    }
+    let after_name = after_func[name_len..].trim_start();
+    let Some(inside_sig) = after_name.strip_prefix('(') else {
+        return false;
+    };
+    // Walk `inside_sig`: the outer `(` must still be open, and we track the start
+    // of the current top-level parameter segment.
+    let mut quote = None;
+    let mut paren = 1i32;
+    let mut other = 0i32;
+    let mut seg_start = 0usize;
+    let bytes = inside_sig.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(_) if b == b'\\' => {
+                i = (i + 2).min(bytes.len());
+                continue;
+            }
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None => match b {
+                b'"' | b'\'' | b'`' => quote = Some(b),
+                b'(' => paren += 1,
+                b')' => {
+                    paren -= 1;
+                    if paren == 0 {
+                        return false;
+                    }
+                }
+                b'{' | b'[' | b'<' => other += 1,
+                b'}' | b']' => other = (other - 1).max(0),
+                b'>' if i == 0 || bytes[i - 1] != b'-' => other = (other - 1).max(0),
+                b',' if paren == 1 && other == 0 => seg_start = i + 1,
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    let current_param = inside_sig[seg_start..].trim_start();
+    if let Some(colon) = top_level_colon_pos(current_param) {
+        let pname = current_param[..colon].trim();
+        crate::config::valid_identifier(pname)
+            && pname != "self"
+            && top_level_eq_pos(&current_param[colon + 1..]).is_some()
+    } else if let Some(eq) = top_level_eq_pos(current_param) {
+        let pname = current_param[..eq].trim();
+        crate::config::valid_identifier(pname) && pname != "self"
+    } else {
+        false
+    }
+}
+
+/// Ensure an untyped `var x = ...` or `var x := ...` probe prefix carries
+/// `: any` on the LHS so level-1 field type inference never rejects the
+/// synthetic `math.__mint_probe` RHS before `luau-lsp` can inspect it.
+fn normalize_var_probe_before(before: &str) -> String {
+    let Some(var_idx) = before.find("var").filter(|&idx| {
+        (idx == 0 || !is_word(before[..idx].chars().next_back().unwrap_or(' ')))
+            && before[idx + 3..].starts_with([' ', '\t'])
+    }) else {
+        return before.to_owned();
+    };
+    let after_var_start = var_idx + 3;
+    let after_var = &before[after_var_start..];
+    if let Some(walrus) = after_var.find(":=")
+        && top_level_eq_pos(&after_var[..walrus]).is_none()
+    {
+        let mut out = String::with_capacity(before.len() + 4);
+        out.push_str(&before[..after_var_start + walrus]);
+        out.push_str(": any =");
+        out.push_str(&after_var[walrus + 2..]);
+        return out;
+    }
+    if let Some(eq) = top_level_eq_pos(after_var)
+        && top_level_colon_pos(&after_var[..eq]).is_none()
+    {
+        let lhs_trimmed_len = after_var[..eq].trim_end().len();
+        let mut out = String::with_capacity(before.len() + 5);
+        out.push_str(&before[..after_var_start + lhs_trimmed_len]);
+        out.push_str(": any");
+        out.push_str(&after_var[lhs_trimmed_len..]);
+        return out;
+    }
+    before.to_owned()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OutsideKind {
+    Var { allow_self: bool },
+    LocalOrConst,
+    HasExpr,
+    StructDefault,
+    FuncParamDefault,
+}
+
+/// Classify a cursor line at `depth == 0` (or inside `Struct`): `Ok` when the
+/// cursor stands inside an expression initializer/default that `luau-lsp` can
+/// evaluate, `Err(reason)` when no probe should run.
+fn classify_outside_expr(
+    kind: FileKind,
+    special_inside: bool,
+    pending_annotations: &[String],
+    code_before: &str,
+) -> Result<OutsideKind, &'static str> {
+    match kind {
+        FileKind::Enum => return Err("file_kind=Enum"),
+        FileKind::Interface => return Err("file_kind=Interface"),
+        FileKind::Struct => {
+            if !special_inside {
+                return Err("file_kind=Struct");
+            }
+            let Some(colon) = top_level_colon_pos(code_before) else {
+                return Err("struct_type_or_lhs");
+            };
+            let fname = code_before[..colon].trim();
+            if !crate::config::valid_identifier(fname) {
+                return Err("struct_type_or_lhs");
+            }
+            if top_level_eq_pos(&code_before[colon + 1..]).is_none() {
+                return Err("struct_type_or_lhs");
+            }
+            if last_type_cast_rhs(code_before).is_some() {
+                return Err("type_cast_rhs");
+            }
+            return Ok(OutsideKind::StructDefault);
+        }
+        FileKind::Class | FileKind::System | FileKind::Component => {}
+    }
+
+    if code_before.is_empty() {
+        return Err("outside_body(depth=0)");
+    }
+    let (after_ann, same_line_anns) = crate::salvage::strip_annotations(code_before);
+    if code_before.starts_with('@') && after_ann.trim().is_empty() {
+        return Err("outside_body(depth=0)");
+    }
+    let has_ready = pending_annotations.iter().any(|a| a == "ready")
+        || same_line_anns.iter().any(|a| a == "ready");
+    let rest = strip_leading_modifiers(after_ann);
+
+    if let Some(after_var) = rest
+        .strip_prefix("var")
+        .filter(|s| s.starts_with([' ', '\t']))
+        .map(str::trim_start)
+    {
+        let has_init = after_var.contains(":=") || top_level_eq_pos(after_var).is_some();
+        if !has_init {
+            return if top_level_colon_pos(after_var).is_some() {
+                Err("type_annotation")
+            } else {
+                Err("declaration_lhs")
+            };
+        }
+        if last_type_cast_rhs(code_before).is_some() {
+            return Err("type_cast_rhs");
+        }
+        return Ok(OutsideKind::Var {
+            allow_self: has_ready,
+        });
+    }
+
+    for kw in ["local", "const"] {
+        if let Some(after_kw) = rest
+            .strip_prefix(kw)
+            .filter(|s| s.starts_with([' ', '\t']))
+            .map(str::trim_start)
+        {
+            if after_kw
+                .strip_prefix("function")
+                .is_some_and(|s| s.is_empty() || s.starts_with([' ', '\t']))
+            {
+                return Err("declaration_lhs");
+            }
+            if top_level_eq_pos(after_kw).is_none() {
+                return Err("declaration_lhs");
+            }
+            if last_type_cast_rhs(code_before).is_some() {
+                return Err("type_cast_rhs");
+            }
+            return Ok(OutsideKind::LocalOrConst);
+        }
+    }
+
+    if let Some(after_has) = rest
+        .strip_prefix("has")
+        .filter(|s| s.starts_with([' ', '\t']))
+        .map(str::trim_start)
+    {
+        let Some((fname, rhs)) = after_has.split_once(":=") else {
+            return Err("declaration_lhs");
+        };
+        if !crate::config::valid_identifier(fname.trim()) || has_word(rhs, "delegates") {
+            return Err("outside_body(depth=0)");
+        }
+        // Bare `has pet := |` / `has pet := Gob|` is answered purely by Mint's
+        // `has_targets()` (owned classes only); probe luau-lsp once `.`, `:`, or `(` appears.
+        if !rhs.contains(['.', ':', '(']) {
+            return Err("has_target_class");
+        }
+        if last_type_cast_rhs(code_before).is_some() {
+            return Err("type_cast_rhs");
+        }
+        return Ok(OutsideKind::HasExpr);
+    }
+
+    if is_func_param_default(rest) {
+        if last_type_cast_rhs(code_before).is_some() {
+            return Err("type_cast_rhs");
+        }
+        return Ok(OutsideKind::FuncParamDefault);
+    }
+
+    Err("outside_body(depth=0)")
+}
+
+fn strip_trailing_delegates(after: &str) -> &str {
+    for (idx, _) in after.match_indices("delegates") {
+        let prev_ok = idx == 0 || !after[..idx].chars().next_back().is_some_and(is_word);
+        let end = idx + "delegates".len();
+        let next_ok = end == after.len() || !after[end..].chars().next().is_some_and(is_word);
+        if prev_ok && next_ok {
+            return after[..idx].trim_end();
+        }
+    }
+    after
+}
+
 /// Human-readable reason why [`probe`] returned `None` at `request`, used by
 /// `mint lsp` trace logging when diagnosing missing completions.
 pub fn skip_reason(request: &Request<'_>) -> &'static str {
@@ -232,6 +558,8 @@ pub fn skip_reason(request: &Request<'_>) -> &'static str {
     if word.chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
         return "in_number";
     }
+    let before: String = chars[..cursor - typed].iter().collect();
+    let code_before = before.trim();
     let mut blanked = String::with_capacity(request.text.len());
     for (number, line) in lines.iter().enumerate() {
         if number > 0 {
@@ -247,17 +575,24 @@ pub fn skip_reason(request: &Request<'_>) -> &'static str {
         request.default_side,
         request.plugins,
     );
-    match me.kind {
-        FileKind::Enum => return "file_kind=Enum",
-        FileKind::Struct => return "file_kind=Struct",
-        FileKind::Interface => return "file_kind=Interface",
-        FileKind::Class | FileKind::System | FileKind::Component => {}
+    let Some(state) = me.lines.get(index) else {
+        return "line_out_of_bounds";
+    };
+    if matches!(
+        me.kind,
+        FileKind::Enum | FileKind::Struct | FileKind::Interface
+    ) || state.depth == 0
+    {
+        return match classify_outside_expr(
+            me.kind,
+            state.special_inside,
+            &state.pending,
+            code_before,
+        ) {
+            Ok(_) => "unclosed_or_no_holder",
+            Err(reason) => reason,
+        };
     }
-    if me.lines.get(index).is_none_or(|line| line.depth == 0) {
-        return "outside_body(depth=0)";
-    }
-    let before: String = chars[..cursor - typed].iter().collect();
-    let code_before = before.trim();
     if last_type_cast_rhs(code_before).is_some() {
         return "type_cast_rhs";
     }
@@ -377,42 +712,85 @@ fn probe_at(request: &Request<'_>, in_call: bool) -> Option<Probe> {
         request.default_side,
         request.plugins,
     );
-    if matches!(
-        me.kind,
-        FileKind::Enum | FileKind::Struct | FileKind::Interface
-    ) || me.lines.get(index)?.depth == 0
-    {
-        return None;
-    }
-
-    // A name that is being declared is not completed.
+    let state = me.lines.get(index)?;
     let code_before = before.trim();
     let first = code_before
         .split(|ch: char| !is_word(ch))
         .next()
         .unwrap_or("");
-    if !quoted && !in_call && last_type_cast_rhs(code_before).is_some() {
-        return None;
-    }
-    if !quoted
-        && matches!(first, "local" | "const" | "for")
-        && !code_before.contains('=')
-        && !has_word(code_before, "in")
+
+    let outside_kind = if matches!(
+        me.kind,
+        FileKind::Enum | FileKind::Struct | FileKind::Interface
+    ) || state.depth == 0
     {
-        return None;
-    }
-    if !member && !quoted {
-        let last: String = code_before
-            .chars()
-            .rev()
-            .take_while(|ch| is_word(*ch))
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        let spaced = before.ends_with(char::is_whitespace);
-        if spaced && matches!(last.as_str(), "local" | "const" | "for" | "function") {
+        Some(
+            classify_outside_expr(me.kind, state.special_inside, &state.pending, code_before)
+                .ok()?,
+        )
+    } else {
+        None
+    };
+
+    let allow_self = match outside_kind {
+        Some(OutsideKind::Var { allow_self }) => allow_self,
+        Some(_) => false,
+        None => {
+            let decl_line = (0..index)
+                .rev()
+                .find(|&i| me.lines.get(i).is_some_and(|l| l.depth == 0 && !l.sig_open))
+                .and_then(|i| lines.get(i))
+                .copied()
+                .unwrap_or("")
+                .trim_start();
+            let decl_first = decl_line
+                .split(|ch: char| !is_word(ch))
+                .next()
+                .unwrap_or("");
+            !has_word(decl_line, "static")
+                && !matches!(decl_first, "local" | "const" | "type" | "export")
+        }
+    };
+
+    // A name that is being declared is not completed.
+    if outside_kind.is_none() {
+        if !quoted && !in_call && last_type_cast_rhs(code_before).is_some() {
             return None;
+        }
+        if !quoted
+            && matches!(first, "local" | "const" | "for")
+            && !code_before.contains('=')
+            && !has_word(code_before, "in")
+        {
+            return None;
+        }
+        // Mint-specific body clauses (`case ...`, `expr is |`, `replicate(|)`) are
+        // answered deterministically by `mint_core::complete`.
+        if !in_call
+            && (first == "case"
+                || first == "match"
+                || (!member
+                    && !quoted
+                    && code_before.strip_suffix("is").is_some_and(|head| {
+                        head.is_empty() || !head.chars().next_back().is_some_and(is_word)
+                    }))
+                || code_before.ends_with("replicate("))
+        {
+            return None;
+        }
+        if !member && !quoted {
+            let last: String = code_before
+                .chars()
+                .rev()
+                .take_while(|ch| is_word(*ch))
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            let spaced = before.ends_with(char::is_whitespace);
+            if spaced && matches!(last.as_str(), "local" | "const" | "for" | "function" | "is") {
+                return None;
+            }
         }
     }
 
@@ -428,20 +806,43 @@ fn probe_at(request: &Request<'_>, in_call: bool) -> Option<Probe> {
         // Every global that could hold the marker is a word of the buffer.
         None => return None,
     };
-    let opener = match first {
-        "if" | "elseif" if !has_word(&format!("{before} {after}"), "then") => Some("then"),
-        "while" | "for" if !has_word(&format!("{before} {after}"), "do") => Some("do"),
-        _ => None,
+    let effective_after = if outside_kind == Some(OutsideKind::HasExpr) {
+        strip_trailing_delegates(after)
+    } else {
+        after
     };
-    let called = after.trim_start().starts_with('(');
+    let opener = if outside_kind.is_some() {
+        None
+    } else {
+        match first {
+            "if" | "elseif" if !has_word(&format!("{before} {effective_after}"), "then") => {
+                Some("then")
+            }
+            "while" | "for" if !has_word(&format!("{before} {effective_after}"), "do") => {
+                Some("do")
+            }
+            _ => None,
+        }
+    };
+    let called = effective_after.trim_start().starts_with('(');
     // The line opens a block and says so itself (`if x then`).
-    let opens = opener.is_none()
+    let opens = outside_kind.is_none()
+        && opener.is_none()
         && matches!(first, "if" | "while" | "for")
-        && (after.ends_with("then") || after.ends_with("do"));
-    let returns = first == "return";
+        && (effective_after.ends_with("then") || effective_after.ends_with("do"));
+    let returns = outside_kind.is_none() && first == "return";
     let indent = before.len() - before.trim_start().len();
+    let func_param_default = outside_kind == Some(OutsideKind::FuncParamDefault);
+    let probe_before = if matches!(outside_kind, Some(OutsideKind::Var { .. })) {
+        normalize_var_probe_before(&before)
+    } else {
+        before.clone()
+    };
     let build = |call: bool, end: bool| -> Option<Copy> {
-        let mut line = format!("{before}{marker}{}{after}", if call { "()" } else { "" });
+        let mut line = format!(
+            "{probe_before}{marker}{}{effective_after}",
+            if call { "()" } else { "" }
+        );
         // A string that is still open.
         if let Some(quote) = open_quote(&line) {
             line.push(quote);
@@ -456,12 +857,15 @@ fn probe_at(request: &Request<'_>, in_call: bool) -> Option<Probe> {
             // `return` must be the last statement of its block.
             line.insert_str(indent, "do ");
         }
-        if end {
+        if end && !func_param_default {
             line.push_str(" end");
         }
         if !comment.is_empty() {
             line.push(' ');
             line.push_str(comment);
+        }
+        if end && func_param_default {
+            line.push_str("\nend");
         }
         let mut text = String::with_capacity(request.text.len() + line.len());
         for (number, original) in lines.iter().enumerate() {
@@ -476,16 +880,24 @@ fn probe_at(request: &Request<'_>, in_call: bool) -> Option<Probe> {
     // block that already has its `end`; a block the line opens without a
     // body is most likely not closed yet; one the author opened with `then`
     // and a `return` are tried as they stand first.
-    let ends: &[bool] = match (opener, first) {
-        (Some(_), "elseif") => &[false],
-        (Some(_), _) => &[true, false],
-        (None, _) if opens || returns => &[false, true],
-        (None, _) => &[false],
+    let ends: &[bool] = if func_param_default {
+        &[false, true]
+    } else if outside_kind.is_some() {
+        &[false]
+    } else {
+        match (opener, first) {
+            (Some(_), "elseif") => &[false],
+            (Some(_), _) => &[true, false],
+            (None, _) if opens || returns => &[false, true],
+            (None, _) => &[false],
+        }
     };
     // What follows `return` is a value: the marker need not be called.
     // In a string it is text.
     let calls: &[bool] = if returns || quoted {
         &[false]
+    } else if outside_kind.is_some() && !member && !in_call {
+        &[false, !called]
     } else {
         &[!called, false]
     };
@@ -509,6 +921,7 @@ fn probe_at(request: &Request<'_>, in_call: bool) -> Option<Probe> {
         typed,
         member,
         holder,
+        allow_self,
         copies,
     })
 }

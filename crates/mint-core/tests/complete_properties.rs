@@ -367,7 +367,7 @@ fn finish(
             "while" => head.push_str(" false do\nend"),
             "repeat" => head.push_str("\nuntil true"),
             "type" => head.push_str(" Zz9 = number"),
-            "export" => return follow(head, &first),
+            "export" | "delegates" => return follow(head, &first),
             other => return Err(format!("the test does not know how to finish `{other}`")),
         },
         // The alias is mapped in this project's mint-packages.json, so the
@@ -382,6 +382,10 @@ fn finish(
                 .first()
                 .ok_or("after `@bind(` no class is offered")?;
             head.push_str(&format!("{})", target.insert));
+        }
+        ItemKind::ClassAnnotation if item.label == "component" => {
+            head.push_str("(\"Tag\")");
+            allowed.insert("MINT0120");
         }
         ItemKind::ClassAnnotation => {}
         ItemKind::MemberAnnotation => return follow(head, &declare),
@@ -656,10 +660,11 @@ fn sweep(part: usize, parts: usize) -> Tally {
                     continue;
                 }
                 // 344 services: one compile with all of them on the line.
-                if answer
-                    .items
-                    .first()
-                    .is_some_and(|item| item.kind == ItemKind::Service)
+                if beginning.starts_with("service ")
+                    && answer
+                        .items
+                        .first()
+                        .is_some_and(|item| item.kind == ItemKind::Service)
                 {
                     let all = answer
                         .items

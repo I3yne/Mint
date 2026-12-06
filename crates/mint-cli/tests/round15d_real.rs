@@ -181,7 +181,7 @@ fn type_keystrokes_at(
 }
 
 #[test]
-#[ignore = "Round 15D Step 1 red test (needs real luau-lsp and rojo); un-ignored into check-all in Step 3"]
+#[ignore = "needs real luau-lsp and rojo; scripts/check-all.sh runs it"]
 fn r15d_step1_completion_outside_func_vs_inside_func_across_triggers_and_keystrokes() {
     let state_src = "\
 enum State
@@ -615,4 +615,306 @@ end
         failures.len(),
         failures.join("\n")
     );
+}
+
+#[test]
+#[ignore = "needs real luau-lsp and rojo; scripts/check-all.sh runs it"]
+fn r15d_step3_real_all_gaps_and_latency() {
+    use std::time::Instant;
+
+    let inventory_src = "\
+className Inventory
+signal Updated(count: number)
+func Add(item: string): number
+    return #item
+end
+func Clear()
+end
+";
+    let base_src = "\
+className Base
+func Hurt(amount: number): number
+    return amount
+end
+";
+    let boss_src = "\
+@server
+@replicated(rate = 15)
+className Boss
+extends Base
+service Workspace
+
+const MAX_BOSSES = 4
+local OFFSET = 2
+type Pair = { a: number, b: number }
+
+@replicated var hp: number = MAX_BOSSES
+
+has inv := Inventory.new() delegates Add
+
+signal Defeated(score: number)
+
+on Heartbeat(dt: number)
+    local _ = dt
+end
+
+on Defeated(score: number)
+    local _ = score
+end
+
+on inv.Updated(count: number)
+    local _ = count
+end
+
+override func Hurt(amount: number): number
+    local p: Pair = { a = amount + OFFSET, b = 1 }
+    return super.Hurt(p.a)
+end
+";
+    let (project, rojo, joined_path) = real_project(
+        "r15d-step3-real",
+        "plugins = replication\n",
+        &[
+            ("Inventory.mint", inventory_src),
+            ("Base.mint", base_src),
+            ("Boss.mint", boss_src),
+        ],
+    );
+    build(&project.0);
+
+    let (mut client, _init) = start_zed_client(&rojo, &joined_path, json!({}));
+    let boss = project.0.join("src/Boss.mint");
+    client.open(&boss, boss_src);
+    client.settle();
+
+    // 1. G08: Hover on Mint constructs (`@server`, `@replicated`, `service Workspace`, `on Heartbeat`)
+    // and silence (`null`) on keywords (`var`, `func`) and annotation key (`rate`).
+    for (needle, offset_in_needle, expect_markdown_sub) in [
+        ("@server", 2usize, Some("@server")),
+        ("@replicated", 3usize, Some("@replicated")),
+        ("service Workspace", 10usize, Some("Workspace")),
+        ("on Heartbeat", 5usize, Some("Heartbeat")),
+        ("rate = 15", 1usize, None),
+        ("var hp", 1usize, None),
+    ] {
+        let idx = boss_src.find(needle).expect("needle in boss_src") + offset_in_needle;
+        let line = boss_src[..idx].bytes().filter(|&b| b == b'\n').count() as u64;
+        let line_start = boss_src[..idx].rfind('\n').map_or(0, |i| i + 1);
+        let col = boss_src[line_start..idx].encode_utf16().count() as u64;
+        let res = client.result(
+            "textDocument/hover",
+            json!({
+                "textDocument": { "uri": uri(&boss) },
+                "position": { "line": line, "character": col },
+            }),
+        );
+        if let Some(sub) = expect_markdown_sub {
+            let val = res["contents"]["value"].as_str().unwrap_or("");
+            assert!(
+                val.contains(sub),
+                "G08 real hover at `{needle}` must mention `{sub}`, got {res:?}"
+            );
+        } else {
+            assert!(
+                res.is_null(),
+                "G08 real hover at `{needle}` must be null, got {res:?}"
+            );
+        }
+    }
+
+    // 2. G09: Go-to-definition across real project (`delegates Add`, `super.Hurt`,
+    // `override func Hurt`, `on Defeated`, `on inv.Updated`, `type Pair`, `const MAX_BOSSES`).
+    let line_of = |prefix: &str| -> u64 {
+        boss_src
+            .lines()
+            .position(|l| l.starts_with(prefix))
+            .expect("line prefix") as u64
+    };
+    for (needle, offset_in_needle, want_file, want_line) in [
+        ("delegates Add", 11usize, "Inventory.mint", 2u64),
+        ("super.Hurt", 7usize, "Base.mint", 1u64),
+        ("override func Hurt", 15usize, "Base.mint", 1u64),
+        (
+            "on Defeated(",
+            5usize,
+            "Boss.mint",
+            line_of("signal Defeated"),
+        ),
+        ("on inv.Updated", 8usize, "Inventory.mint", 1u64),
+        ("local p: Pair", 10usize, "Boss.mint", line_of("type Pair")),
+        (
+            "= MAX_BOSSES",
+            4usize,
+            "Boss.mint",
+            line_of("const MAX_BOSSES"),
+        ),
+    ] {
+        let idx = boss_src.find(needle).expect("needle in boss_src") + offset_in_needle;
+        let line = boss_src[..idx].bytes().filter(|&b| b == b'\n').count() as u64;
+        let line_start = boss_src[..idx].rfind('\n').map_or(0, |i| i + 1);
+        let col = boss_src[line_start..idx].encode_utf16().count() as u64;
+        let res = client.result(
+            "textDocument/definition",
+            json!({
+                "textDocument": { "uri": uri(&boss) },
+                "position": { "line": line, "character": col },
+            }),
+        );
+        let loc = if res.is_array() { &res[0] } else { &res };
+        let target_uri = loc["uri"].as_str().unwrap_or("");
+        let target_line = loc["range"]["start"]["line"].as_u64();
+        assert!(
+            target_uri.ends_with(want_file) && target_line == Some(want_line),
+            "G09 real definition at `{needle}` must jump to {want_file}:{want_line}, got {res:?}"
+        );
+    }
+
+    // 3. G10: Document symbols include `const`, `local`, `type`, `has`, `on`, `var`, `signal`, `func`.
+    let syms = client.result(
+        "textDocument/documentSymbol",
+        json!({ "textDocument": { "uri": uri(&boss) } }),
+    );
+    let children: BTreeSet<String> = syms[0]["children"]
+        .as_array()
+        .expect("Boss symbol children")
+        .iter()
+        .filter_map(|c| c["name"].as_str().map(str::to_owned))
+        .collect();
+    for want in [
+        "MAX_BOSSES",
+        "OFFSET",
+        "Pair",
+        "hp",
+        "inv",
+        "Defeated",
+        "on Heartbeat",
+        "on Defeated",
+        "on inv.Updated",
+        "Hurt",
+    ] {
+        assert!(
+            children.contains(want),
+            "G10 real documentSymbol children missing `{want}` in {children:?}"
+        );
+    }
+
+    // 4. G01 + G02..G07 + warm completion latency under real `luau-lsp`:
+    //    - `Instance.new("|")` inside `var` initializer
+    //    - `@ready var` allows `self.hp` whereas plain `var` hides `self`
+    //    - `signatureHelp` inside `var` initializer (`Inventory.new().Add(|)`)
+    //    - warm completion latency < 1000ms
+    let mut version = 1i64;
+    let invoked = json!({ "triggerKind": 1 });
+    let trig_dot = json!({ "triggerKind": 2, "triggerCharacter": "." });
+    let trig_quote = json!({ "triggerKind": 2, "triggerCharacter": "\"" });
+
+    type RealProbeCase<'a> = (&'a str, &'a str, Value, u128, Vec<&'a str>, Vec<&'a str>);
+    let probe_cases: Vec<RealProbeCase<'_>> = vec![
+        (
+            "var Instance.new(\"|\")",
+            "var part = Instance.new(\"|\")",
+            trig_quote,
+            500,
+            vec!["Part", "Folder"],
+            vec![],
+        ),
+        (
+            "non-@ready var hides `self` (cold luau-lsp #2 startup)",
+            "var initHp = |",
+            invoked.clone(),
+            5_000,
+            vec!["MAX_BOSSES", "Inventory"],
+            vec!["self"],
+        ),
+        (
+            "non-@ready var hides `self` (warm)",
+            "var initHpWarm = |",
+            invoked.clone(),
+            500,
+            vec!["MAX_BOSSES", "Inventory"],
+            vec!["self"],
+        ),
+        (
+            "@ready var offers `self` and `self.hp` (warm)",
+            "@ready var readyHp = self.|",
+            trig_dot.clone(),
+            500,
+            vec!["hp", "Hurt"],
+            vec![],
+        ),
+        (
+            "func param default (warm)",
+            "func Boost(step: number = |)\nend",
+            invoked.clone(),
+            500,
+            vec!["MAX_BOSSES", "math"],
+            vec!["self"],
+        ),
+        (
+            "delegates member completion (warm)",
+            "has extra := Inventory.new() delegates |",
+            invoked.clone(),
+            500,
+            vec!["Clear"],
+            vec!["Add"],
+        ),
+    ];
+
+    for (tag, snippet_marked, ctx, budget_ms, must_have, must_lack) in probe_cases {
+        version += 1;
+        let doc_marked = format!("{boss_src}\n{snippet_marked}\n");
+        let (clean, line, col) = split_cursor(&doc_marked);
+        client.change(&boss, version, &clean);
+        let t0 = Instant::now();
+        let res = ask_completion(&mut client, &boss, line, col, ctx);
+        let elapsed_ms = t0.elapsed().as_millis();
+        let labels = completion_labels(&res);
+        eprintln!(
+            "[STEP3 REAL] {tag}: {}ms (budget {}ms), count={}, sample={:?}",
+            elapsed_ms,
+            budget_ms,
+            labels.len(),
+            labels.iter().take(8).collect::<Vec<_>>(),
+        );
+        assert!(
+            elapsed_ms < budget_ms,
+            "completion latency budget ({budget_ms}ms) exceeded on `{tag}`: {elapsed_ms}ms"
+        );
+        for want in must_have {
+            assert!(
+                labels.contains(want),
+                "`{tag}` must contain `{want}`, got {labels:?}"
+            );
+        }
+        for forbid in must_lack {
+            assert!(
+                !labels.contains(forbid),
+                "`{tag}` must NOT contain `{forbid}`, got {labels:?}"
+            );
+        }
+    }
+
+    // 5. Real `luau-lsp` signatureHelp in a `var` initializer (`Base.new().Hurt(|)`).
+    version += 1;
+    let sig_marked = format!("{boss_src}\nvar dmg = Base.new():Hurt(|)\n");
+    let (sig_clean, sig_line, sig_col) = split_cursor(&sig_marked);
+    client.change(&boss, version, &sig_clean);
+    let sig_res = client.result(
+        "textDocument/signatureHelp",
+        json!({
+            "textDocument": { "uri": uri(&boss) },
+            "position": { "line": sig_line, "character": sig_col },
+            "context": { "triggerKind": 2, "triggerCharacter": "(", "isRetrigger": false }
+        }),
+    );
+    let sigs = sig_res["signatures"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        !sigs.is_empty(),
+        "G01 real signatureHelp inside `var` initializer must return signatures, got {sig_res:?}"
+    );
+
+    assert_eq!(client.shutdown(), 0);
 }

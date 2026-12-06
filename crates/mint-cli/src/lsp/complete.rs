@@ -136,6 +136,7 @@ impl Server {
         };
         let space_trigger = params["context"]["triggerKind"].as_u64() == Some(2)
             && params["context"]["triggerCharacter"].as_str() == Some(" ");
+        let mut space_after_assign = false;
         if space_trigger {
             let starts = text::line_starts(&at.text);
             let line_content = text::line_text(&at.text, &starts, at.line - 1);
@@ -143,7 +144,8 @@ impl Server {
                 .chars()
                 .take(at.column.saturating_sub(1))
                 .collect();
-            if before_cursor.trim().is_empty() {
+            let trimmed = before_cursor.trim_end();
+            if trimmed.is_empty() {
                 super::trace::trace!(
                     "completion {}:{}:{} trigger={} -> suppressed (blank space trigger)",
                     super::trace::shown(&at.path, Some(&at.root)),
@@ -153,9 +155,12 @@ impl Server {
                 );
                 return Some(rpc::response(id, nothing()));
             }
+            if let Some(prefix) = trimmed.strip_suffix('=') {
+                space_after_assign = !prefix.ends_with(['=', '~', '<', '>']);
+            }
         }
         let (items, mint_matched, probe, probe_skip) = self.own_items(&at, Want::Completion);
-        if space_trigger && probe.is_some() {
+        if space_trigger && probe.is_some() && !space_after_assign {
             super::trace::trace!(
                 "completion {}:{}:{} trigger={} -> suppressed (space trigger in probed expression)",
                 super::trace::shown(&at.path, Some(&at.root)),

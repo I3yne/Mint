@@ -1111,6 +1111,143 @@ fn roblox_types() -> &'static [String] {
     })
 }
 
+/// Creatable Roblox Instance classes (`data/instance-classes.json`), for `Instance.new("...")`.
+fn instance_classes() -> &'static [String] {
+    static INSTANCE_CLASSES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    INSTANCE_CLASSES.get_or_init(|| {
+        let data: serde_json::Value =
+            serde_json::from_str(include_str!("../../../data/instance-classes.json"))
+                .unwrap_or(serde_json::Value::Null);
+        data["classes"]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter_map(|entry| entry.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+}
+
+/// If `prefix` ends inside the first string argument of `Instance.new("..."` or `Instance.new('...'`,
+/// returns `(start_col, end_col)` (1-based character columns) of the text inside the quotes.
+fn instance_new_string_span(chars: &[char], cursor: usize) -> Option<(usize, usize)> {
+    let mut quote = None;
+    let mut quote_idx = 0usize;
+    let mut i = 0usize;
+    while i < cursor {
+        let ch = chars[i];
+        match quote {
+            Some(_) if ch == '\\' => {
+                i = (i + 2).min(cursor);
+                continue;
+            }
+            Some(q) if ch == q => quote = None,
+            Some(_) => {}
+            None if matches!(ch, '"' | '\'') => {
+                quote = Some(ch);
+                quote_idx = i;
+            }
+            None => {}
+        }
+        i += 1;
+    }
+    let open_q = quote?;
+    let before_quote: String = chars[..quote_idx].iter().collect();
+    let trimmed = before_quote.trim_end();
+    let head = trimmed.strip_suffix("Instance.new(")?;
+    if head
+        .chars()
+        .next_back()
+        .is_some_and(|ch| ch.is_alphanumeric() || ch == '_' || ch == '.' || ch == ':')
+    {
+        return None;
+    }
+    let mut end_idx = cursor;
+    while end_idx < chars.len() && chars[end_idx] != open_q && chars[end_idx] != '\n' {
+        if chars[end_idx] == '\\' {
+            end_idx = (end_idx + 2).min(chars.len());
+        } else {
+            end_idx += 1;
+        }
+    }
+    Some((quote_idx + 2, end_idx + 1))
+}
+
+/// Top-level `local` and `const` variable/function names declared on lines `0..limit`.
+fn file_locals_above(
+    lines: &[&str],
+    states: &[LineState],
+    limit: usize,
+) -> Vec<(String, &'static str)> {
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    for idx in 0..limit.min(lines.len()).min(states.len()) {
+        if states[idx].depth != 0 || states[idx].sig_open {
+            continue;
+        }
+        let trimmed = code(lines[idx]).trim_start();
+        for (kw, tag) in [("const", "const"), ("local", "local")] {
+            let Some(rest) = trimmed
+                .strip_prefix(kw)
+                .filter(|s| s.starts_with([' ', '\t']))
+                .map(str::trim_start)
+            else {
+                continue;
+            };
+            if let Some(after_fn) = rest
+                .strip_prefix("function")
+                .filter(|s| s.starts_with([' ', '\t']))
+                .map(str::trim_start)
+            {
+                let fn_name: String = after_fn
+                    .chars()
+                    .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+                    .collect();
+                if valid_identifier(&fn_name) && seen.insert(fn_name.clone()) {
+                    out.push((fn_name, "local function"));
+                }
+                continue;
+            }
+            let lhs = rest
+                .split_once('=')
+                .map_or(rest, |(before_eq, _)| before_eq);
+            for part in lhs.split(',') {
+                let name = part.split(':').next().unwrap_or("").trim();
+                if valid_identifier(name) && seen.insert(name.to_owned()) {
+                    out.push((name.to_owned(), tag));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Variants declared in an `enum Name ... end` file, in declaration order.
+fn enum_variants_of(raw_text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut inside = false;
+    for raw in raw_text.lines() {
+        let line = code(raw).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if !inside {
+            if line.starts_with("enum ") {
+                inside = true;
+            }
+            continue;
+        }
+        if line == "end" {
+            break;
+        }
+        if valid_identifier(line) && !out.iter().any(|v| v == line) {
+            out.push(line.to_owned());
+        }
+    }
+    out
+}
+
 struct Event {
     name: String,
     phase: bool,
@@ -1750,6 +1887,30 @@ impl World<'_> {
                 "one instance for each replica of a server class",
             ));
         }
+        if self.plugin("component") && me.kind == FileKind::Class && me.annotations.is_empty() {
+            items.push(item(
+                "component",
+                ItemKind::ClassAnnotation,
+                "bind this class to a CollectionService tag",
+            ));
+        }
+        for plugin in &self.plugins.plugins {
+            if matches!(plugin.name.as_str(), "replication" | "component" | "input") {
+                continue;
+            }
+            for ann in &plugin.annotations {
+                if (ann.target == "class" || ann.class_header)
+                    && !me.annotations.iter().any(|existing| existing == &ann.name)
+                    && !items.iter().any(|existing| existing.label == ann.name)
+                {
+                    items.push(item(
+                        &ann.name,
+                        ItemKind::ClassAnnotation,
+                        format!("@{} (plugin {})", ann.name, plugin.name),
+                    ));
+                }
+            }
+        }
         items
     }
 
@@ -1787,6 +1948,20 @@ impl World<'_> {
         self.me.kind == FileKind::Class
     }
 
+    fn custom_member_annotation_target(&self, name: &str) -> Option<&str> {
+        for plugin in &self.plugins.plugins {
+            if matches!(plugin.name.as_str(), "replication" | "component" | "input") {
+                continue;
+            }
+            for ann in &plugin.annotations {
+                if ann.name == name && matches!(ann.target.as_str(), "field" | "func") {
+                    return Some(ann.target.as_str());
+                }
+            }
+        }
+        None
+    }
+
     fn member_annotations(&self) -> Vec<Item> {
         let mut items = vec![];
         if self.ready_fits() {
@@ -1811,6 +1986,22 @@ impl World<'_> {
             };
             items.push(item(label, ItemKind::MemberAnnotation, detail));
         }
+        for plugin in &self.plugins.plugins {
+            if matches!(plugin.name.as_str(), "replication" | "component" | "input") {
+                continue;
+            }
+            for ann in &plugin.annotations {
+                if matches!(ann.target.as_str(), "field" | "func")
+                    && !items.iter().any(|existing| existing.label == ann.name)
+                {
+                    items.push(item(
+                        &ann.name,
+                        ItemKind::MemberAnnotation,
+                        format!("@{} on {} (plugin {})", ann.name, ann.target, plugin.name),
+                    ));
+                }
+            }
+        }
         items
     }
 
@@ -1832,20 +2023,44 @@ impl World<'_> {
             return None;
         }
         let has = |name: &str| annotations.iter().any(|known| known == name);
-        let (ready, replicated, remote) = (has("ready"), has("replicated"), has("remote"));
+        let (ready, replicated, mut remote) = (has("ready"), has("replicated"), has("remote"));
+        let mut custom_field_only = false;
+        let mut custom_func_only = false;
         for name in annotations {
             let fits = match name.as_str() {
                 "ready" => self.ready_fits(),
                 "replicated" => self.replicated_field_fits(),
                 "remote" => self.remote_fits().is_some(),
-                _ => false,
+                other => match self.custom_member_annotation_target(other) {
+                    Some("field") => {
+                        custom_field_only = true;
+                        true
+                    }
+                    Some("func") => {
+                        custom_func_only = true;
+                        true
+                    }
+                    _ => false,
+                },
             };
             if !fits {
                 return None;
             }
         }
+        if custom_field_only && custom_func_only {
+            return None;
+        }
+        if custom_func_only && (ready || replicated) {
+            return None;
+        }
+        if custom_field_only && remote {
+            return None;
+        }
         if annotations.len() > 1 && (remote || (ready && replicated)) {
             return None;
+        }
+        if custom_func_only {
+            remote = false;
         }
         let rank = |modifier: &str| match modifier {
             "private" => 1,
@@ -1873,6 +2088,7 @@ impl World<'_> {
             !is_static || (!component && !ready && !replicated && !modifiers.contains(&"reactive"));
         let private_fits = !(replicated && modifiers.contains(&"private"));
         if !remote
+            && !custom_func_only
             && ascending
             && static_fits
             && private_fits
@@ -1891,7 +2107,7 @@ impl World<'_> {
             }
         }
         // A function: at most one of private, static, override.
-        if !ready && !replicated {
+        if !ready && !replicated && !custom_field_only {
             match modifiers {
                 [] => {
                     if !remote {
@@ -2092,7 +2308,1133 @@ impl World<'_> {
                 format!("{word} ({})", other.side.as_str()),
             );
         }
+        for svc in &me.service_names {
+            add(
+                &mut items,
+                svc,
+                ItemKind::Service,
+                "Roblox service".to_owned(),
+            );
+        }
+        for pkg in &me.package_names {
+            add(&mut items, pkg, ItemKind::Package, "package".to_owned());
+        }
+        for plugin in &self.plugins.plugins {
+            for module in &plugin.modules {
+                if module.name != "Net" && self.visible(module.side) {
+                    add(
+                        &mut items,
+                        &module.name,
+                        ItemKind::Class,
+                        format!("plugin module ({})", plugin.name),
+                    );
+                }
+            }
+        }
         items
+    }
+
+    /// Names valid in an expression outside a `func`/`on` body (`var`, `const`,
+    /// `local`, `struct` default, `func` parameter default).
+    fn expr_items(
+        &self,
+        lines: &[&str],
+        cur_idx: usize,
+        allow_self: bool,
+        in_class_member: bool,
+    ) -> Vec<Item> {
+        let me = &self.me;
+        let mut items = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut add = |items: &mut Vec<Item>, label: &str, kind: ItemKind, detail: String| {
+            if seen.insert(label.to_owned()) {
+                items.push(item(label, kind, detail));
+            }
+        };
+
+        if allow_self {
+            for candidate in self.body_names("func _ready()") {
+                add(
+                    &mut items,
+                    &candidate.label,
+                    candidate.kind,
+                    candidate.detail,
+                );
+            }
+        } else if in_class_member {
+            for field in &me.schema.fields {
+                if field.is_static && field.line <= cur_idx {
+                    let detail = match &field.type_name {
+                        Some(ty) => format!("static var {}: {ty}", field.name),
+                        None => format!("static var {}", field.name),
+                    };
+                    add(&mut items, &field.name, ItemKind::Field, detail);
+                }
+            }
+            for method in &me.schema.methods {
+                if method.kind == MethodKind::Static {
+                    add(
+                        &mut items,
+                        &method.name,
+                        ItemKind::Method,
+                        format!(
+                            "static func {}({})",
+                            method.name,
+                            parameters(&method.params)
+                        ),
+                    );
+                }
+            }
+            let mut parent = me.parent.as_str();
+            for _ in 0..8 {
+                let Some(found) = self.named(parent) else {
+                    break;
+                };
+                for method in &found.schema.methods {
+                    if method.kind == MethodKind::Static {
+                        add(
+                            &mut items,
+                            &method.name,
+                            ItemKind::Method,
+                            format!(
+                                "static func {}({})",
+                                method.name,
+                                parameters(&method.params)
+                            ),
+                        );
+                    }
+                }
+                parent = found.parent.as_str();
+            }
+        }
+
+        for (local_name, tag) in file_locals_above(lines, &me.lines, cur_idx) {
+            add(
+                &mut items,
+                &local_name,
+                ItemKind::Field,
+                format!("{tag} {local_name}"),
+            );
+        }
+
+        for svc in &me.service_names {
+            add(
+                &mut items,
+                svc,
+                ItemKind::Service,
+                "Roblox service".to_owned(),
+            );
+        }
+        for pkg in &me.package_names {
+            add(&mut items, pkg, ItemKind::Package, "package".to_owned());
+        }
+        for plugin in &self.plugins.plugins {
+            for module in &plugin.modules {
+                if module.name != "Net" && self.visible(module.side) {
+                    add(
+                        &mut items,
+                        &module.name,
+                        ItemKind::Class,
+                        format!("plugin module ({})", plugin.name),
+                    );
+                }
+            }
+        }
+
+        for other in std::iter::once(me).chain(&self.others) {
+            let Some(name) = other.declared.as_deref() else {
+                continue;
+            };
+            let own = std::ptr::eq(other, me);
+            if !self.visible(other.side) || (!own && self.leads_back(other)) {
+                continue;
+            }
+            // Do not offer `SelfClass` inside its own `var`/`struct` field initializer
+            // unless it declares static members (avoiding recursive `SelfClass.new()`).
+            if own
+                && !allow_self
+                && !other.schema.fields.iter().any(|f| f.is_static)
+                && !other
+                    .schema
+                    .methods
+                    .iter()
+                    .any(|m| m.kind == MethodKind::Static)
+            {
+                continue;
+            }
+            let (kind, word) = match other.kind {
+                FileKind::Class => (ItemKind::Class, "class"),
+                FileKind::System => (ItemKind::Class, "System"),
+                FileKind::Component => (ItemKind::Component, "component"),
+                FileKind::Interface => (ItemKind::Interface, "interface"),
+                FileKind::Enum => (ItemKind::Enum, "enum"),
+                FileKind::Struct => (ItemKind::Struct, "struct"),
+            };
+            add(
+                &mut items,
+                name,
+                kind,
+                format!("{word} ({})", other.side.as_str()),
+            );
+        }
+
+        items
+    }
+
+    /// Deterministic `.` or `:` members when the receiver immediately before `.`/`:`
+    /// is a known Mint `Enum`, `Struct`, `Interface`, `Class`, `System`, or `has` field.
+    fn receiver_member_items(
+        &self,
+        before: &str,
+        for_has_init: bool,
+        allow_self: bool,
+    ) -> Option<Vec<Item>> {
+        let (head, is_colon) = if let Some(h) = before.strip_suffix('.') {
+            if h.ends_with('.') {
+                return None;
+            }
+            (h, false)
+        } else {
+            let h = before.strip_suffix(':')?;
+            if h.ends_with(':') {
+                return None;
+            }
+            (h, true)
+        };
+        let recv_len = head
+            .chars()
+            .rev()
+            .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+            .count();
+        if recv_len == 0 {
+            return None;
+        }
+        let split_byte = head
+            .char_indices()
+            .rev()
+            .nth(recv_len - 1)
+            .map_or(0, |(idx, _)| idx);
+        let receiver = &head[split_byte..];
+        let before_recv = head[..split_byte].trim_end();
+        if before_recv.ends_with(['.', ':']) {
+            return None;
+        }
+
+        let mut items = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut add = |items: &mut Vec<Item>, label: &str, kind: ItemKind, detail: String| {
+            if seen.insert(label.to_owned()) {
+                items.push(item(label, kind, detail));
+            }
+        };
+
+        if allow_self
+            && !for_has_init
+            && let Some(owned) = self.me.owned.iter().find(|o| o.field == receiver)
+            && let Some(target) = self.named(&owned.class)
+        {
+            if is_colon {
+                let mut cur = Some(target);
+                for _ in 0..8 {
+                    let Some(cls) = cur else { break };
+                    for method in &cls.schema.methods {
+                        if matches!(method.kind, MethodKind::Public | MethodKind::Override) {
+                            add(
+                                &mut items,
+                                &method.name,
+                                ItemKind::Method,
+                                format!("func {}({})", method.name, parameters(&method.params)),
+                            );
+                        }
+                    }
+                    cur = self.named(&cls.parent);
+                }
+            } else {
+                let mut cur = Some(target);
+                for _ in 0..8 {
+                    let Some(cls) = cur else { break };
+                    for field in &cls.schema.fields {
+                        if !field.private && !field.is_static {
+                            add(
+                                &mut items,
+                                &field.name,
+                                ItemKind::Field,
+                                format!("var {}", field.name),
+                            );
+                        }
+                    }
+                    for sig in &cls.schema.signals {
+                        add(
+                            &mut items,
+                            &sig.name,
+                            ItemKind::Signal,
+                            format!("signal {}({})", sig.name, parameters(&sig.params)),
+                        );
+                    }
+                    cur = self.named(&cls.parent);
+                }
+            }
+            return Some(items);
+        }
+
+        let target = std::iter::once(&self.me)
+            .chain(&self.others)
+            .find(|s| s.declared.as_deref() == Some(receiver) && self.visible(s.side))?;
+        let own = std::ptr::eq(target, &self.me);
+        if !own && self.leads_back(target) {
+            return None;
+        }
+
+        match target.kind {
+            FileKind::Enum if !is_colon && !for_has_init => {
+                for variant in enum_variants_of(target.raw_text) {
+                    add(
+                        &mut items,
+                        &variant,
+                        ItemKind::Field,
+                        format!("{receiver}.{variant}"),
+                    );
+                }
+                Some(items)
+            }
+            FileKind::Struct if !is_colon && !for_has_init => {
+                add(
+                    &mut items,
+                    "new",
+                    ItemKind::Method,
+                    format!("{receiver}.new(...)"),
+                );
+                add(
+                    &mut items,
+                    "clone",
+                    ItemKind::Method,
+                    format!("{receiver}.clone(value)"),
+                );
+                Some(items)
+            }
+            FileKind::Interface if !is_colon && !for_has_init => {
+                add(
+                    &mut items,
+                    "is",
+                    ItemKind::Method,
+                    format!("{receiver}.is(value): boolean"),
+                );
+                add(
+                    &mut items,
+                    "cast",
+                    ItemKind::Method,
+                    format!("{receiver}.cast(value): {receiver}?"),
+                );
+                Some(items)
+            }
+            FileKind::Class if !is_colon => {
+                add(
+                    &mut items,
+                    "new",
+                    ItemKind::Method,
+                    format!("{receiver}.new(...)"),
+                );
+                if !for_has_init {
+                    add(
+                        &mut items,
+                        "is",
+                        ItemKind::Method,
+                        format!("{receiver}.is(value): boolean"),
+                    );
+                    add(
+                        &mut items,
+                        "cast",
+                        ItemKind::Method,
+                        format!("{receiver}.cast(value): {receiver}?"),
+                    );
+                }
+                let mut cur = Some(target);
+                for _ in 0..8 {
+                    let Some(cls) = cur else { break };
+                    let is_self_cls = std::ptr::eq(cls, &self.me);
+                    if !for_has_init {
+                        for field in &cls.schema.fields {
+                            if field.is_static && (is_self_cls || !field.private) {
+                                add(
+                                    &mut items,
+                                    &field.name,
+                                    ItemKind::Field,
+                                    format!("static var {}", field.name),
+                                );
+                            }
+                        }
+                    }
+                    for method in &cls.schema.methods {
+                        if method.kind == MethodKind::Static
+                            && (!for_has_init
+                                || method
+                                    .returns
+                                    .as_deref()
+                                    .is_some_and(|ret| ret.trim() == receiver))
+                        {
+                            add(
+                                &mut items,
+                                &method.name,
+                                ItemKind::Method,
+                                format!(
+                                    "static func {}({})",
+                                    method.name,
+                                    parameters(&method.params)
+                                ),
+                            );
+                        }
+                    }
+                    cur = self.named(&cls.parent);
+                }
+                Some(items)
+            }
+            FileKind::System if !for_has_init => {
+                if is_colon {
+                    for method in &target.schema.methods {
+                        if matches!(method.kind, MethodKind::Public | MethodKind::Override) {
+                            add(
+                                &mut items,
+                                &method.name,
+                                ItemKind::Method,
+                                format!("func {}({})", method.name, parameters(&method.params)),
+                            );
+                        }
+                    }
+                } else {
+                    for field in &target.schema.fields {
+                        if own || !field.private {
+                            add(
+                                &mut items,
+                                &field.name,
+                                ItemKind::Field,
+                                format!("var {}", field.name),
+                            );
+                        }
+                    }
+                    for sig in &target.schema.signals {
+                        add(
+                            &mut items,
+                            &sig.name,
+                            ItemKind::Signal,
+                            format!("signal {}({})", sig.name, parameters(&sig.params)),
+                        );
+                    }
+                    for method in &target.schema.methods {
+                        if method.kind == MethodKind::Static {
+                            add(
+                                &mut items,
+                                &method.name,
+                                ItemKind::Method,
+                                format!(
+                                    "static func {}({})",
+                                    method.name,
+                                    parameters(&method.params)
+                                ),
+                            );
+                        }
+                    }
+                }
+                Some(items)
+            }
+            _ => None,
+        }
+    }
+
+    fn struct_default_expr_items(
+        &self,
+        before: &str,
+        suffix_code: &str,
+        lines: &[&str],
+        cur_idx: usize,
+    ) -> Option<Vec<Item>> {
+        if !valid_type_suffix(suffix_code, true) || !has_top_level_eq(before) {
+            return None;
+        }
+        let (lhs, rhs) = split_first_top_level_eq(before)?;
+        let (fname, _) = lhs.split_once(':')?;
+        if !valid_identifier(fname.trim()) || probe::last_type_cast_rhs(rhs).is_some() {
+            return None;
+        }
+        if let Some(dot_items) = self.receiver_member_items(rhs.trim_end(), false, false) {
+            return Some(dot_items);
+        }
+        let rhs_trim = rhs.trim();
+        let expr_open = rhs_trim.is_empty()
+            || rhs_trim.ends_with([
+                '(', ',', '{', '[', '+', '-', '*', '/', '%', '^', '=', '<', '>', '#',
+            ])
+            || rhs_trim.ends_with("..")
+            || ["and", "or", "not", "if", "then", "else", "elseif"]
+                .into_iter()
+                .any(|kw| {
+                    rhs_trim.strip_suffix(kw).is_some_and(|h| {
+                        h.is_empty()
+                            || !h
+                                .chars()
+                                .next_back()
+                                .is_some_and(|c| c.is_alphanumeric() || c == '_')
+                    })
+                });
+        expr_open
+            .then(|| self.expr_items(lines, cur_idx, false, false))
+            .filter(|items| !items.is_empty())
+    }
+
+    fn outside_decl_expr_items(
+        &self,
+        state: &LineState,
+        before: &str,
+        suffix_code: &str,
+        lines: &[&str],
+        cur_idx: usize,
+    ) -> Option<Vec<Item>> {
+        if !valid_type_suffix(suffix_code, true) || probe::last_type_cast_rhs(before).is_some() {
+            return None;
+        }
+        let (after_ann, same_line_anns) = salvage::strip_annotations(before);
+        if before.starts_with('@') && same_line_anns.is_empty() {
+            return None;
+        }
+        let mut annotations = state.pending.clone();
+        annotations.extend(same_line_anns);
+        let remote_to = state.pending_remote_to || before.contains("@remote(");
+        let has_ready = annotations.iter().any(|a| a == "ready");
+        let mut modifiers: Vec<&str> = Vec::new();
+        let mut rest = after_ann.trim_start();
+        while let Some((kw, next)) = ["private", "static", "override", "reactive"]
+            .into_iter()
+            .find_map(|kw| {
+                rest.strip_prefix(kw)
+                    .filter(|s| s.starts_with([' ', '\t']))
+                    .map(|s| (kw, s))
+            })
+        {
+            modifiers.push(kw);
+            rest = next.trim_start();
+        }
+
+        let (rhs, allow_self, in_class_member, for_has_init) = if let Some(after_var) = rest
+            .strip_prefix("var")
+            .filter(|s| s.starts_with([' ', '\t']))
+            .map(str::trim_start)
+        {
+            let allowed = self.after(&annotations, &modifiers, remote_to)?;
+            if !allowed.iter().any(|it| it.label == "var") {
+                return None;
+            }
+            let rhs = if let Some((_, r)) = after_var.split_once(":=") {
+                r
+            } else {
+                split_first_top_level_eq(after_var)?.1
+            };
+            (rhs, has_ready, true, false)
+        } else if let Some(after_kw) = rest
+            .strip_prefix("const")
+            .or_else(|| rest.strip_prefix("local"))
+            .filter(|s| s.starts_with([' ', '\t']))
+            .map(str::trim_start)
+        {
+            if !annotations.is_empty() || !modifiers.is_empty() || remote_to {
+                return None;
+            }
+            if after_kw
+                .strip_prefix("function")
+                .is_some_and(|s| s.is_empty() || s.starts_with([' ', '\t']))
+            {
+                return None;
+            }
+            let (_, rhs) = split_first_top_level_eq(after_kw)?;
+            (rhs, false, false, false)
+        } else if let Some(after_has) = rest
+            .strip_prefix("has")
+            .filter(|s| s.starts_with([' ', '\t']))
+            .map(str::trim_start)
+        {
+            if !annotations.is_empty()
+                || !modifiers.is_empty()
+                || remote_to
+                || self.me.kind != FileKind::Class
+            {
+                return None;
+            }
+            let (fname, rhs) = after_has.split_once(":=")?;
+            if !valid_identifier(fname.trim())
+                || rhs
+                    .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .any(|w| w == "delegates")
+            {
+                return None;
+            }
+            let rhs_trim = rhs.trim();
+            if rhs_trim.is_empty() {
+                return Some(self.has_targets());
+            }
+            let in_call = rhs_trim.contains('(')
+                && split_top_level_delims(&rhs_trim[rhs_trim.find('(').unwrap_or(0) + 1..], &[','])
+                    .is_some()
+                && !has_unmatched_close_paren(rhs_trim);
+            (rhs, false, true, !in_call)
+        } else {
+            let after_func = rest
+                .strip_prefix("func")
+                .filter(|s| s.starts_with([' ', '\t']))
+                .map(str::trim_start)?;
+            let allowed = self.after(&annotations, &modifiers, remote_to)?;
+            if !allowed.iter().any(|it| it.label == "func") {
+                return None;
+            }
+            let name_len = after_func
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .count();
+            if name_len == 0 {
+                return None;
+            }
+            let inside = after_func[name_len..].trim_start().strip_prefix('(')?;
+            if has_unmatched_close_paren(inside) {
+                return None;
+            }
+            let segs = split_top_level_delims(inside, &[','])?;
+            let current = segs.last()?;
+            let (_, rhs) = if let Some((pname, after_colon)) = current.split_once(':') {
+                if !valid_identifier(pname.trim()) || pname.trim() == "self" {
+                    return None;
+                }
+                split_first_top_level_eq(after_colon)?
+            } else {
+                let (pname, rhs) = split_first_top_level_eq(current)?;
+                if !valid_identifier(pname.trim()) || pname.trim() == "self" {
+                    return None;
+                }
+                (pname, rhs)
+            };
+            (rhs, false, true, false)
+        };
+
+        if let Some(dot_items) =
+            self.receiver_member_items(rhs.trim_end(), for_has_init, allow_self)
+        {
+            return Some(dot_items);
+        }
+        if for_has_init {
+            return None;
+        }
+        let rhs_trim = rhs.trim();
+        let expr_open = rhs_trim.is_empty()
+            || rhs_trim.ends_with([
+                '(', ',', '{', '[', '+', '-', '*', '/', '%', '^', '=', '<', '>', '#',
+            ])
+            || rhs_trim.ends_with("..")
+            || ["and", "or", "not", "if", "then", "else", "elseif"]
+                .into_iter()
+                .any(|kw| {
+                    rhs_trim.strip_suffix(kw).is_some_and(|h| {
+                        h.is_empty()
+                            || !h
+                                .chars()
+                                .next_back()
+                                .is_some_and(|c| c.is_alphanumeric() || c == '_')
+                    })
+                });
+        expr_open
+            .then(|| self.expr_items(lines, cur_idx, allow_self, in_class_member))
+            .filter(|items| !items.is_empty())
+    }
+
+    fn annotation_arg_items(
+        &self,
+        before: &str,
+        lines: &[&str],
+        cur_idx: usize,
+        header_ok: bool,
+        member_ok: bool,
+    ) -> Option<Vec<Item>> {
+        if let Some(inside) = before.strip_prefix("@replicated(") {
+            if !header_ok || inside.contains(')') {
+                return None;
+            }
+            let segs = split_top_level_delims(inside, &[','])?;
+            let (current, earlier) = segs.split_last()?;
+            if current.contains('=') {
+                return None;
+            }
+            let used: BTreeSet<&str> = earlier
+                .iter()
+                .filter_map(|s| s.split_once('=').map(|(k, _)| k.trim()))
+                .collect();
+            let mut items = Vec::new();
+            for (k, detail) in [
+                ("rate", "replication rate in Hz (1..120)"),
+                ("chunk", "objects per snapshot message"),
+            ] {
+                if !used.contains(k) {
+                    items.push(item(k, ItemKind::Keyword, detail));
+                }
+            }
+            return Some(items);
+        }
+
+        let inside = before.strip_prefix("@remote(")?;
+        if !member_ok || inside.contains(')') {
+            return None;
+        }
+        let segs = split_top_level_delims(inside, &[','])?;
+        let (current, earlier) = segs.split_last()?;
+        let used: BTreeSet<&str> = earlier
+            .iter()
+            .filter_map(|s| s.split_once('=').map(|(k, _)| k.trim()))
+            .collect();
+
+        // Parse parameters of the `func` declaration immediately below `@remote(...)` if present.
+        let mut func_params: Vec<(String, String)> = Vec::new();
+        for next_line in lines.iter().skip(cur_idx + 1).take(4) {
+            let trimmed = code(next_line).trim();
+            if trimmed.is_empty() || trimmed.starts_with('@') {
+                continue;
+            }
+            if let Some(pos) = trimmed.find("func ")
+                && let Some(open) = trimmed[pos..].find('(').map(|o| pos + o)
+            {
+                let inner = salvage::paren_group(&trimmed[open..], 0);
+                if let Some(parts) = split_top_level_commas(inner) {
+                    for part in parts {
+                        if let Some((pname, pty)) = part.split_once(':') {
+                            let pty_clean = pty
+                                .split_once('=')
+                                .map_or(pty, |(t, _)| t)
+                                .trim()
+                                .trim_end_matches('?')
+                                .trim();
+                            func_params.push((pname.trim().to_owned(), pty_clean.to_owned()));
+                        }
+                    }
+                }
+            }
+            break;
+        }
+
+        if let Some((key, val)) = current.split_once('=') {
+            let key = key.trim();
+            let val = val.trim_start();
+            if key == "to" && !val.contains(['{', ',', ' ']) {
+                return Some(vec![
+                    item("all", ItemKind::Keyword, "broadcast to all clients"),
+                    item("player", ItemKind::Keyword, "send to one target Player"),
+                    item(
+                        "except",
+                        ItemKind::Keyword,
+                        "broadcast to all except one Player",
+                    ),
+                ]);
+            }
+            if key == "reliable" && !val.contains(['{', ',', ' ']) {
+                return Some(vec![
+                    item("true", ItemKind::Keyword, "reliable ordered delivery"),
+                    item(
+                        "false",
+                        ItemKind::Keyword,
+                        "unreliable lower-latency delivery",
+                    ),
+                ]);
+            }
+            if let Some(brace_inner) = val.strip_prefix('{')
+                && !brace_inner.contains('}')
+            {
+                let v_segs = split_top_level_delims(brace_inner, &[','])?;
+                let (v_cur, v_earlier) = v_segs.split_last()?;
+                if v_cur.contains('=') {
+                    return None;
+                }
+                let v_used: BTreeSet<&str> = v_earlier
+                    .iter()
+                    .filter_map(|s| s.split_once('=').map(|(k, _)| k.trim()))
+                    .collect();
+                let pty = func_params
+                    .iter()
+                    .find(|(p, _)| p == key)
+                    .map(|(_, t)| t.as_str())
+                    .unwrap_or("");
+                let allowed: &[(&str, &str)] = match pty {
+                    "number" => &[
+                        ("min", "minimum allowed numeric value"),
+                        ("max", "maximum allowed numeric value"),
+                    ],
+                    "string" => &[("maxLen", "maximum byte length of string")],
+                    t if t.starts_with('{') => &[("maxCount", "maximum array element count")],
+                    _ => &[
+                        ("min", "minimum allowed numeric value"),
+                        ("max", "maximum allowed numeric value"),
+                        ("maxLen", "maximum byte length of string"),
+                        ("maxCount", "maximum array element count"),
+                    ],
+                };
+                let mut items = Vec::new();
+                for &(lk, detail) in allowed {
+                    if !v_used.contains(lk) {
+                        items.push(item(lk, ItemKind::Keyword, detail));
+                    }
+                }
+                return Some(items);
+            }
+            return None;
+        }
+
+        if !current.trim().is_empty() {
+            return None;
+        }
+        let mut items = Vec::new();
+        if self.me.side == Side::Client {
+            for (k, detail) in [
+                ("to", "target clients (all, player, except)"),
+                ("reliable", "whether delivery is reliable"),
+            ] {
+                if !used.contains(k) {
+                    items.push(item(k, ItemKind::Keyword, detail));
+                }
+            }
+        } else {
+            for (k, detail) in [
+                ("rate", "max calls per window per player"),
+                ("window", "rate-limit window in seconds"),
+                ("timeout", "request timeout in seconds"),
+                ("reliable", "whether delivery is reliable"),
+            ] {
+                if !used.contains(k) {
+                    items.push(item(k, ItemKind::Keyword, detail));
+                }
+            }
+            for (pname, pty) in &func_params {
+                if pname != "player"
+                    && !used.contains(pname.as_str())
+                    && (pty == "number"
+                        || pty == "string"
+                        || pty.starts_with('{')
+                        || pty.is_empty())
+                {
+                    items.push(item(
+                        pname,
+                        ItemKind::Field,
+                        "parameter validation rules { ... }",
+                    ));
+                }
+            }
+        }
+        Some(items)
+    }
+
+    fn on_order_items(&self, rest: &str, glued: bool) -> Option<Vec<Item>> {
+        let open = rest.find('(')?;
+        let group = salvage::paren_group(&rest[open..], 0);
+        let after_paren = rest.get(open + group.len() + 2..)?;
+        let tail = after_paren.trim();
+        if tail.is_empty() {
+            if glued {
+                return None;
+            }
+            return Some(vec![
+                item(
+                    "before",
+                    ItemKind::Keyword,
+                    "run before another class or System",
+                ),
+                item(
+                    "after",
+                    ItemKind::Keyword,
+                    "run after another class or System",
+                ),
+                item("priority", ItemKind::Keyword, "numeric execution priority"),
+            ]);
+        }
+
+        // Tokenize `tail` into words and commas to see whether we stand at a new
+        // order keyword or at a target list after `before`/`after`.
+        let mut used_clauses = BTreeSet::new();
+        let mut active_clause: Option<&str> = None;
+        let mut listed_targets = BTreeSet::new();
+        let mut expect_target = false;
+        let mut expect_priority_num = false;
+        let mut i = 0usize;
+        let bytes = tail.as_bytes();
+        while i < bytes.len() {
+            if bytes[i].is_ascii_whitespace() {
+                i += 1;
+                continue;
+            }
+            if bytes[i] == b',' {
+                if active_clause.is_none() || expect_target || expect_priority_num {
+                    return None;
+                }
+                expect_target = true;
+                i += 1;
+                continue;
+            }
+            let start = i;
+            if bytes[i] == b'-' {
+                i += 1;
+            }
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            if i == start {
+                return None;
+            }
+            let tok = &tail[start..i];
+            if matches!(tok, "before" | "after" | "priority") {
+                if expect_target || expect_priority_num || !used_clauses.insert(tok) {
+                    return None;
+                }
+                if tok == "priority" {
+                    active_clause = None;
+                    expect_priority_num = true;
+                } else {
+                    active_clause = Some(tok);
+                    listed_targets.clear();
+                    expect_target = true;
+                }
+            } else if expect_priority_num {
+                if tok.parse::<i64>().is_err() {
+                    return None;
+                }
+                expect_priority_num = false;
+            } else if expect_target {
+                if !valid_identifier(tok) {
+                    return None;
+                }
+                listed_targets.insert(tok.to_owned());
+                expect_target = false;
+            } else {
+                return None;
+            }
+        }
+
+        if expect_priority_num {
+            return None;
+        }
+        if expect_target {
+            if glued && !tail.ends_with(',') {
+                return None;
+            }
+            let items = self
+                .others
+                .iter()
+                .filter_map(|other| {
+                    let name = other.declared.as_deref()?;
+                    (matches!(other.kind, FileKind::Class | FileKind::System)
+                        && self.visible(other.side)
+                        && !listed_targets.contains(name))
+                    .then(|| {
+                        let word = if other.kind == FileKind::System {
+                            "System"
+                        } else {
+                            "class"
+                        };
+                        item(
+                            name,
+                            ItemKind::Class,
+                            format!("{word} ({})", other.side.as_str()),
+                        )
+                    })
+                })
+                .collect();
+            return Some(items);
+        }
+
+        if glued {
+            return None;
+        }
+        let mut items = Vec::new();
+        for (kw, detail) in [
+            ("before", "run before another class or System"),
+            ("after", "run after another class or System"),
+            ("priority", "numeric execution priority"),
+        ] {
+            if !used_clauses.contains(kw) {
+                items.push(item(kw, ItemKind::Keyword, detail));
+            }
+        }
+        if items.is_empty() { None } else { Some(items) }
+    }
+
+    fn match_case_items(&self, before: &str, lines: &[&str], cur_idx: usize) -> Option<Vec<Item>> {
+        let rest = before
+            .strip_prefix("case")
+            .filter(|s| s.is_empty() || s.starts_with([' ', '\t']))?
+            .trim_start();
+        let mut used_variants = BTreeSet::new();
+        if !rest.is_empty() {
+            let inner = rest.strip_suffix(',')?;
+            for part in inner.split(',') {
+                used_variants.insert(part.trim().to_owned());
+            }
+        }
+
+        // Find the nearest unmatched `match <scrutinee>` above `cur_idx` and any
+        // variants already handled in earlier `case` arms of the same `match`.
+        let mut depth = 0i32;
+        let mut scrutinee = None;
+        let mut match_line_idx = 0usize;
+        for idx in (0..cur_idx).rev() {
+            let trimmed = code(lines[idx]).trim();
+            if trimmed == "end" {
+                depth += 1;
+            } else if let Some(expr) = trimmed
+                .strip_prefix("match")
+                .filter(|s| s.starts_with([' ', '\t']))
+                .map(str::trim)
+            {
+                if depth == 0 {
+                    scrutinee = Some(expr.to_owned());
+                    match_line_idx = idx;
+                    break;
+                }
+                depth -= 1;
+            } else if trimmed.starts_with("if ")
+                || trimmed.starts_with("for ")
+                || trimmed.starts_with("while ")
+                || trimmed.starts_with("func ")
+                || trimmed.starts_with("on ")
+            {
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+            }
+        }
+        let scrutinee = scrutinee?;
+        for line in &lines[match_line_idx + 1..cur_idx] {
+            let trimmed = code(line).trim();
+            if let Some(arms) = trimmed
+                .strip_prefix("case")
+                .filter(|s| s.starts_with([' ', '\t']))
+                .map(str::trim)
+            {
+                for part in arms.split(',') {
+                    used_variants.insert(part.trim().to_owned());
+                }
+            }
+        }
+
+        // Resolve the enum name of `scrutinee` from parameters, fields, or local bindings.
+        let mut enum_name: Option<String> = None;
+        if valid_identifier(&scrutinee) {
+            for idx in (0..match_line_idx).rev() {
+                let trimmed = code(lines[idx]).trim();
+                if let Some(after_local) = trimmed
+                    .strip_prefix("local")
+                    .or_else(|| trimmed.strip_prefix("const"))
+                    .filter(|s| s.starts_with([' ', '\t']))
+                    .map(str::trim_start)
+                    && let Some((lhs, rhs)) = after_local.split_once('=')
+                {
+                    let lhs = lhs.trim();
+                    if let Some((vname, vty)) = lhs.split_once(':') {
+                        if vname.trim() == scrutinee {
+                            enum_name = Some(vty.trim().to_owned());
+                            break;
+                        }
+                    } else if lhs == scrutinee
+                        && let Some((ename, _)) = rhs.trim().split_once('.')
+                    {
+                        enum_name = Some(ename.trim().to_owned());
+                        break;
+                    }
+                }
+                if trimmed.contains("func ") || trimmed.contains("on ") {
+                    if let Some(open) = trimmed.find('(') {
+                        let group = salvage::paren_group(&trimmed[open..], 0);
+                        for seg in group.split(',') {
+                            if let Some((pname, pty)) = seg.split_once(':')
+                                && pname.trim() == scrutinee
+                            {
+                                let clean_ty = pty
+                                    .split_once('=')
+                                    .map_or(pty, |(t, _)| t)
+                                    .trim()
+                                    .trim_end_matches('?')
+                                    .trim();
+                                enum_name = Some(clean_ty.to_owned());
+                                break;
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+            if enum_name.is_none()
+                && let Some(field) = self.me.schema.fields.iter().find(|f| f.name == scrutinee)
+                && let Some(ty) = &field.type_name
+            {
+                enum_name = Some(ty.trim().trim_end_matches('?').trim().to_owned());
+            }
+        }
+
+        let target_enums: Vec<&Summary<'_>> = if let Some(ename) = enum_name.as_deref() {
+            self.others
+                .iter()
+                .filter(|o| {
+                    o.kind == FileKind::Enum
+                        && o.declared.as_deref() == Some(ename)
+                        && self.visible(o.side)
+                })
+                .collect()
+        } else {
+            self.others
+                .iter()
+                .filter(|o| o.kind == FileKind::Enum && self.visible(o.side))
+                .collect()
+        };
+
+        let mut items = Vec::new();
+        for en in target_enums {
+            let Some(ename) = en.declared.as_deref() else {
+                continue;
+            };
+            for variant in enum_variants_of(en.raw_text) {
+                let full = format!("{ename}.{variant}");
+                if !used_variants.contains(&full) {
+                    items.push(item(&full, ItemKind::Enum, format!("enum {ename}")));
+                }
+            }
+        }
+        Some(items)
+    }
+
+    fn is_target_items(&self) -> Vec<Item> {
+        let mut items = Vec::new();
+        for other in std::iter::once(&self.me).chain(&self.others) {
+            let Some(name) = other.declared.as_deref() else {
+                continue;
+            };
+            let own = std::ptr::eq(other, &self.me);
+            if !self.visible(other.side) || (!own && self.leads_back(other)) {
+                continue;
+            }
+            match other.kind {
+                FileKind::Class => items.push(item(
+                    name,
+                    ItemKind::Class,
+                    format!("class ({})", other.side.as_str()),
+                )),
+                FileKind::Interface => items.push(item(
+                    name,
+                    ItemKind::Interface,
+                    format!("interface ({})", other.side.as_str()),
+                )),
+                _ => {}
+            }
+        }
+        items
+    }
+
+    fn replicate_field_items(&self) -> Option<Vec<Item>> {
+        if !self.plugin("replicated") || self.me.side != Side::Server {
+            return None;
+        }
+        let mut items = Vec::new();
+        for fname in &self.me.replicated_fields {
+            items.push(item(fname, ItemKind::Field, "@replicated var"));
+        }
+        Some(items)
     }
 
     fn header_keywords(&self, alone: bool) -> Vec<Item> {
@@ -2989,6 +4331,7 @@ impl World<'_> {
 }
 
 fn valid_type_suffix(suffix_code: &str, allow_eq: bool) -> bool {
+    let suffix_code = suffix_code.trim_start();
     suffix_code.is_empty()
         || (allow_eq && suffix_code.starts_with('=') && !suffix_code.starts_with("=="))
         || suffix_code.starts_with(['}', ')', ']', '>', ',', ';', '|', '&', '?'])
@@ -3351,7 +4694,7 @@ fn value_start(before: &str, glued: bool) -> bool {
     !glued
         && matches!(
             last.as_str(),
-            "return" | "if" | "elseif" | "while" | "until" | "and" | "or" | "not" | "in"
+            "return" | "if" | "elseif" | "while" | "until" | "and" | "or" | "not" | "in" | "match"
         )
 }
 
@@ -3412,6 +4755,20 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
     let suffix_trimmed = suffix.trim();
     let suffix_after_word: String = chars[cursor + suffix_word_len..].iter().collect();
     let suffix_after_word_code = code(&suffix_after_word);
+    // `Instance.new("...")` / `Instance.new('...')` creatable Roblox class names.
+    if !prefix.contains("--")
+        && let Some((str_start, str_end)) = instance_new_string_span(&chars, cursor)
+    {
+        let items = instance_classes()
+            .iter()
+            .map(|cls| item(cls, ItemKind::Class, "Roblox Instance class"))
+            .collect();
+        return Some(Answer {
+            start: str_start,
+            end: str_end,
+            items,
+        });
+    }
     // In a comment or a string.
     if prefix.contains("--")
         || prefix
@@ -3496,7 +4853,11 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
             packages: request.packages,
         };
         let items = if kind == FileKind::Struct {
-            world.struct_field_type_items(before, suffix_after_word_code)
+            world
+                .struct_field_type_items(before, suffix_after_word_code)
+                .or_else(|| {
+                    world.struct_default_expr_items(before, suffix_after_word_code, &lines, cur_idx)
+                })
         } else {
             world.interface_member_type_items(before, suffix_after_word_code)
         };
@@ -3542,6 +4903,51 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
         if let Some(items) = world.cast_type_items(before, suffix_after_word_code) {
             return type_answer(items);
         }
+        let declaration = (0..request.line - 1)
+            .rev()
+            .find(|index| {
+                world
+                    .me
+                    .lines
+                    .get(*index)
+                    .is_some_and(|line| line.depth == 0 && !line.sig_open)
+            })
+            .and_then(|index| lines.get(index))
+            .map_or("", |line| code(line));
+        let in_static = declaration
+            .split(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+            .any(|word| word == "static");
+        if valid_type_suffix(suffix_after_word_code, false) {
+            if let Some(items) = world.receiver_member_items(before, false, !in_static) {
+                return type_answer(items);
+            }
+            if !glued
+                && before
+                    .strip_suffix("is")
+                    .is_some_and(|h| h.ends_with([' ', '\t', ')']))
+            {
+                return type_answer(world.is_target_items());
+            }
+            if before.strip_suffix("replicate(").is_some_and(|h| {
+                h.is_empty()
+                    || !h
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.' || c == ':')
+            }) && let Some(items) = world.replicate_field_items()
+            {
+                return type_answer(items);
+            }
+            if !glued
+                && (before == "case"
+                    || before
+                        .strip_prefix("case")
+                        .is_some_and(|s| s.starts_with([' ', '\t'])))
+                && let Some(items) = world.match_case_items(before, &lines, cur_idx)
+            {
+                return type_answer(items);
+            }
+        }
         if mid_word || !suffix_trimmed.is_empty() {
             return None;
         }
@@ -3564,18 +4970,23 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
         // The class's own members, where a name is used: Mint writes them
         // without `self`, so no Luau tool knows them as names.
         if statement || value_start(before, glued) {
-            let declaration = (0..request.line - 1)
-                .rev()
-                .find(|index| {
-                    world
-                        .me
-                        .lines
-                        .get(*index)
-                        .is_some_and(|line| line.depth == 0 && !line.sig_open)
-                })
-                .and_then(|index| lines.get(index))
-                .map_or("", |line| code(line));
-            items.extend(world.body_names(declaration));
+            for candidate in world.body_names(declaration) {
+                if !items
+                    .iter()
+                    .any(|existing| existing.label == candidate.label)
+                {
+                    items.push(candidate);
+                }
+            }
+            for (local_name, tag) in file_locals_above(&lines, &world.me.lines, cur_idx) {
+                if !items.iter().any(|existing| existing.label == local_name) {
+                    items.push(item(
+                        &local_name,
+                        ItemKind::Field,
+                        format!("{tag} {local_name}"),
+                    ));
+                }
+            }
         } else if !statement {
             return None;
         }
@@ -3661,6 +5072,15 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
                 ) {
                     return type_answer(items);
                 }
+                if let Some(items) = decl_world.outside_decl_expr_items(
+                    &decl_state,
+                    &joined_before,
+                    &joined_suffix,
+                    &lines,
+                    cur_idx,
+                ) {
+                    return type_answer(items);
+                }
             }
             return None;
         }
@@ -3706,6 +5126,20 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
     if member_ok
         && let Some(items) =
             world.member_type_or_luau_items(&state, before, glued, suffix_after_word_code, mid_word)
+    {
+        return type_answer(items);
+    }
+    if member_ok
+        && let Some(items) =
+            world.outside_decl_expr_items(&state, before, suffix_after_word_code, &lines, cur_idx)
+    {
+        return type_answer(items);
+    }
+    if (header_ok || member_ok)
+        && state.pending.is_empty()
+        && valid_type_suffix(suffix_after_word_code, true)
+        && let Some(items) =
+            world.annotation_arg_items(before, &lines, cur_idx, header_ok, member_ok)
     {
         return type_answer(items);
     }
@@ -3831,11 +5265,31 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
         if before == "on" {
             return answer(world.on_targets());
         }
+        if first == "on"
+            && rest.contains('(')
+            && let Some(items) = world.on_order_items(rest, glued)
+        {
+            return answer(items);
+        }
         if before == "override func" {
             return answer(world.override_targets());
         }
+        if before == "requires" && world.me.kind == FileKind::Component {
+            return answer(vec![
+                item(
+                    "var",
+                    ItemKind::Keyword,
+                    "require a field on the host class",
+                ),
+                item(
+                    "func",
+                    ItemKind::Keyword,
+                    "require a method on the host class",
+                ),
+            ]);
+        }
         if first == "has" {
-            // `has field :=` and `has field := Class.new(...) delegates A,`
+            // `has field :=` and `has field := Class.new(...) [| | delegates A,]`
             let (field, value) = rest.split_once(":=")?;
             if !valid_identifier(field.trim()) || world.me.kind != FileKind::Class {
                 return None;
@@ -3848,12 +5302,30 @@ pub fn complete(request: &Request<'_>) -> Option<Answer> {
                 .chars()
                 .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
                 .collect();
-            let call = value[class.len()..].strip_prefix(".new")?;
+            let after_cls = value[class.len()..].strip_prefix('.')?;
+            let ctor_len = after_cls
+                .chars()
+                .take_while(|ch| ch.is_alphanumeric() || *ch == '_')
+                .count();
+            if ctor_len == 0 {
+                return None;
+            }
+            let call = &after_cls[ctor_len..];
             if !call.starts_with('(') {
                 return None;
             }
             let arguments = salvage::paren_group(call, 0);
             let tail = call.get(arguments.len() + 2..)?.trim();
+            if tail.is_empty() {
+                if !world.delegate_targets(&class, &[]).is_empty() {
+                    return answer(vec![item(
+                        "delegates",
+                        ItemKind::Keyword,
+                        "forward methods from the owned object",
+                    )]);
+                }
+                return None;
+            }
             let names = tail.strip_prefix("delegates")?;
             if !names.is_empty() && !names.starts_with([' ', '\t']) {
                 return None;

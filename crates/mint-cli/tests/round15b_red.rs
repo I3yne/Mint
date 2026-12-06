@@ -1167,6 +1167,49 @@ end
         true,
     );
 
+    // Step D (Round 15D): Warm-vs-cold parity on outside-`func` declaration initializers,
+    // `func` parameter default expressions, and Mint header hover (`service Workspace`).
+    let step_d_hello = "\
+className Hello
+service Workspace
+
+const START = Zone.
+var origin = Position.
+
+func move(position: Position = Position.)
+    local _ = position
+end
+";
+    version += 1;
+    warm.change(&hello_path, version, step_d_hello);
+    compare_warm_vs_cold(
+        &mut warm,
+        "step-D-outside-func-initializers-and-param-default",
+        step_d_hello,
+        &[
+            (
+                "const-init-dot",
+                3,
+                19,
+                json!({ "triggerKind": 2, "triggerCharacter": "." }),
+            ),
+            (
+                "var-init-dot",
+                4,
+                22,
+                json!({ "triggerKind": 2, "triggerCharacter": "." }),
+            ),
+            (
+                "param-default-dot",
+                6,
+                40,
+                json!({ "triggerKind": 2, "triggerCharacter": "." }),
+            ),
+        ],
+        &[("hover-service-workspace", 1, 10)],
+        false,
+    );
+
     assert_eq!(warm.shutdown(), 0);
     assert!(
         divergences.is_empty(),

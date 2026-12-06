@@ -209,5 +209,60 @@
       "    $0",
       "end"
     ]
+  },
+  "Constant": {
+    "prefix": "const",
+    "description": "A top-level or local constant binding",
+    "body": [
+      "const ${1:MAX_COUNT} = ${2:10}"
+    ]
+  },
+  "Ready field": {
+    "prefix": "ready",
+    "description": "A field initialized in the ready phase, where self is in scope",
+    "body": [
+      "@ready var ${1:label}: ${2:string} = ${3:\"ready\"}"
+    ]
+  },
+  "Reactive field": {
+    "prefix": "reactive",
+    "description": "A field that fires its change signal when reassigned",
+    "body": [
+      "reactive var ${1:score}: ${2:number} = ${3:0}"
+    ]
+  },
+  "Service": {
+    "prefix": "service",
+    "description": "Import a Roblox service in the class header",
+    "body": [
+      "service ${1:Players}"
+    ]
+  },
+  "Tagged component": {
+    "prefix": "tagcomp",
+    "description": "A class bound to CollectionService instances carrying a tag",
+    "body": [
+      "--!strict",
+      "@component(\"${1:Door}\")",
+      "className ${2:Door}",
+      "",
+      "func _init(instance: Instance)",
+      "    $0",
+      "end"
+    ]
+  },
+  "Type alias": {
+    "prefix": "type",
+    "description": "A Luau type alias at the top of a file",
+    "body": [
+      "type ${1:Pair} = { ${2:key}: ${3:string}, ${4:value}: ${5:number} }"
+    ]
+  },
+  "Component requirement": {
+    "prefix": "requires",
+    "description": "Require a field on the host class of a Component",
+    "body": [
+      "requires var ${1:hp}: ${2:number}"
+    ]
   }
 }

@@ -567,9 +567,15 @@ fn packages_and_declaration_blocks() {
 #[test]
 fn nothing_is_offered_where_the_context_is_not_known() {
     let mut stage = Stage::new("complete-nothing");
+    // Round 15D: a field's initializer expression now offers visible project names.
+    let field_val = stage.ask("Fresh.mint", "className Fresh\nvar a: number = |\n");
+    assert!(
+        field_val["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|it| it["label"] == "Plain")),
+        "{field_val}"
+    );
     for text in [
-        // A field's value: not Mint's to complete.
-        "className Fresh\nvar a: number = |\n",
         // A comment, a string.
         "className Fresh\n-- on |\n",
         "className Fresh\nvar a: string = \"on |\n",

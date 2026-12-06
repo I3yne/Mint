@@ -1,5 +1,6 @@
 # source: zed/tests/highlight/class.mint
 className Door
+local RATE
 var hp
 var owner
 var speed

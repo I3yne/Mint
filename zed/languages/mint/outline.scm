@@ -88,6 +88,12 @@
 
 ; Luau at the top of a file.
 (source_file
+  (variable_declaration
+    "local" @context
+    (binding
+      name: (identifier) @name)) @item)
+
+(source_file
   (local_function_declaration
     "local" @context
     "function" @context
@@ -95,5 +101,7 @@
 
 (source_file
   (type_definition
+    "export"? @context
     "type" @context
+    "function"? @context
     name: (identifier) @name) @item)

@@ -350,6 +350,52 @@ fn templates() -> BTreeMap<&'static str, Template> {
                 config: "",
             },
         ),
+        (
+            "Constant",
+            Template {
+                file: "Host.mint",
+                before: "className Host\n",
+                after: "var n: number = MAX_COUNT\n",
+                support: &[],
+                config: "",
+            },
+        ),
+        ("Ready field", member(HOST)),
+        ("Reactive field", member(HOST)),
+        (
+            "Service",
+            Template {
+                file: "Host.mint",
+                before: HOST,
+                after: "func Count(): number\n    return #Players:GetPlayers()\nend\n",
+                support: &[],
+                config: "",
+            },
+        ),
+        (
+            "Tagged component",
+            whole("Door.mint", "plugins = component\n"),
+        ),
+        (
+            "Type alias",
+            Template {
+                file: "Host.mint",
+                before: HOST,
+                after: "var entry: Pair = { key = \"a\", value = 1 }\n",
+                support: &[],
+                config: "",
+            },
+        ),
+        (
+            "Component requirement",
+            Template {
+                file: "HealthComp.mint",
+                before: "extends Component\nclassName HealthComp\n",
+                after: "",
+                support: &[],
+                config: "",
+            },
+        ),
     ])
 }
 

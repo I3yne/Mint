@@ -980,9 +980,8 @@ fn signature_help_is_nothing_where_no_call_is_open_or_luau_lsp_knows_none() {
         assert_eq!(stage.signature(line), Value::Null, "`{line}`");
     }
     assert_eq!(stage.body()["asked"], 0);
-    // Outside a function body.
-    stage.set(&HERO.replace("var hp: number = 100", "var hp: number = math.max(1, 2)"));
-    let params = stage.params(3, "var hp: number = math.max(");
+    // Outside an expression (signature parameter list, annotation parens): luau-lsp is not asked.
+    let params = stage.params(6, "func Damage(");
     assert_eq!(
         stage.client.result("textDocument/signatureHelp", params),
         Value::Null
@@ -1000,6 +999,11 @@ fn signature_help_is_nothing_where_no_call_is_open_or_luau_lsp_knows_none() {
         }),
     );
     assert_eq!(result, Value::Null);
+    // Round 15D: inside a `var` initializer call expression, signatureHelp DOES answer.
+    stage.set(&HERO.replace("var hp: number = 100", "var hp: number = math.max(1, 2)"));
+    let params = stage.params(3, "var hp: number = math.max(");
+    let init_sig = stage.client.result("textDocument/signatureHelp", params);
+    assert!(init_sig["signatures"].is_array(), "{init_sig}");
     stage.finish();
 }
 

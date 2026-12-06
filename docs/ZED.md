@@ -300,9 +300,9 @@ These checks run without Zed. `python3 scripts/zed_check.py` (in the local gate 
 | `compiler` | the files of `differential` are files the compiler accepts, apart from a listed few | compiler accepts 164 files and 125 corpus cases; rejects 4 files and 13 corpus cases for the listed reasons |
 | `luau` | the repository's Luau files parse as a function body | 250 of 252 Luau and Lua files parse as a function body; 2 known gaps |
 | `negative` | broken input gives error nodes, and no crash or hang | 14 broken files give errors; 600 truncated or reversed inputs, 3000 nested parentheses, 2000 unclosed blocks and a 857 KB file parse without crash or hang |
-| `queries` | every query compiles against the grammar | patterns: brackets.scm 22, highlights.scm 66, indents.scm 18, outline.scm 15, overrides.scm 2 |
+| `queries` | every query compiles against the grammar | patterns: brackets.scm 22, highlights.scm 66, indents.scm 18, outline.scm 16, overrides.scm 2 |
 | `highlights` | named tokens get the expected capture | 301 assertions in 6 files; 27 capture names, all documented by Zed and all asserted |
-| `outline` | the outline of 9 files is the expected list | 59 outline entries in 9 files |
+| `outline` | the outline of 9 files is the expected list | 60 outline entries in 9 files |
 | `brackets` | every bracket pair in the repository's files is matched by `brackets.scm` | 1623 pairs of 19 kinds in 174 files |
 | `indents` | the indent query agrees with how the repository's files are indented | 504 multi-line blocks agree with the files' indentation (0 exceptions, limit 0) |
 | `manifest` | `extension.toml` and `config.toml` have the required keys and no unknown ones | pass |
