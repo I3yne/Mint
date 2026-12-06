@@ -2401,16 +2401,18 @@ impl World<'_> {
         for (idx, ch) in trimmed.char_indices() {
             match ch {
                 '(' | '{' | '[' | '<' => stack.push((ch, idx)),
-                ')' | '}' | ']' => {
-                    let expected = match ch {
-                        ')' => '(',
-                        '}' => '{',
-                        _ => '[',
-                    };
-                    if stack.pop().map(|(open, _)| open) != Some(expected) {
-                        return None;
-                    }
-                }
+                ')' => match stack.pop() {
+                    Some(('(', _)) => {}
+                    _ => return None,
+                },
+                '}' => match stack.pop() {
+                    Some(('{', _)) => {}
+                    _ => return None,
+                },
+                ']' => match stack.pop() {
+                    Some(('[', _)) => {}
+                    _ => return None,
+                },
                 '>' if prev != '-' => match stack.pop() {
                     Some(('<', _)) => {}
                     _ => return None,
@@ -3020,21 +3022,18 @@ fn balanced_type_brackets(text: &str) -> bool {
     for ch in text.chars() {
         match ch {
             '(' | '{' | '[' | '<' => stack.push(ch),
-            ')' => {
-                if stack.pop() != Some('(') {
-                    return false;
-                }
-            }
-            '}' => {
-                if stack.pop() != Some('{') {
-                    return false;
-                }
-            }
-            ']' => {
-                if stack.pop() != Some('[') {
-                    return false;
-                }
-            }
+            ')' => match stack.pop() {
+                Some('(') => {}
+                _ => return false,
+            },
+            '}' => match stack.pop() {
+                Some('{') => {}
+                _ => return false,
+            },
+            ']' => match stack.pop() {
+                Some('[') => {}
+                _ => return false,
+            },
             '>' if prev != '-' => match stack.pop() {
                 Some('<') => {}
                 _ => return false,

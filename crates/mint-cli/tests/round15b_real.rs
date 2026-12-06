@@ -41,7 +41,8 @@ fn real_project(tag: &str, extra: &str, files: &[(&str, &str)]) -> (TempProject,
     );
     assert!(
         definitions.is_file(),
-        "FAIL: no definitions at {definitions:?}"
+        "FAIL: no definitions at {}",
+        definitions.display()
     );
     let mut path = vec![
         analyzer.parent().expect("analyzer parent").to_owned(),

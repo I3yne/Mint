@@ -400,14 +400,13 @@ impl Body {
                         Some(_) => {}
                     }
                 }
-                None => {
-                    if self.open.remove(&file.path).is_some() {
-                        self.notify(
-                            "textDocument/didClose",
-                            json!({"textDocument": {"uri": uri}}),
-                        );
-                    }
+                None if self.open.remove(&file.path).is_some() => {
+                    self.notify(
+                        "textDocument/didClose",
+                        json!({"textDocument": {"uri": uri}}),
+                    );
                 }
+                None => {}
             }
         }
         let gone: Vec<PathBuf> = self

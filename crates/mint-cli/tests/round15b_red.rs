@@ -16,7 +16,7 @@ fn real_project(tag: &str, extra: &str, files: &[(&str, &str)]) -> (TempProject,
     let fake = fake_luau_lsp();
     let project = TempProject::new(
         tag,
-        &format!("analyzer = {}\ntypeStrict = true\n{extra}", fake.display(),),
+        &format!("analyzer = {}\ntypeStrict = true\n{extra}", fake.display()),
         files,
     );
     let log = project.0.join("fake.log").to_string_lossy().into_owned();

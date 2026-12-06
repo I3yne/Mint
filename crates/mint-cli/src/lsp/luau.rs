@@ -841,18 +841,17 @@ impl Proxy {
                         }
                     }
                 }
-                None => {
-                    if self.open.remove(&file.path).is_some() {
-                        trace!(
-                            "luau-lsp lets go of {} (didClose: its .mint file is not open)",
-                            trace::shown(&file.path, Some(&self.root))
-                        );
-                        self.notify(
-                            "textDocument/didClose",
-                            json!({"textDocument": {"uri": text::path_to_uri(&file.path)}}),
-                        );
-                    }
+                None if self.open.remove(&file.path).is_some() => {
+                    trace!(
+                        "luau-lsp lets go of {} (didClose: its .mint file is not open)",
+                        trace::shown(&file.path, Some(&self.root))
+                    );
+                    self.notify(
+                        "textDocument/didClose",
+                        json!({"textDocument": {"uri": text::path_to_uri(&file.path)}}),
+                    );
                 }
+                None => {}
             }
         }
         let gone: Vec<PathBuf> = self

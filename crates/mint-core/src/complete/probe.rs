@@ -156,21 +156,22 @@ pub(super) fn last_type_cast_rhs(text: &str) -> Option<&str> {
     for (idx, ch) in rhs.char_indices() {
         match ch {
             '(' | '{' | '[' | '<' => stack.push((ch, idx)),
-            ')' | '}' | ']' => {
-                let expected = match ch {
-                    ')' => '(',
-                    '}' => '{',
-                    _ => '[',
-                };
-                if stack.pop().map(|(open, _)| open) != Some(expected) {
-                    return None;
-                }
-            }
-            '>' if prev != '-' => {
-                if stack.pop().map(|(open, _)| open) != Some('<') {
-                    return None;
-                }
-            }
+            ')' => match stack.pop() {
+                Some(('(', _)) => {}
+                _ => return None,
+            },
+            '}' => match stack.pop() {
+                Some(('{', _)) => {}
+                _ => return None,
+            },
+            ']' => match stack.pop() {
+                Some(('[', _)) => {}
+                _ => return None,
+            },
+            '>' if prev != '-' => match stack.pop() {
+                Some(('<', _)) => {}
+                _ => return None,
+            },
             ',' | ';' | '=' if stack.is_empty() => return None,
             _ => {}
         }
