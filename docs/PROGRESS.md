@@ -3031,5 +3031,19 @@ On branch `arena/2610c88b-mint` (PR #5, `7bfc34f`), the owner verified that the 
   - **2C (`mint-cli/src/lsp` & `fake-luau-lsp`):** Fixed `before_argument` for `{ ... }` / `{}` / `""` call arguments, suppressed hints on lines with active errors (`severity == 1`), and implemented `HintSettings` (`enabled`, `variableTypes`, `fieldTypes`, `parameterNames`, `parameterTypes`, `functionReturnTypes`, `typeHintMaxLength`) in `initializationOptions` and `workspace/didChangeConfiguration`.
 - [x] **Step 3 — Focused inlay-hint bug hunt, documentation, and full gate:** Discovered, red-tested, and fixed 4 subtle edge cases (`R15C-BH1`–`R15C-BH4` in `docs/ROUND15B_BUGHUNT.md`: `@bind` synthetic-field index shift on `has` + `_` discard suppression, `Component` `requires var` `on` signal resolution, `typeHintMaxLength: null` reset, and FIFO-synchronized `Proxy::config_pending` before `workspace/inlayHint/refresh` under real `luau-lsp 1.70.1`); measured warm `textDocument/inlayHint` latency at `4.2–4.3 ms`; updated `docs/DECISIONS.md` (`D217`), `docs/LSP.md`, `docs/ZED.md` (`R15C-01`–`R15C-04`), `site/pages/guide/editor.md`, and `site/pages/th/guide/editor.md`; passed `scripts/check-all.sh` (`EXIT=0`).
 
+## Round 15C owner verification
+
+On branch `arena/2610c88b-mint` (PR #5, `d37cb9f`), all Round 15, 15B, and 15C checks (`R15-01`–`R15-08`, `R15B-01`–`R15B-05`, and `R15C-01`–`R15C-04`) passed on the owner's machine in Zed. One gap remains: completion outside `func` bodies — inside a `func` body completion works, whereas in a `var` declaration (the value after `=`) and generally outside a `func`, nothing appears even with `Ctrl+Space`. The owner also requested a complete audit of the project's syntax and LSP/editor surfaces (`docs/ROUND15D_COVERAGE.md`), fixes for the gaps (completion first), a syntax robustness sweep, and documentation/message tidying.
+
+# Round 15D — Completion Outside Function Bodies, Full Language Coverage Matrix, and Syntax Robustness Sweep (`docs/ROUND15D_COVERAGE.md`)
+
+- [x] **Step 0 — Record Round 15C owner verification:** Recorded owner verification of `R15C-01`–`R15C-04` and opened Round 15D in `docs/PROGRESS.md`.
+- [ ] **Step 1 — Protocol-level reproduction & trace (red-first):** Reproduce completion outside `func` bodies (`var x = |`, `var x = Pos|`, `var x = Enum.|`, `var x = Goblin.|`, `const`, `has name := |`, `struct` field defaults, top-level `local`) vs inside `func` bodies across all trigger kinds (`Invoked`, `TriggerCharacter`, `TriggerForIncompleteCompletions`) and prefixes with real `mint lsp` + `luau-lsp 1.70.1` + `rojo 7.7.0`.
+- [ ] **Step 2 — Whole-language coverage matrix (`docs/ROUND15D_COVERAGE.md`):** Empirically measure all advertised LSP features (`completion`, `hover`, `definition`, `documentSymbol`, `signatureHelp`, `inlayHint`, `diagnostics`) and editor-side assets (tree-sitter highlights, indents, brackets, outline, snippets) across every Mint construct and sub-position.
+- [ ] **Step 3 — Fix gaps (completion first) + warm-vs-cold differential check + full gate:** Implement declaration-initializer, default-value, annotation, and header-clause completions plus `"fix now"` hover/outline/definition/tree-sitter/snippet gaps; pass `scripts/check-all.sh`.
+- [ ] **Step 4 — Syntax robustness sweep + full gate:** Token-deletion/substitution mutation sweep across `docs`, `examples/`, and `tests`, diagnostic honesty audit, and `data/keywords.json` consistency check (`docs/ROUND15B_BUGHUNT.md`); pass `scripts/check-all.sh`.
+- [ ] **Step 5 — Tidy, docs/i18n sync, missing-`rojo` hint, and final CI verification.**
+
+
 
 
