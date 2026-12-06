@@ -3016,6 +3016,11 @@ Verification: `cargo test -p mint-core --lib complete` (14 tests: one-name form 
   - **C (`D214`):** Captured `Check::inputs` in `discover::run` before `load_sources_cached` can fail, added `Project::watched_pending` to avoid per-keystroke disk scans, eliminated stale `project.compiled` fallback in `lsp/complete.rs`, and matched cross-file classes strictly on `schema.class_name`.
   - **D (`D215`):** Replaced raw substring `leads_back` (`contains_word`) with structural Mint dependency-edge traversal, tracked `disk_seen` independently of temporary `luau-lsp` overlays, and ordered `.luau` `didChangeWatchedFiles` events strictly before `sourcemap.json`.
 - [x] **Step 4 — Seven-surface LSP & Zed bug hunt (`docs/ROUND15B_BUGHUNT.md`, `D216`):** Audited completion, inlay hints, navigation/outline, diagnostics, sync/lifecycle, Zed extension config/snippets/queries, and `lsp_cost` scale/memory; discovered, red-tested (`r15b_step4_bughunt_navigation_symbols_and_salvage`), and fixed 6 additional defects (`BH-1`–`BH-6`: `mint_definition` stale fallback, unnamed `init.mint` local-variable hijack, `class_line` header detection for `struct`/`enum`/`interface`/`name`, spaceless `:Type`/`::Type` Go-To-Definition, `lsp_cost` `luauDiagnostics: "live"` probe, and `salvage::parse_schema` + `Source::schema` support for `struct`/`enum`/`interface`).
-- [x] **Step 5 — Documentation, site sync, full gate (`scripts/check-all.sh`), and CI:** Updated `docs/ROUND15B_BUGHUNT.md`, `docs/DECISIONS.md` (`D212`–`D216`), `docs/LSP.md`, `docs/ZED.md` (`R15B-01`–`R15B-05`), `site/pages/guide/editor.md`, and `site/pages/reference/lsp.md`, and passed `scripts/check-all.sh` (`EXIT=0`) + GitHub Actions CI on PR #5.
+- [x] **Step 5 — Documentation, site sync, full gate (`scripts/check-all.sh`), and CI:** Updated `docs/ROUND15B_BUGHUNT.md`, `docs/DECISIONS.md` (`D212`–`D216`), `docs/LSP.md`, `docs/ZED.md` (`R15B-01`–`R15B-05`), `site/pages/guide/editor.md`, and `site/pages/reference/lsp.md`, and passed `scripts/check-all.sh` (`EXIT=0`) + GitHub Actions CI on PR #5 (`47622768548` on `7bfc34f`, `5/5` jobs green).
+
+## Round 15 and 15B owner verification
+
+On branch `arena/2610c88b-mint` (PR #5, `7bfc34f`), the owner verified that the full gate (`scripts/check-all.sh`) and all manual Zed checks (`R15-01`–`R15-08` and `R15B-01`–`R15B-05`) passed on the owner's machine in Zed. One gap remains: inlay hints — hints for array and dictionary values do not exist, and other hint positions may also be missing (`docs/ROUND15C_HINTS.md`).
+
 
 
