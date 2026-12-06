@@ -33,21 +33,182 @@ use super::rpc;
 use super::server::Server;
 use super::text::{self, Encoding};
 use super::trace::{self, trace};
+use mint_core::build::DeclHintKind;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::path::Path;
 
-/// What luau-lsp is told about hints (`workspace/configuration`). Every
-/// kind is off in luau-lsp unless it is asked for. `makeInsertable` adds a
-/// text edit that writes the type into the generated file.
-pub(super) fn settings() -> Value {
-    json!({
-        "parameterNames": "all",
-        "variableTypes": true,
-        "parameterTypes": true,
-        "functionReturnTypes": true,
-        "hideHintsForErrorTypes": true,
-        "makeInsertable": false,
-    })
+/// Parameter-name inlay hint verbosity (`"all" | "literals" | "none"`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParameterNames {
+    All,
+    Literals,
+    None,
+}
+
+impl ParameterNames {
+    fn as_luau_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Literals => "literals",
+            Self::None => "none",
+        }
+    }
+
+    fn from_value(v: &Value) -> Option<Self> {
+        match v {
+            Value::Bool(true) => Some(Self::All),
+            Value::Bool(false) => Some(Self::None),
+            Value::String(s) => match s.as_str() {
+                "all" => Some(Self::All),
+                "literals" => Some(Self::Literals),
+                "none" => Some(Self::None),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+/// Server-side inlay-hint switches (`initializationOptions.inlayHints` and
+/// `workspace/didChangeConfiguration`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HintSettings {
+    pub enabled: bool,
+    pub variable_types: bool,
+    pub field_types: Option<bool>,
+    pub parameter_names: ParameterNames,
+    pub parameter_types: bool,
+    pub function_return_types: bool,
+    pub type_hint_max_length: Option<usize>,
+}
+
+impl Default for HintSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            variable_types: true,
+            field_types: None,
+            parameter_names: ParameterNames::All,
+            parameter_types: true,
+            function_return_types: true,
+            type_hint_max_length: None,
+        }
+    }
+}
+
+impl HintSettings {
+    pub(super) fn from_init_value(value: &Value) -> Self {
+        let mut settings = Self::default();
+        let _ = settings.apply_patch(value);
+        settings
+    }
+
+    pub(super) fn effective_field_types(&self) -> bool {
+        self.field_types.unwrap_or(self.variable_types)
+    }
+
+    /// Apply a boolean or object patch. Returns `true` if any recognized key
+    /// was present and changed `self`.
+    pub(super) fn apply_patch(&mut self, value: &Value) -> bool {
+        let before = self.clone();
+        match value {
+            Value::Bool(b) => {
+                self.enabled = *b;
+            }
+            Value::Object(map) => {
+                if let Some(b) = map.get("enabled").and_then(Value::as_bool) {
+                    self.enabled = b;
+                }
+                if let Some(b) = map.get("variableTypes").and_then(Value::as_bool) {
+                    self.variable_types = b;
+                }
+                if let Some(v) = map.get("fieldTypes") {
+                    if v.is_null() {
+                        self.field_types = None;
+                    } else if let Some(b) = v.as_bool() {
+                        self.field_types = Some(b);
+                    }
+                }
+                if let Some(p) = map
+                    .get("parameterNames")
+                    .and_then(ParameterNames::from_value)
+                {
+                    self.parameter_names = p;
+                }
+                if let Some(b) = map.get("parameterTypes").and_then(Value::as_bool) {
+                    self.parameter_types = b;
+                }
+                if let Some(b) = map.get("functionReturnTypes").and_then(Value::as_bool) {
+                    self.function_return_types = b;
+                }
+                if let Some(len) = map
+                    .get("typeHintMaxLength")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| usize::try_from(n).ok())
+                {
+                    self.type_hint_max_length = Some(len);
+                }
+            }
+            _ => return false,
+        }
+        *self != before
+    }
+
+    /// What luau-lsp is told about hints (`workspace/configuration`). Every
+    /// kind is off in luau-lsp unless it is asked for. `makeInsertable` adds a
+    /// text edit that writes the type into the generated file.
+    pub(super) fn luau_json(&self) -> Value {
+        let mut obj = json!({
+            "parameterNames": self.parameter_names.as_luau_str(),
+            "variableTypes": self.variable_types,
+            "parameterTypes": self.parameter_types,
+            "functionReturnTypes": self.function_return_types,
+            "hideHintsForErrorTypes": true,
+            "makeInsertable": false,
+        });
+        if let Some(max_len) = self.type_hint_max_length {
+            obj["typeHintMaxLength"] = json!(max_len);
+        }
+        obj
+    }
+
+    fn allows_decl(&self, kind: DeclHintKind) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        match kind {
+            DeclHintKind::FieldType => self.effective_field_types(),
+            DeclHintKind::VariableType => self.variable_types,
+            DeclHintKind::ParameterType => self.parameter_types,
+            DeclHintKind::FunctionReturnType => self.function_return_types,
+            DeclHintKind::ParameterName { literal_arg } => match self.parameter_names {
+                ParameterNames::All => true,
+                ParameterNames::Literals => literal_arg,
+                ParameterNames::None => false,
+            },
+        }
+    }
+
+    fn format_decl_label(&self, label: &str, kind: DeclHintKind) -> String {
+        if !matches!(
+            kind,
+            DeclHintKind::FieldType | DeclHintKind::VariableType | DeclHintKind::ParameterType
+        ) {
+            return label.to_owned();
+        }
+        let max_len = self.type_hint_max_length.unwrap_or(50);
+        if max_len == 0 {
+            return label.to_owned();
+        }
+        if let Some(ty) = label.strip_prefix(": ")
+            && ty.chars().count() > max_len
+        {
+            let prefix: String = ty.chars().take(max_len).collect();
+            return format!(": {prefix}... *TRUNCATED*");
+        }
+        label.to_owned()
+    }
 }
 
 /// A stretch of a `.mint` file: 1-based lines and scalar columns, both ends
@@ -193,6 +354,13 @@ fn before_argument(pair: &Pair, line: usize, column: usize) -> Option<(usize, us
 
     let generated: Vec<char> = pair.generated_line(line).chars().collect();
     let at = column - 1;
+    let first_ch = *generated.get(at)?;
+    if first_ch.is_whitespace() || matches!(first_ch, ')' | ']' | '}' | ',' | ';') {
+        return None;
+    }
+    if let Some(direct) = exact(pair, line, column) {
+        return Some(direct);
+    }
     // The first word of the argument, and the punctuation before it.
     let mut start = at;
     while start < generated.len() && !is_word(generated[start]) {
@@ -259,8 +427,61 @@ fn label(hint: &Value) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+fn source_char_before(source_line: &str, scalar_col: usize) -> Option<char> {
+    let idx = scalar_col.checked_sub(2)?;
+    source_line.chars().nth(idx)
+}
+
+fn source_starts_with_literal(source_line: &str, scalar_col: usize) -> bool {
+    let idx = scalar_col.saturating_sub(1);
+    let rest: String = source_line.chars().skip(idx).collect();
+    let trimmed = rest.trim_start();
+    let Some(first) = trimmed.chars().next() else {
+        return false;
+    };
+    if first.is_ascii_digit() || matches!(first, '"' | '\'') {
+        return true;
+    }
+    if first == '-' {
+        return trimmed
+            .chars()
+            .nth(1)
+            .is_some_and(|ch| ch.is_ascii_digit() || ch == '.');
+    }
+    for kw in ["true", "false", "nil"] {
+        if let Some(after) = trimmed.strip_prefix(kw)
+            && !after.chars().next().is_some_and(is_word)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_function_param_position(pair: &Pair, line: usize, column: usize) -> bool {
+    let Some((open_line, open_col, '(')) = open_bracket(pair, line, column) else {
+        return false;
+    };
+    let head: String = pair
+        .generated_line(open_line)
+        .chars()
+        .take(open_col.saturating_sub(1))
+        .collect();
+    let trimmed = head.trim_end();
+    if let Some(before_fn) = trimmed.strip_suffix("function") {
+        return !before_fn.chars().next_back().is_some_and(is_word);
+    }
+    let without_name = trimmed.trim_end_matches(|ch: char| is_word(ch) || ch == '.' || ch == ':');
+    let without_ws = without_name.trim_end();
+    if let Some(before_fn) = without_ws.strip_suffix("function") {
+        return !before_fn.chars().next_back().is_some_and(is_word);
+    }
+    false
+}
+
 /// luau-lsp's hints for a generated module as hints for its `.mint` file:
 /// `(given, kept)` counts and the list.
+#[cfg(test)]
 pub(super) fn translate(
     pair: &Pair,
     span: Span,
@@ -268,9 +489,32 @@ pub(super) fn translate(
     luau: Encoding,
     editor: Encoding,
 ) -> (usize, Vec<Value>) {
+    translate_filtered(
+        pair,
+        span,
+        result,
+        luau,
+        editor,
+        &HintSettings::default(),
+        &BTreeSet::new(),
+    )
+}
+
+pub(super) fn translate_filtered(
+    pair: &Pair,
+    span: Span,
+    result: &Value,
+    luau: Encoding,
+    editor: Encoding,
+    settings: &HintSettings,
+    error_lines0: &BTreeSet<u64>,
+) -> (usize, Vec<Value>) {
     let Some(list) = result.as_array() else {
         return (0, Vec::new());
     };
+    if !settings.enabled {
+        return (list.len(), Vec::new());
+    }
     let mut hints = Vec::new();
     for hint in list {
         // 1 is a type, 2 a parameter name. A hint of no kind says nothing
@@ -294,7 +538,30 @@ pub(super) fn translate(
         let Some(found) = place(pair, line, column, parameter) else {
             continue;
         };
-        if !span.holds(found) {
+        let line0 = (found.0 - 1) as u64;
+        if error_lines0.contains(&line0) || !span.holds(found) {
+            continue;
+        }
+        let source_line = pair.source_line(found.0);
+        if parameter {
+            match settings.parameter_names {
+                ParameterNames::All => {}
+                ParameterNames::Literals => {
+                    if !source_starts_with_literal(source_line, found.1) {
+                        continue;
+                    }
+                }
+                ParameterNames::None => continue,
+            }
+        } else if source_char_before(source_line, found.1) == Some(')') {
+            if !settings.function_return_types {
+                continue;
+            }
+        } else if is_function_param_position(pair, line, column) {
+            if !settings.parameter_types {
+                continue;
+            }
+        } else if !settings.variable_types {
             continue;
         }
         let Some(label) = label(hint) else {
@@ -303,7 +570,7 @@ pub(super) fn translate(
         let mut mapped = json!({
             "position": text::position(
                 found.0 - 1,
-                text::character(pair.source_line(found.0), found.1, editor),
+                text::character(source_line, found.1, editor),
             ),
             "label": label,
             "kind": hint["kind"],
@@ -320,11 +587,68 @@ pub(super) fn translate(
     (list.len(), hints)
 }
 
+fn collect_error_lines0(list: &[Value], out: &mut BTreeSet<u64>) {
+    for diag in list {
+        if diag["severity"].as_u64() != Some(1) {
+            continue;
+        }
+        let Some(start) = diag["range"]["start"]["line"].as_u64() else {
+            continue;
+        };
+        let end = diag["range"]["end"]["line"].as_u64().unwrap_or(start);
+        for line in start..=end.max(start) {
+            out.insert(line);
+        }
+    }
+}
+
 impl Server {
+    /// Handle `workspace/didChangeConfiguration`: update `inlayHints` settings
+    /// when present, forward to running `luau-lsp` children, and ask the editor
+    /// to refresh inlay hints.
+    pub(super) fn did_change_configuration(&mut self, params: &Value) {
+        let patch = params
+            .get("settings")
+            .and_then(|s| {
+                s.get("inlayHints")
+                    .or_else(|| s.get("mint").and_then(|m| m.get("inlayHints")))
+                    .or_else(|| s.get("luau-lsp").and_then(|l| l.get("inlayHints")))
+            })
+            .or_else(|| params.get("inlayHints"));
+        let Some(patch) = patch else {
+            return;
+        };
+        if !self.options.inlay_hints.apply_patch(patch) {
+            return;
+        }
+        for project in self.projects.values() {
+            if project.luau.is_ready() {
+                project
+                    .luau
+                    .notify("workspace/didChangeConfiguration", json!({"settings": {}}));
+            }
+        }
+        if self.hint_refresh {
+            trace!(
+                "inlay hints: settings changed; asking editor to refresh (workspace/inlayHint/refresh)"
+            );
+            let id = self.next_id();
+            self.send(
+                &json!({"jsonrpc": "2.0", "id": id, "method": "workspace/inlayHint/refresh"}),
+            );
+        }
+    }
+
     /// `textDocument/inlayHint`. `None` when luau-lsp was asked; the answer
     /// is sent when it replies (`hints_answer`).
     pub(super) fn inlay_hints(&mut self, id: &Value, params: &Value) -> Option<Value> {
-        if !(self.options.luau && self.options.inlay_hints) {
+        if !self.options.luau {
+            return Some(rpc::response(id, Value::Null));
+        }
+        if !self.options.inlay_hints.enabled {
+            // If disabled initially via initializationOptions, return null;
+            // if toggled off dynamically via didChangeConfiguration, `[]` or `null`
+            // both clear hints in LSP 3.17 (`InlayHint[] | null`).
             return Some(rpc::response(id, Value::Null));
         }
         let nothing = Some(rpc::response(id, json!([])));
@@ -404,17 +728,45 @@ impl Server {
         luau: Encoding,
     ) -> Value {
         let check = &pending.check;
+        let settings = self.options.inlay_hints.clone();
         let found = check
             .sources
             .iter()
             .find(|source| source.output == pending.output)
             .and_then(|source| {
+                let mut error_lines0 = BTreeSet::new();
+                if let Some(project) = self.projects.get(root) {
+                    if let Some(mint_diags) = project.mint.get(&source.path) {
+                        collect_error_lines0(mint_diags, &mut error_lines0);
+                    }
+                    if let Some(luau_diags) = project.luau_findings.get(&source.path) {
+                        collect_error_lines0(luau_diags, &mut error_lines0);
+                    }
+                    if let Some(mapped_list) = project.luau.mapped_diagnostics(&pending.output) {
+                        collect_error_lines0(mapped_list, &mut error_lines0);
+                    }
+                }
                 let map = check.map(&source.output)?;
                 let generated = std::str::from_utf8(check.output(&source.output)?).ok()?;
                 let pair = Pair::new(&map, &source.text, generated);
-                let (given, mut hints) = translate(&pair, span, result, luau, self.encoding);
+                let (given, mut hints) = translate_filtered(
+                    &pair,
+                    span,
+                    result,
+                    luau,
+                    self.encoding,
+                    &settings,
+                    &error_lines0,
+                );
                 let mut decl_shown = 0usize;
                 for decl in &source.decl_hints {
+                    if !settings.allows_decl(decl.kind) {
+                        continue;
+                    }
+                    let line0 = (decl.line - 1) as u64;
+                    if error_lines0.contains(&line0) {
+                        continue;
+                    }
                     let source_line = pair.source_line(decl.line);
                     let scalar_col = 1 + source_line
                         .get(..decl.byte_col)
@@ -423,18 +775,39 @@ impl Server {
                     if !span.holds(at) {
                         continue;
                     }
-                    decl_shown += 1;
                     let char_pos = text::character(source_line, scalar_col, self.encoding);
+                    let (lsp_kind, pad_right) = match decl.kind {
+                        DeclHintKind::ParameterName { .. } => (2u64, true),
+                        _ => (1u64, false),
+                    };
+                    let formatted_label = settings.format_decl_label(&decl.label, decl.kind);
                     let item = json!({
                         "position": text::position(decl.line - 1, char_pos),
-                        "label": decl.label,
-                        "kind": 1,
+                        "label": formatted_label,
+                        "kind": lsp_kind,
                         "paddingLeft": false,
-                        "paddingRight": false,
+                        "paddingRight": pad_right,
                     });
-                    let target = ((decl.line - 1) as u64, char_pos);
+                    let target = (line0, char_pos);
+                    if let Some(dup_idx) = hints.iter().position(|existing| {
+                        existing["position"]["line"].as_u64() == Some(target.0)
+                            && existing["position"]["character"].as_u64() == Some(target.1)
+                            && existing["kind"].as_u64() == Some(lsp_kind)
+                    }) {
+                        if hints[dup_idx]["label"]
+                            .as_str()
+                            .is_some_and(|l| l.starts_with(": TypeOf_"))
+                        {
+                            hints[dup_idx] = item;
+                            decl_shown += 1;
+                        }
+                        continue;
+                    }
+                    decl_shown += 1;
                     let idx = hints.partition_point(|existing| {
-                        existing["position"]["line"].as_u64().unwrap_or(0) < target.0
+                        let eline = existing["position"]["line"].as_u64().unwrap_or(0);
+                        let echar = existing["position"]["character"].as_u64().unwrap_or(0);
+                        eline < target.0 || (eline == target.0 && echar < target.1)
                     });
                     hints.insert(idx, item);
                 }

@@ -794,9 +794,15 @@ pub(super) fn emit_basic_with_types(
             .get(&field.name)
             .cloned()
             .or_else(|| field.type_name.clone())
+            .or_else(|| field.inferred_type.clone())
             .or_else(|| {
                 decl.initializer.as_deref().and_then(|value| {
-                    infer_type(value, &class_names, &file_type_aliases(class, source))
+                    crate::codegen::infer_type_with_enums(
+                        value,
+                        &class_names,
+                        &file_type_aliases(class, source),
+                        enums,
+                    )
                 })
             });
         match ty {

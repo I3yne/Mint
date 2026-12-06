@@ -40,9 +40,10 @@ cargo test -j2 -p mint-cli --test check_fresh_real -- --ignored
 # tree, `mint packages sync` having run, must report the unmapped realm folder
 # with the exact snippet (and pass once the mapping exists). Needs real rojo.
 cargo test -j2 -p mint-cli --test packages_rojo_mapping -- --ignored
-# Round 15 + Round 15B real-tool checks (luau-lsp + rojo + lune): Observations 1, 4, 5, 6, Caution 8, M1–M4, and Round 15B A–D + Step 2 + Step 4.
+# Round 15 + Round 15B + Round 15C real-tool checks (luau-lsp + rojo + lune): Observations 1, 4, 5, 6, Caution 8, M1–M4, Round 15B A–D + Step 2 + Step 4, and Round 15C inlay hints.
 cargo test -j2 -p mint-cli --test round15_real -- --ignored
 cargo test -j2 -p mint-cli --test round15b_real -- --ignored
+cargo test -j2 -p mint-cli --test round15c_real -- --ignored
 after=$(find data -type f -name '*.json' -print0 | sort -z | xargs -0 sha256sum)
 [[ "$before" == "$after" ]] || { echo 'Generated data was stale; regenerate and review it.' >&2; exit 1; }
 bash scripts/check-slice.sh

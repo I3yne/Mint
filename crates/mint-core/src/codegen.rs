@@ -431,26 +431,346 @@ pub(crate) fn infer_type(
     project_classes: &[&str],
     local_type_aliases: &[String],
 ) -> Option<String> {
-    use full_moon::ast::{Call, Expression, FunctionArgs, Suffix, Var};
-    let expression = expression(expr)?;
+    infer_type_with_enums(expr, project_classes, local_type_aliases, &[])
+}
+
+pub(crate) fn infer_type_with_enums(
+    expr: &str,
+    project_classes: &[&str],
+    local_type_aliases: &[String],
+    project_enums: &[(String, Vec<String>)],
+) -> Option<String> {
+    let parsed = expression(expr)?;
+    infer_type_expr(
+        &parsed,
+        project_classes,
+        local_type_aliases,
+        project_enums,
+        0,
+    )
+}
+
+pub(crate) fn infer_type_expr(
+    expression: &full_moon::ast::Expression,
+    project_classes: &[&str],
+    local_type_aliases: &[String],
+    project_enums: &[(String, Vec<String>)],
+    depth: usize,
+) -> Option<String> {
+    use full_moon::ast::{BinOp, Call, Expression, Field, FunctionArgs, Suffix, UnOp, Var};
+    if depth > 8 {
+        return None;
+    }
     match expression {
+        Expression::Parentheses { expression, .. } => infer_type_expr(
+            expression,
+            project_classes,
+            local_type_aliases,
+            project_enums,
+            depth + 1,
+        ),
         Expression::Number(_) => Some("number".into()),
         Expression::String(_) | Expression::InterpolatedString(_) => Some("string".into()),
-        Expression::Symbol(s) if matches!(s.token().to_string().as_str(), "true" | "false") => {
+        Expression::Symbol(s) if matches!(s.token().to_string().trim(), "true" | "false") => {
             Some("boolean".into())
         }
+        Expression::TypeAssertion { type_assertion, .. } => {
+            let raw = type_assertion.cast_to().to_string();
+            let clean = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+            let trimmed = clean.trim();
+            if trimmed.is_empty() || matches!(trimmed, "any" | "unknown") {
+                None
+            } else {
+                Some(trimmed.to_owned())
+            }
+        }
         Expression::UnaryOperator {
-            ref unop,
-            expression: ref inner,
-        } if unop.to_string().trim() == "-" && matches!(**inner, Expression::Number(_)) => {
-            Some("number".into())
+            unop,
+            expression: inner,
+        } => match unop {
+            UnOp::Minus(_) => (infer_type_expr(
+                inner,
+                project_classes,
+                local_type_aliases,
+                project_enums,
+                depth + 1,
+            )
+            .as_deref()
+                == Some("number"))
+            .then(|| "number".into()),
+            UnOp::Not(_) => Some("boolean".into()),
+            UnOp::Hash(_) => {
+                let inner_unwrapped = match inner.as_ref() {
+                    Expression::Parentheses { expression, .. } => expression.as_ref(),
+                    other => other,
+                };
+                if matches!(
+                    inner_unwrapped,
+                    Expression::String(_)
+                        | Expression::InterpolatedString(_)
+                        | Expression::TableConstructor(_)
+                ) {
+                    Some("number".into())
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        },
+        Expression::BinaryOperator { lhs, binop, rhs } => match binop {
+            BinOp::Plus(_)
+            | BinOp::Minus(_)
+            | BinOp::Star(_)
+            | BinOp::Slash(_)
+            | BinOp::DoubleSlash(_)
+            | BinOp::Percent(_)
+            | BinOp::Caret(_) => {
+                let l = infer_type_expr(
+                    lhs,
+                    project_classes,
+                    local_type_aliases,
+                    project_enums,
+                    depth + 1,
+                )?;
+                let r = infer_type_expr(
+                    rhs,
+                    project_classes,
+                    local_type_aliases,
+                    project_enums,
+                    depth + 1,
+                )?;
+                (l == "number" && r == "number").then(|| "number".into())
+            }
+            BinOp::TwoDots(_) => {
+                let l = infer_type_expr(
+                    lhs,
+                    project_classes,
+                    local_type_aliases,
+                    project_enums,
+                    depth + 1,
+                )?;
+                let r = infer_type_expr(
+                    rhs,
+                    project_classes,
+                    local_type_aliases,
+                    project_enums,
+                    depth + 1,
+                )?;
+                (matches!(l.as_str(), "string" | "number")
+                    && matches!(r.as_str(), "string" | "number"))
+                .then(|| "string".into())
+            }
+            BinOp::TwoEqual(_) | BinOp::TildeEqual(_) => Some("boolean".into()),
+            BinOp::LessThan(_)
+            | BinOp::LessThanEqual(_)
+            | BinOp::GreaterThan(_)
+            | BinOp::GreaterThanEqual(_) => {
+                let l = infer_type_expr(
+                    lhs,
+                    project_classes,
+                    local_type_aliases,
+                    project_enums,
+                    depth + 1,
+                )?;
+                let r = infer_type_expr(
+                    rhs,
+                    project_classes,
+                    local_type_aliases,
+                    project_enums,
+                    depth + 1,
+                )?;
+                ((l == "number" && r == "number") || (l == "string" && r == "string"))
+                    .then(|| "boolean".into())
+            }
+            BinOp::And(_) | BinOp::Or(_) => {
+                let l = infer_type_expr(
+                    lhs,
+                    project_classes,
+                    local_type_aliases,
+                    project_enums,
+                    depth + 1,
+                )?;
+                let r = infer_type_expr(
+                    rhs,
+                    project_classes,
+                    local_type_aliases,
+                    project_enums,
+                    depth + 1,
+                )?;
+                (l == r && !l.ends_with('?')).then_some(l)
+            }
+            _ => None,
+        },
+        Expression::IfExpression(if_expr) => {
+            let first = infer_type_expr(
+                if_expr.if_expression(),
+                project_classes,
+                local_type_aliases,
+                project_enums,
+                depth + 1,
+            )?;
+            if let Some(else_ifs) = if_expr.else_if_expressions() {
+                for branch in else_ifs {
+                    let branch_ty = infer_type_expr(
+                        branch.expression(),
+                        project_classes,
+                        local_type_aliases,
+                        project_enums,
+                        depth + 1,
+                    )?;
+                    if branch_ty != first {
+                        return None;
+                    }
+                }
+            }
+            let else_ty = infer_type_expr(
+                if_expr.else_expression(),
+                project_classes,
+                local_type_aliases,
+                project_enums,
+                depth + 1,
+            )?;
+            (else_ty == first).then_some(first)
+        }
+        Expression::TableConstructor(table) => {
+            let fields: Vec<&Field> = table.fields().iter().collect();
+            if fields.is_empty() {
+                return None;
+            }
+            if fields.iter().all(|f| matches!(f, Field::NoKey(_))) {
+                let mut elem_ty: Option<String> = None;
+                for field in &fields {
+                    let Field::NoKey(item) = field else {
+                        return None;
+                    };
+                    let t = infer_type_expr(
+                        item,
+                        project_classes,
+                        local_type_aliases,
+                        project_enums,
+                        depth + 1,
+                    )?;
+                    match &elem_ty {
+                        None => elem_ty = Some(t),
+                        Some(prev) if prev == &t => {}
+                        Some(_) => return None,
+                    }
+                }
+                return elem_ty.map(|t| format!("{{{t}}}"));
+            }
+            fn identifier_entry(field: &Field) -> Option<(String, &Expression)> {
+                match field {
+                    Field::NameKey { key, value, .. } => {
+                        let k = key.token().to_string().trim().to_owned();
+                        crate::config::valid_identifier(&k).then_some((k, value.as_ref()))
+                    }
+                    Field::ExpressionKey { key, value, .. } => {
+                        let Expression::String(tok) = key.as_ref() else {
+                            return None;
+                        };
+                        let raw = tok.token().to_string();
+                        let unquoted = raw
+                            .strip_prefix('"')
+                            .and_then(|s| s.strip_suffix('"'))
+                            .or_else(|| {
+                                raw.strip_prefix('\'').and_then(|s| s.strip_suffix('\''))
+                            })?;
+                        crate::config::valid_identifier(unquoted)
+                            .then(|| (unquoted.to_owned(), value.as_ref()))
+                    }
+                    _ => None,
+                }
+            }
+            if fields.iter().all(|f| identifier_entry(f).is_some()) {
+                let mut entries: Vec<(String, String)> = Vec::with_capacity(fields.len());
+                for field in &fields {
+                    let (k, value) = identifier_entry(field)?;
+                    if entries.iter().any(|(existing, _)| existing == &k) {
+                        return None;
+                    }
+                    let v = infer_type_expr(
+                        value,
+                        project_classes,
+                        local_type_aliases,
+                        project_enums,
+                        depth + 1,
+                    )?;
+                    entries.push((k, v));
+                }
+                entries.sort_by(|a, b| a.0.cmp(&b.0));
+                let inner = entries
+                    .into_iter()
+                    .map(|(k, v)| format!("{k}: {v}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Some(format!("{{ {inner} }}"));
+            }
+            if fields
+                .iter()
+                .all(|f| matches!(f, Field::ExpressionKey { .. }))
+            {
+                let mut key_ty: Option<String> = None;
+                let mut val_ty: Option<String> = None;
+                for field in &fields {
+                    let Field::ExpressionKey { key, value, .. } = field else {
+                        return None;
+                    };
+                    let k = infer_type_expr(
+                        key,
+                        project_classes,
+                        local_type_aliases,
+                        project_enums,
+                        depth + 1,
+                    )?;
+                    let v = infer_type_expr(
+                        value,
+                        project_classes,
+                        local_type_aliases,
+                        project_enums,
+                        depth + 1,
+                    )?;
+                    match &key_ty {
+                        None => key_ty = Some(k),
+                        Some(prev) if prev == &k => {}
+                        Some(_) => return None,
+                    }
+                    match &val_ty {
+                        None => val_ty = Some(v),
+                        Some(prev) if prev == &v => {}
+                        Some(_) => return None,
+                    }
+                }
+                let k = key_ty?;
+                let v = val_ty?;
+                if k == "number" {
+                    return Some(format!("{{{v}}}"));
+                }
+                if !k.starts_with('{') {
+                    return Some(format!("{{ [{k}]: {v} }}"));
+                }
+                return None;
+            }
+            None
         }
         Expression::Var(Var::Expression(v)) => {
             let suffixes: Vec<_> = v.suffixes().collect();
             if let [dot] = suffixes.as_slice() {
                 let (root, prop) = dot_name(v.prefix(), dot)?;
                 match (root.as_str(), prop.as_str()) {
-                    ("Vector3" | "Vector2", "zero" | "one") | ("CFrame", "identity") => Some(root),
+                    ("Vector3", "zero" | "one" | "xAxis" | "yAxis" | "zAxis")
+                    | ("Vector2", "zero" | "one" | "xAxis" | "yAxis")
+                    | ("CFrame", "identity") => Some(root),
+                    ("math", "huge" | "pi") => Some("number".into()),
+                    _ if project_enums.iter().any(|(enum_name, variants)| {
+                        enum_name == &root && variants.contains(&prop)
+                    }) =>
+                    {
+                        if local_type_aliases.contains(&root) {
+                            Some(format!("{root}.{root}"))
+                        } else {
+                            Some(root)
+                        }
+                    }
                     _ => None,
                 }
             } else {
@@ -462,8 +782,18 @@ pub(crate) fn infer_type(
             if let [dot, Suffix::Call(Call::AnonymousCall(args))] = suffixes.as_slice() {
                 let (root, method) = dot_name(call.prefix(), dot)?;
                 match (root.as_str(), method.as_str()) {
-                    ("Vector3" | "Vector2" | "CFrame" | "UDim2", "new")
-                    | ("Color3", "new" | "fromRGB") => Some(root),
+                    ("Vector3", "new" | "fromNormalId" | "fromAxis")
+                    | ("Vector2" | "UDim" | "NumberRange" | "Rect" | "Region3" | "Ray", "new")
+                    | ("RaycastParams" | "OverlapParams" | "TweenInfo" | "Random", "new")
+                    | ("NumberSequence" | "ColorSequence", "new")
+                    | (
+                        "CFrame",
+                        "new" | "Angles" | "fromEulerAnglesXYZ" | "fromEulerAnglesYXZ"
+                        | "fromAxisAngle" | "fromMatrix" | "lookAt" | "lookAlong",
+                    )
+                    | ("UDim2", "new" | "fromScale" | "fromOffset")
+                    | ("Color3", "new" | "fromRGB" | "fromHSV" | "fromHex")
+                    | ("BrickColor", "new" | "palette" | "random") => Some(root),
                     (class, "new") if project_classes.contains(&class) => {
                         if local_type_aliases.contains(&root) {
                             Some(format!("{root}.{root}"))
@@ -475,7 +805,7 @@ pub(crate) fn infer_type(
                         let FunctionArgs::Parentheses { arguments, .. } = args.as_ref() else {
                             return None;
                         };
-                        if arguments.len() != 1 {
+                        if !(1..=2).contains(&arguments.len()) {
                             return None;
                         }
                         let Expression::String(token) = arguments.iter().next()? else {
@@ -490,6 +820,46 @@ pub(crate) fn infer_type(
                             })?;
                         instance_class_exists(class).then(|| class.to_owned())
                     }
+                    ("table", "create") => {
+                        let FunctionArgs::Parentheses { arguments, .. } = args.as_ref() else {
+                            return None;
+                        };
+                        if arguments.len() != 2 {
+                            return None;
+                        }
+                        let mut iter = arguments.iter();
+                        let _count = iter.next()?;
+                        let fill = iter.next()?;
+                        let elem = infer_type_expr(
+                            fill,
+                            project_classes,
+                            local_type_aliases,
+                            project_enums,
+                            depth + 1,
+                        )?;
+                        Some(format!("{{{elem}}}"))
+                    }
+                    (
+                        "math",
+                        "abs" | "acos" | "asin" | "atan" | "atan2" | "ceil" | "clamp" | "cos"
+                        | "cosh" | "deg" | "exp" | "floor" | "fmod" | "ldexp" | "log" | "log10"
+                        | "max" | "min" | "noise" | "pow" | "rad" | "random" | "round" | "sign"
+                        | "sin" | "sinh" | "sqrt" | "tan" | "tanh",
+                    ) => Some("number".into()),
+                    (
+                        "string",
+                        "char" | "format" | "lower" | "rep" | "reverse" | "sub" | "upper",
+                    ) => Some("string".into()),
+                    ("string", "len") => Some("number".into()),
+                    _ => None,
+                }
+            } else if let [Suffix::Call(Call::AnonymousCall(args))] = suffixes.as_slice()
+                && let full_moon::ast::Prefix::Name(tok) = call.prefix()
+                && matches!(args.as_ref(), FunctionArgs::Parentheses { arguments, .. } if !arguments.is_empty())
+            {
+                match tok.token().to_string().trim() {
+                    "tostring" => Some("string".into()),
+                    "tonumber" => Some("number?".into()),
                     _ => None,
                 }
             } else {
@@ -1814,14 +2184,24 @@ pub fn compile_project(
     }
     let mut project_classes: Vec<&str> = imports.iter().map(|import| import.name).collect();
     project_classes.push(name);
+    let project_enums = runtime.as_ref().map_or(&[][..], |rt| rt.enums);
     let local_type_aliases = file_type_aliases(&class, source);
     let mut types = Vec::new();
     for (field, decl) in schema.fields.iter().zip(&class.fields) {
-        let ty = field.type_name.clone().or_else(|| {
-            decl.initializer
-                .as_deref()
-                .and_then(|value| infer_type(value, &project_classes, &local_type_aliases))
-        });
+        let ty = field
+            .type_name
+            .clone()
+            .or_else(|| field.inferred_type.clone())
+            .or_else(|| {
+                decl.initializer.as_deref().and_then(|value| {
+                    infer_type_with_enums(
+                        value,
+                        &project_classes,
+                        &local_type_aliases,
+                        project_enums,
+                    )
+                })
+            });
         let ty = ty.or_else(|| {
             schema
                 .owned_fields
@@ -4737,5 +5117,63 @@ mod tests {
                 .contains("local RunService = game:GetService(\"RunService\");")
         );
         assert!(full_moon::parse(&out).is_ok());
+    }
+    #[test]
+    fn infer_type_with_enums_handles_tables_enums_and_conservative_limits() {
+        let classes = ["Enemy"];
+        let aliases = ["Score".to_owned()];
+        let enums = [("Mode".to_owned(), vec!["Idle".to_owned(), "Run".to_owned()])];
+
+        let check = |expr: &str| infer_type_with_enums(expr, &classes, &aliases, &enums);
+        assert_eq!(check("{ 1, 2, 3 }").as_deref(), Some("{number}"));
+        assert_eq!(check("{ { 1 }, { 2 } }").as_deref(), Some("{{number}}"));
+        assert_eq!(
+            check("{ b = 2, a = 1 }").as_deref(),
+            Some("{ a: number, b: number }")
+        );
+        assert_eq!(
+            check("{ [\"y\"] = \"b\", [\"x\"] = \"a\" }").as_deref(),
+            Some("{ x: string, y: string }")
+        );
+        assert_eq!(
+            check("{ [\"x-y\"] = 1, [\"a b\"] = 2 }").as_deref(),
+            Some("{ [string]: number }")
+        );
+        assert_eq!(check("{ [1] = \"ok\" }").as_deref(), Some("{string}"));
+        assert_eq!(
+            check("{ pos = { x = 0, y = 1 }, tags = { \"a\" } }").as_deref(),
+            Some("{ pos: { x: number, y: number }, tags: {string} }")
+        );
+        assert_eq!(check("Mode.Idle").as_deref(), Some("Mode"));
+        assert_eq!(check("Mode.Missing"), None);
+        assert_eq!(check("1 + 2 * 3").as_deref(), Some("number"));
+        assert_eq!(check("\"a\" .. \"b\"").as_deref(), Some("string"));
+        assert_eq!(check("1 < 2").as_deref(), Some("boolean"));
+        assert_eq!(check("not flag").as_deref(), Some("boolean"));
+        assert_eq!(check("#\"hello\"").as_deref(), Some("number"));
+        assert_eq!(check("#{ 1, 2 }").as_deref(), Some("number"));
+        assert_eq!(check("#items"), None);
+        assert_eq!(check("if ready then 1 else 2").as_deref(), Some("number"));
+        assert_eq!(
+            check("table.create(4, false)").as_deref(),
+            Some("{boolean}")
+        );
+        assert_eq!(check("math.clamp(x, 0, 1)").as_deref(), Some("number"));
+        assert_eq!(check("tostring(42)").as_deref(), Some("string"));
+        assert_eq!(check("tonumber(\"42\")").as_deref(), Some("number?"));
+
+        // Conservative boundaries: never guess on empty, nil, mixed, frozen, or >8 depth.
+        for ambiguous in [
+            "{}",
+            "nil",
+            "{ 1, \"a\" }",
+            "{ a = 1, 2 }",
+            "{ [\"x\"] = 1, [\"x\"] = 2 }",
+            "table.freeze({ a = 1 })",
+            "if ready then 1 else \"no\"",
+            "{{{{{{{{{ 1 }}}}}}}}}",
+        ] {
+            assert_eq!(check(ambiguous), None, "expected None for {ambiguous}");
+        }
     }
 }

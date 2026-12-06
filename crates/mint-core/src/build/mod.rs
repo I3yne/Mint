@@ -28,7 +28,7 @@ mod replication_ir;
 mod session;
 mod validate;
 
-pub use session::{Check, DeclHint, Session, Source};
+pub use session::{Check, DeclHint, DeclHintKind, Session, Source};
 
 use crate::{
     config::Config,

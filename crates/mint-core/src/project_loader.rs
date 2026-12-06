@@ -313,11 +313,15 @@ fn local_class_semantic_errors(
             if partial && decl.initializer.is_some() {
                 continue;
             }
-            let ty = field.type_name.clone().or_else(|| {
-                decl.initializer
-                    .as_deref()
-                    .and_then(|value| crate::codegen::infer_type(value, all_class_names, &aliases))
-            });
+            let ty = field
+                .type_name
+                .clone()
+                .or_else(|| field.inferred_type.clone())
+                .or_else(|| {
+                    decl.initializer.as_deref().and_then(|value| {
+                        crate::codegen::infer_type(value, all_class_names, &aliases)
+                    })
+                });
             if ty.is_none() {
                 out.push(Diagnostic::error(
                     "MINT0401",
@@ -375,6 +379,7 @@ fn local_class_semantic_errors(
         let ty = field
             .type_name
             .clone()
+            .or_else(|| field.inferred_type.clone())
             .or_else(|| {
                 decl.initializer
                     .as_deref()
@@ -434,6 +439,25 @@ pub fn index_project(
     let mut index = ProjectIndex::default();
     let mut parsed = Vec::new();
     let mut errors = Diagnostics::default();
+    let pre_enums: Vec<(Side, String, Vec<String>)> = inputs
+        .iter()
+        .filter_map(|(path, source)| {
+            let (header, _) =
+                crate::parser::parse_header_recovering(path, source, default_side, plugins).ok()?;
+            if header.kind != crate::parser::FileKind::Enum {
+                return None;
+            }
+            let (data, _) = crate::data_file::parse_recovering(path, source).ok()?;
+            if data.kind != crate::data_file::DataKind::Enum || data.name.is_empty() {
+                return None;
+            }
+            Some((
+                header.schema.side,
+                data.name,
+                data.members.into_iter().map(|m| m.name).collect(),
+            ))
+        })
+        .collect();
     // Positions in `inputs` of the files that parsed and were indexed.
     let mut loaded = Vec::new();
     // Names declared by files that did not load.
@@ -443,9 +467,69 @@ pub fn index_project(
             let (header, mut file_errors) =
                 crate::parser::parse_header_recovering(path, source, default_side, plugins)?;
             let mut class = if header.kind == crate::parser::FileKind::Class {
-                let (parsed_class, class_errors) =
+                let (mut parsed_class, class_errors) =
                     skeleton::parse_class_recovering(path, source, default_side, plugins)?;
                 file_errors = class_errors;
+                if !pre_enums.is_empty() {
+                    let visible_enums: Vec<(String, Vec<String>)> = pre_enums
+                        .iter()
+                        .filter(|(eside, _, _)| parsed_class.header.schema.side.sees(eside))
+                        .map(|(_, ename, members)| (ename.clone(), members.clone()))
+                        .collect();
+                    if !visible_enums.is_empty() {
+                        let aliases = crate::codegen::file_type_aliases(&parsed_class, source);
+                        let mut reactive_updates: Vec<(String, String)> = Vec::new();
+                        for (field, decl) in parsed_class
+                            .header
+                            .schema
+                            .fields
+                            .iter_mut()
+                            .zip(&parsed_class.fields)
+                        {
+                            if field.type_name.is_none()
+                                && field.inferred_type.is_none()
+                                && let Some(init) = decl.initializer.as_deref()
+                                && let Some(ty) = crate::codegen::infer_type_with_enums(
+                                    init,
+                                    &[],
+                                    &aliases,
+                                    &visible_enums,
+                                )
+                            {
+                                if field.reactive {
+                                    let sig_name = format!(
+                                        "{}{}Changed",
+                                        field
+                                            .name
+                                            .chars()
+                                            .next()
+                                            .map(|c| c.to_ascii_uppercase())
+                                            .unwrap_or_default(),
+                                        &field.name
+                                            [field.name.chars().next().map_or(0, char::len_utf8)..]
+                                    );
+                                    reactive_updates.push((sig_name, ty.clone()));
+                                }
+                                field.inferred_type = Some(ty);
+                            }
+                        }
+                        for (sig_name, ty) in reactive_updates {
+                            if let Some(sig) = parsed_class
+                                .header
+                                .schema
+                                .signals
+                                .iter_mut()
+                                .find(|s| s.name == sig_name)
+                            {
+                                for param in &mut sig.params {
+                                    if param.type_name.is_none() {
+                                        param.type_name = Some(ty.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 parsed_class
             } else if header.kind == crate::parser::FileKind::Interface {
                 let (interface, iface_errors) =

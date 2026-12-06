@@ -695,10 +695,9 @@ pub(super) fn emit_basic_with_types(
             .or_else(|| field.type_name.clone())
             .or_else(|| field.inferred_type.clone())
             .or_else(|| {
-                declaration
-                    .initializer
-                    .as_deref()
-                    .and_then(|value| infer_type(value, &project_classes, &aliases))
+                declaration.initializer.as_deref().and_then(|value| {
+                    crate::codegen::infer_type_with_enums(value, &project_classes, &aliases, enums)
+                })
             })
             .unwrap_or_else(|| "any".to_owned());
         public.push(format!("{}: {ty}", field.name));

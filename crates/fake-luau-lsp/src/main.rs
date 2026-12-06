@@ -568,7 +568,7 @@ fn main() {
                     "inlayHintProvider": true,
                 }}));
             }
-            Some("initialized") => send(&json!({
+            Some("initialized" | "workspace/didChangeConfiguration") => send(&json!({
                 "jsonrpc": "2.0",
                 "id": "configuration",
                 "method": "workspace/configuration",

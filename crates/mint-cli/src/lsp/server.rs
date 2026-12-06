@@ -69,8 +69,8 @@ pub struct Options {
     pub luau_diagnostics: LuauDiagnostics,
     /// Ask a second luau-lsp for completion inside function bodies (D153).
     pub body_completion: bool,
-    /// Answer inlay hint requests with Mint declaration hints and luau-lsp body hints (D213).
-    pub inlay_hints: bool,
+    /// Answer inlay hint requests with Mint declaration hints and luau-lsp body hints.
+    pub inlay_hints: super::hints::HintSettings,
     /// The Rojo program, for `rojo sourcemap`.
     pub rojo: String,
     /// Where to write the trace (`trace.rs`): a file path, or `stderr`.
@@ -86,7 +86,7 @@ impl Default for Options {
             luau: true,
             luau_diagnostics: LuauDiagnostics::OnSave,
             body_completion: true,
-            inlay_hints: true,
+            inlay_hints: super::hints::HintSettings::default(),
             rojo: "rojo".to_owned(),
             trace: None,
         }
@@ -141,8 +141,8 @@ impl Options {
         if let Some(body) = value.get("bodyCompletion").and_then(Value::as_bool) {
             options.body_completion = body;
         }
-        if let Some(hints) = value.get("inlayHints").and_then(Value::as_bool) {
-            options.inlay_hints = hints;
+        if let Some(hints) = value.get("inlayHints") {
+            options.inlay_hints = super::hints::HintSettings::from_init_value(hints);
         }
         if let Some(rojo) = value.get("rojo").and_then(Value::as_str)
             && !rojo.is_empty()
@@ -294,7 +294,7 @@ pub(super) struct Project {
     panic: bool,
     pub(super) pending: Vec<(PathBuf, Option<String>)>,
     /// Mint's diagnostics by file, as last computed.
-    mint: BTreeMap<PathBuf, Vec<Value>>,
+    pub(super) mint: BTreeMap<PathBuf, Vec<Value>>,
     /// The lints that wait for a save (D137), by file, from the last check of
     /// saved text. They stay on files that have not been edited since.
     saved_lints: BTreeMap<PathBuf, Vec<Value>>,
@@ -905,7 +905,7 @@ impl Server {
             // Answered by luau-lsp alone: not announced without it.
             capabilities["signatureHelpProvider"] = json!({"triggerCharacters": ["(", ","]});
         }
-        if self.options.luau && self.options.inlay_hints {
+        if self.options.luau && self.options.inlay_hints.enabled {
             // luau-lsp's hints, placed in the `.mint` file (`hints.rs`).
             capabilities["inlayHintProvider"] = json!(true);
         }
@@ -1018,8 +1018,9 @@ impl Server {
                 }
             }
             "$/cancelRequest" => self.cancel_request(params),
-            // `$/setTrace`, `workspace/didChangeConfiguration` and anything
-            // newer than this server: a notification is never answered.
+            "workspace/didChangeConfiguration" => self.did_change_configuration(params),
+            // `$/setTrace` and anything newer than this server: a notification
+            // is never answered.
             _ => {}
         }
     }

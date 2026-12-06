@@ -674,8 +674,16 @@ impl Proxy {
         }
     }
 
-    fn notify(&self, method: &str, params: Value) {
+    pub(super) fn notify(&self, method: &str, params: Value) {
         self.write(&rpc::notification(method, params));
+    }
+
+    pub(super) fn mapped_diagnostics(&self, output: &Path) -> Option<&[Value]> {
+        let doc = self.open.get(output)?;
+        if !doc.answered {
+            return None;
+        }
+        doc.mapped.as_ref().map(|(_, list, _)| list.as_slice())
     }
 
     /// Start the process and send `initialize`. `Err` is a message for the user.
@@ -1477,8 +1485,8 @@ impl Server {
                     .and_then(|project| project.luau.target.as_ref())
                     .map_or(Value::Null, |target| target.sync.settings.clone());
                 // Every kind of hint is off in luau-lsp until it is asked for.
-                if self.options.inlay_hints && settings.is_object() {
-                    settings["inlayHints"] = super::hints::settings();
+                if self.options.inlay_hints.enabled && settings.is_object() {
+                    settings["inlayHints"] = self.options.inlay_hints.luau_json();
                 }
                 let items = params["items"].as_array().map_or(1, Vec::len);
                 Value::Array(
