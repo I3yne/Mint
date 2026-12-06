@@ -192,6 +192,88 @@ pub(super) fn last_type_cast_rhs(text: &str) -> Option<&str> {
     Some(rhs)
 }
 
+/// Human-readable reason why [`probe`] returned `None` at `request`, used by
+/// `mint lsp` trace logging when diagnosing missing completions.
+pub fn skip_reason(request: &Request<'_>) -> &'static str {
+    if request.text.contains(MARKER) {
+        return "contains_marker";
+    }
+    let lines: Vec<&str> = request.text.split('\n').collect();
+    let Some(index) = request.line.checked_sub(1) else {
+        return "invalid_line";
+    };
+    let Some(raw) = lines.get(index) else {
+        return "line_out_of_bounds";
+    };
+    let chars: Vec<char> = raw.chars().collect();
+    let Some(cursor) = request.column.checked_sub(1) else {
+        return "invalid_column";
+    };
+    if cursor > chars.len() {
+        return "column_out_of_bounds";
+    }
+    let prefix: String = chars[..cursor].iter().collect();
+    if prefix.contains("--") {
+        return "in_comment";
+    }
+    if open_quote(&prefix).is_some() {
+        return "in_string";
+    }
+    let typed = chars[..cursor]
+        .iter()
+        .rev()
+        .take_while(|ch| is_word(**ch))
+        .count();
+    let rest = chars[cursor..]
+        .iter()
+        .take_while(|ch| is_word(**ch))
+        .count();
+    let word: String = chars[cursor - typed..cursor + rest].iter().collect();
+    if word.chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
+        return "in_number";
+    }
+    let mut blanked = String::with_capacity(request.text.len());
+    for (number, line) in lines.iter().enumerate() {
+        if number > 0 {
+            blanked.push('\n');
+        }
+        if number != index {
+            blanked.push_str(line);
+        }
+    }
+    let me = summarise(
+        &blanked,
+        request.stem,
+        request.default_side,
+        request.plugins,
+    );
+    match me.kind {
+        FileKind::Enum => return "file_kind=Enum",
+        FileKind::Struct => return "file_kind=Struct",
+        FileKind::Interface => return "file_kind=Interface",
+        FileKind::Class | FileKind::System | FileKind::Component => {}
+    }
+    if me.lines.get(index).is_none_or(|line| line.depth == 0) {
+        return "outside_body(depth=0)";
+    }
+    let before: String = chars[..cursor - typed].iter().collect();
+    let code_before = before.trim();
+    if last_type_cast_rhs(code_before).is_some() {
+        return "type_cast_rhs";
+    }
+    let first = code_before
+        .split(|ch: char| !is_word(ch))
+        .next()
+        .unwrap_or("");
+    if matches!(first, "local" | "const" | "for")
+        && !code_before.contains('=')
+        && !has_word(code_before, "in")
+    {
+        return "declaration_lhs";
+    }
+    "unclosed_or_no_holder"
+}
+
 /// The copies of the buffer to compile for a completion request, or `None`
 /// when the cursor is not at a place in a function body where a name is
 /// used: outside a body, in a comment or a string, in a number, or where a
