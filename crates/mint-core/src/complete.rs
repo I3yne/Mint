@@ -289,7 +289,7 @@ impl Summary<'_> {
                     let shadowed: BTreeSet<String> =
                         data.members.iter().map(|m| m.name.clone()).collect();
                     data.members.iter().any(|member| {
-                        member.type_name.as_deref().is_some_and(&type_mentions)
+                        member.type_name.as_deref().is_some_and(type_mentions)
                             || member
                                 .default
                                 .as_deref()
@@ -302,10 +302,10 @@ impl Summary<'_> {
                 Ok(iface) => {
                     iface.name != target
                         && iface.members.iter().any(|m| {
-                            m.returns.as_deref().is_some_and(&type_mentions)
+                            m.returns.as_deref().is_some_and(type_mentions)
                                 || m.params
                                     .iter()
-                                    .any(|p| p.type_name.as_deref().is_some_and(&type_mentions))
+                                    .any(|p| p.type_name.as_deref().is_some_and(type_mentions))
                         })
                 }
                 Err(_) => true,
@@ -330,29 +330,29 @@ impl Summary<'_> {
                     let in_schema_types = schema
                         .fields
                         .iter()
-                        .any(|f| f.type_name.as_deref().is_some_and(&type_mentions))
+                        .any(|f| f.type_name.as_deref().is_some_and(type_mentions))
                         || schema.methods.iter().any(|m| {
-                            m.returns.as_deref().is_some_and(&type_mentions)
+                            m.returns.as_deref().is_some_and(type_mentions)
                                 || m.params
                                     .iter()
-                                    .any(|p| p.type_name.as_deref().is_some_and(&type_mentions))
+                                    .any(|p| p.type_name.as_deref().is_some_and(type_mentions))
                         })
                         || schema.signals.iter().any(|s| {
                             s.params
                                 .iter()
-                                .any(|p| p.type_name.as_deref().is_some_and(&type_mentions))
+                                .any(|p| p.type_name.as_deref().is_some_and(type_mentions))
                         })
                         || schema.ons.iter().any(|h| {
                             h.params
                                 .iter()
-                                .any(|p| p.type_name.as_deref().is_some_and(&type_mentions))
+                                .any(|p| p.type_name.as_deref().is_some_and(type_mentions))
                         })
                         || schema.requirements.iter().any(|r| {
-                            r.type_name.as_deref().is_some_and(&type_mentions)
-                                || r.returns.as_deref().is_some_and(&type_mentions)
+                            r.type_name.as_deref().is_some_and(type_mentions)
+                                || r.returns.as_deref().is_some_and(type_mentions)
                                 || r.params
                                     .iter()
-                                    .any(|p| p.type_name.as_deref().is_some_and(&type_mentions))
+                                    .any(|p| p.type_name.as_deref().is_some_and(type_mentions))
                         });
                     if in_schema_types {
                         return true;
