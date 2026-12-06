@@ -81,6 +81,8 @@ pub struct HintSettings {
     pub parameter_types: bool,
     pub function_return_types: bool,
     pub type_hint_max_length: Option<usize>,
+    patched: bool,
+    had_custom_max_length: bool,
 }
 
 impl Default for HintSettings {
@@ -93,6 +95,8 @@ impl Default for HintSettings {
             parameter_types: true,
             function_return_types: true,
             type_hint_max_length: None,
+            patched: false,
+            had_custom_max_length: false,
         }
     }
 }
@@ -100,8 +104,12 @@ impl Default for HintSettings {
 impl HintSettings {
     pub(super) fn from_init_value(value: &Value) -> Self {
         let mut settings = Self::default();
-        let _ = settings.apply_patch(value);
+        let _ = settings.apply_patch_inner(value, false);
         settings
+    }
+
+    pub(super) fn was_patched(&self) -> bool {
+        self.patched
     }
 
     pub(super) fn effective_field_types(&self) -> bool {
@@ -111,7 +119,19 @@ impl HintSettings {
     /// Apply a boolean or object patch. Returns `true` if any recognized key
     /// was present and changed `self`.
     pub(super) fn apply_patch(&mut self, value: &Value) -> bool {
-        let before = self.clone();
+        self.apply_patch_inner(value, true)
+    }
+
+    fn apply_patch_inner(&mut self, value: &Value, mark_patched: bool) -> bool {
+        let before = (
+            self.enabled,
+            self.variable_types,
+            self.field_types,
+            self.parameter_names,
+            self.parameter_types,
+            self.function_return_types,
+            self.type_hint_max_length,
+        );
         match value {
             Value::Bool(b) => {
                 self.enabled = *b;
@@ -142,23 +162,47 @@ impl HintSettings {
                 if let Some(b) = map.get("functionReturnTypes").and_then(Value::as_bool) {
                     self.function_return_types = b;
                 }
-                if let Some(len) = map
-                    .get("typeHintMaxLength")
-                    .and_then(Value::as_u64)
-                    .and_then(|n| usize::try_from(n).ok())
-                {
-                    self.type_hint_max_length = Some(len);
+                if let Some(v) = map.get("typeHintMaxLength") {
+                    if v.is_null() {
+                        self.type_hint_max_length = None;
+                    } else if let Some(len) = v.as_u64().and_then(|n| usize::try_from(n).ok()) {
+                        self.type_hint_max_length = Some(len);
+                        self.had_custom_max_length = true;
+                    }
                 }
             }
             _ => return false,
         }
-        *self != before
+        let after = (
+            self.enabled,
+            self.variable_types,
+            self.field_types,
+            self.parameter_names,
+            self.parameter_types,
+            self.function_return_types,
+            self.type_hint_max_length,
+        );
+        let changed = after != before;
+        if changed && mark_patched {
+            self.patched = true;
+        }
+        changed
     }
 
     /// What luau-lsp is told about hints (`workspace/configuration`). Every
     /// kind is off in luau-lsp unless it is asked for. `makeInsertable` adds a
     /// text edit that writes the type into the generated file.
     pub(super) fn luau_json(&self) -> Value {
+        if !self.enabled {
+            return json!({
+                "parameterNames": "none",
+                "variableTypes": false,
+                "parameterTypes": false,
+                "functionReturnTypes": false,
+                "hideHintsForErrorTypes": true,
+                "makeInsertable": false,
+            });
+        }
         let mut obj = json!({
             "parameterNames": self.parameter_names.as_luau_str(),
             "variableTypes": self.variable_types,
@@ -169,6 +213,8 @@ impl HintSettings {
         });
         if let Some(max_len) = self.type_hint_max_length {
             obj["typeHintMaxLength"] = json!(max_len);
+        } else if self.had_custom_max_length {
+            obj["typeHintMaxLength"] = json!(50);
         }
         obj
     }
@@ -621,14 +667,17 @@ impl Server {
         if !self.options.inlay_hints.apply_patch(patch) {
             return;
         }
-        for project in self.projects.values() {
+        let mut waiting_on_luau = false;
+        for project in self.projects.values_mut() {
             if project.luau.is_ready() {
+                project.luau.config_pending = Some(std::time::Instant::now());
                 project
                     .luau
                     .notify("workspace/didChangeConfiguration", json!({"settings": {}}));
+                waiting_on_luau = true;
             }
         }
-        if self.hint_refresh {
+        if !waiting_on_luau && self.hint_refresh {
             trace!(
                 "inlay hints: settings changed; asking editor to refresh (workspace/inlayHint/refresh)"
             );
@@ -646,10 +695,12 @@ impl Server {
             return Some(rpc::response(id, Value::Null));
         }
         if !self.options.inlay_hints.enabled {
-            // If disabled initially via initializationOptions, return null;
-            // if toggled off dynamically via didChangeConfiguration, `[]` or `null`
-            // both clear hints in LSP 3.17 (`InlayHint[] | null`).
-            return Some(rpc::response(id, Value::Null));
+            let empty_or_null = if self.options.inlay_hints.was_patched() {
+                json!([])
+            } else {
+                Value::Null
+            };
+            return Some(rpc::response(id, empty_or_null));
         }
         let nothing = Some(rpc::response(id, json!([])));
         let Some(uri) = params["textDocument"]["uri"].as_str() else {

@@ -2775,4 +2775,22 @@ The ten steps of `mint packages sync`:
 
 **How to verify.** `crates/mint-cli/tests/round15b_red.rs::r15b_step4_*`, `crates/mint-cli/tests/round15b_real.rs::r15b_step4_*`, and `crates/mint-cli/tests/lsp_navigation.rs`.
 
+## D217: Comprehensive inlay hints — conservative AST table/enum/expression inference, `has`/`var` constructor parameter names, `on` handler parameter types, error-line suppression, and switchable `HintSettings` (Round 15C)
+
+**Question.** Owner verification of Round 15 + 15B (`7bfc34f`) confirmed all prior Zed checks passed, leaving one gap: inlay hints were missing on array and dictionary declarations (`var nums = {1, 2, 3}`, `var cfg = {a = 1}`, top-level `local`/`const` unsealed tables) and across several Mint-specific constructs (`has` owned fields, cross-file `Enum.Variant` fields, untyped `on` handler parameters, `<Class>.new(...)` arguments in field initializers, and `{ ... }` / `""` call arguments in bodies), and lacked per-kind switches (`docs/ROUND15C_HINTS.md`).
+
+**Choices and reasons.**
+1. **Conservative `infer_type_with_enums` (`codegen.rs`, `project_loader.rs`).**
+   - Extended syntactic AST inference (`depth <= 8`) to cover homogeneous non-empty arrays (`{T}`), sorted-key records (`{ a: T1, b: T2 }` for `NameKey` and identifier-valid string `ExpressionKey`, matching `luau-lsp 1.70.1`), homogeneous dynamic/non-identifier maps (`{ [K]: V }`, `{V}` when `K == "number"`), nested tables, validated project `Enum.Variant` (pre-scanned in `project_loader::index_project` so field types and reactive `<Field>Changed` signals see cross-file enums regardless of file order), 2-arg `Instance.new`, Roblox constructors/constants, arithmetic/concat/comparison/`not`/`#`/`if-then-else`, and `table.create`/`math.*`/`string.*`/`tostring`/`tonumber`.
+   - Kept strict soundness boundaries: empty `{}`, `nil`, mixed arrays, mixed array+record tables, `table.freeze({...})`, unknown calls, and untyped `func` default parameters (`__mint_arg_0: any?`) never guess a type.
+2. **Typed `DeclHintKind` (`build/mod.rs`, `build/session.rs`) without altering `.mintmap` declaration-line rules (`D157`).**
+   - `compute_decl_hints` emits `FieldType` on unannotated `var` and `has` fields (matched by field name on `schema.fields`, skipping `_`), `VariableType` on top-level `local`/`const` table constructors (deduplicated against real `luau-lsp` so `luau-lsp`'s exact `{| ... |}` wins when present), `ParameterName { literal_arg }` on `<VisibleClass>.new(...)` in `var`/`has` initializers, `ParameterType` on untyped `on` handler parameters across own/inherited/component/`requires var` signals, reactive `<Field>Changed`, `RunService` events, `System.<Signal>`, `<field_or_has>.<Signal>`, and `@bind` `target.<Signal>` / PascalCase `target.<Field>Changed`, plus `FunctionReturnType` (`: ()`) on void `func` declarations.
+3. **`before_argument` direct punctuation mapping, error-line suppression, and FIFO-synchronized `HintSettings` (`lsp/hints.rs`, `lsp/luau.rs`).**
+   - `before_argument` tries `exact(pair, line, column)` on non-closing/non-comma characters before scanning to a word, preserving `{ 7, 8 }`, `{}`, and `""` call-site parameter hints while keeping `)` and mutated `#left` rejected.
+   - `hints_answer` suppresses hints on 0-based lines carrying an active error diagnostic (`severity == 1`) from `project.mint`, `project.luau_findings`, or `project.luau.mapped_diagnostics`.
+   - `HintSettings` supports boolean or object `inlayHints` (`enabled`, `variableTypes`, `fieldTypes`, `parameterNames`, `parameterTypes`, `functionReturnTypes`, `typeHintMaxLength`) in `initializationOptions` and `workspace/didChangeConfiguration`, holding `Proxy::config_pending` until `mint lsp` writes its `workspace/configuration` reply to `luau-lsp` before emitting `workspace/inlayHint/refresh`.
+
+**How to verify.** `crates/mint-core/src/codegen.rs::tests::infer_type_with_enums_handles_tables_enums_and_conservative_limits`, `crates/mint-cli/tests/round15c_red.rs`, and `crates/mint-cli/tests/round15c_real.rs` (`--ignored`).
+
+
 

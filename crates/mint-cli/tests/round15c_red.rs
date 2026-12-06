@@ -733,3 +733,116 @@ end
 
     assert_eq!(client.shutdown(), 0);
 }
+
+#[test]
+fn r15c_bughunt_component_requires_discard_field_and_dynamic_enable_roundtrip() {
+    let bag_src = "\
+className Bag
+signal Emitted(item: string, count: number)
+func _init(capacity: number)
+end
+";
+    let comp_src = "\
+extends Component
+className BagListener
+requires var bag: Bag
+var tracked = {1, 2, 3, 4, 5}
+on bag.Emitted(item, _)
+    local s = item
+end
+";
+    let host_src = "\
+use BagListener
+var _ = 1
+var bag: Bag = Bag.new(4)
+";
+    let (project, fake) = setup_fake_project(
+        "r15c-bughunt",
+        "",
+        &[
+            ("shared/Bag.mint", bag_src),
+            ("shared/BagListener.mint", comp_src),
+            ("shared/Host.mint", host_src),
+        ],
+    );
+    build(&project.0);
+
+    let mut client = start_zed_client(&fake, json!({}));
+    let comp_path = project.path("shared/BagListener.mint");
+    let host_path = project.path("shared/Host.mint");
+    client.open(&comp_path, comp_src);
+    client.open(&host_path, host_src);
+    client.settle();
+
+    let hints = all_hints(&mut client, &comp_path);
+    let host_hints = all_hints(&mut client, &host_path);
+    // 1. `requires var bag: Bag` inside a Component resolves `on bag.Emitted(item, _)`!
+    assert!(
+        hints.contains(&expected_hint(comp_src, 4, "item", true, ": string")),
+        "Component `requires var bag: Bag` must resolve `on bag.Emitted(item, _)`: {hints:#?}"
+    );
+    // 2. Discard `_` field (`var _ = 1`) and discard `on` parameter (`_`) get NO hints!
+    assert!(
+        !host_hints.iter().any(|h| h.0 == 1),
+        "discard field `var _ = 1` must emit no hint: {host_hints:#?}"
+    );
+    assert_eq!(
+        hints.iter().filter(|h| h.0 == 4 && h.3 == 1).count(),
+        1,
+        "discard parameter `_` in `on bag.Emitted(item, _)` must emit no hint: {hints:#?}"
+    );
+
+    // 3. `typeHintMaxLength: 4` -> truncate, then `typeHintMaxLength: null` -> restore default!
+    client.notify(
+        "workspace/didChangeConfiguration",
+        json!({"settings": {"inlayHints": {"typeHintMaxLength": 4}}}),
+    );
+    client.settle();
+    let truncated = all_hints(&mut client, &comp_path);
+    assert!(
+        truncated
+            .iter()
+            .any(|h| h.0 == 3 && h.2.ends_with("... *TRUNCATED*")),
+        "expected truncated hint on `tracked`: {truncated:#?}"
+    );
+
+    client.notify(
+        "workspace/didChangeConfiguration",
+        json!({"settings": {"inlayHints": {"typeHintMaxLength": null}}}),
+    );
+    client.settle();
+    let restored = all_hints(&mut client, &comp_path);
+    assert!(
+        restored.contains(&expected_hint(comp_src, 3, "tracked", true, ": {number}")),
+        "resetting `typeHintMaxLength: null` must restore full label: {restored:#?}"
+    );
+
+    // 4. Dynamic `enabled: false` -> `[]` (clears hints), then `enabled: true` -> restores hints!
+    client.notify(
+        "workspace/didChangeConfiguration",
+        json!({"settings": {"inlayHints": {"enabled": false}}}),
+    );
+    client.settle();
+    let off = client.request(
+        "textDocument/inlayHint",
+        json!({
+            "textDocument": {"uri": support::uri(&comp_path)},
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 20, "character": 0}}
+        }),
+    );
+    assert_eq!(
+        off["result"],
+        json!([]),
+        "dynamic toggle-off must return `[]`: {off}"
+    );
+
+    client.notify(
+        "workspace/didChangeConfiguration",
+        json!({"settings": {"inlayHints": {"enabled": true}}}),
+    );
+    client.settle();
+    let back_on = all_hints(&mut client, &comp_path);
+    assert_eq!(back_on, hints, "dynamic toggle-on must restore exact hints");
+
+    assert_eq!(client.shutdown(), 0);
+}

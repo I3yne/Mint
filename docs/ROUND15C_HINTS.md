@@ -159,3 +159,15 @@ In Step 2, without adding a 10th top-level key (preserving `zed_extension.rs` an
 4. **Error-line suppression & switchable settings:**
    - Suppress inlay hints on any line carrying an active error diagnostic (`severity == 1`).
    - Implement `HintSettings` (`enabled`, `variableTypes`, `fieldTypes`, `parameterNames`, `parameterTypes`, `functionReturnTypes`, `typeHintMaxLength`) in `initializationOptions.inlayHints` and `workspace/didChangeConfiguration` (triggering `luau-lsp` config sync + `workspace/inlayHint/refresh`).
+
+---
+
+## 5. Shipped Implementation & Verification Summary (Steps 2 & 3, `D217`)
+
+- **Important soundness note on untyped `func` default parameters (`codegen.rs:547`):** Unlike `on` handler parameters, an unannotated Mint method parameter with a default (`func F(count = 1)`) compiles in Luau as `__mint_arg_0: any?`, allowing callers to pass any type. Emitting `: number` on `count` would display a type stricter than what the compiler enforces, so Mint intentionally omits parameter type hints on untyped `func` parameters and emits them only on untyped `on` handler parameters and untyped closure parameters (`function(x)` via `luau-lsp`).
+- **Pre-scan enum table in `project_loader::index_project`:** `pre_enums` are scanned across all project inputs before class parsing so cross-file `var mode = Mode.Idle` and `reactive var mode = Mode.Idle` (`ModeChanged(new: Mode, old: Mode)`) resolve deterministically in `mint build`, `mint check`, and `mint lsp` regardless of file ordering.
+- **Declaration & constructor hints without breaking `.mintmap` hover invariants (`D157`):** Single-line `var`/`has` lines keep zero `.mintmap` columns (preserving `hover == null` on rewritten declaration lines), while `compute_decl_hints` emits `DeclHintKind::{FieldType, VariableType, ParameterType, FunctionReturnType, ParameterName { literal_arg }}` directly from parsed AST spans.
+- **Verified test suites & latency:**
+  - `crates/mint-cli/tests/round15c_red.rs` (`7/7` CI tests) + `crates/mint-core/src/codegen.rs` (`infer_type_with_enums_handles_tables_enums_and_conservative_limits`).
+  - `crates/mint-cli/tests/round15c_real.rs` (`3/3` real `luau-lsp 1.70.1` + `rojo 7.7.0` tests, wired into `scripts/check-all.sh`), including warm-vs-cold differential checks across edit/break/recover cycles and built-in examples (`combat`, `arena`, `Input.mint`).
+  - Measured latency with real `luau-lsp 1.70.1`: cold open + settle + `inlayHint` `~2.6–2.8 s`; warm `textDocument/inlayHint` `4.2–4.3 ms` (`11.4–20.9 ms` on 55-line `lsp_hints_real`).

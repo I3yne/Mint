@@ -1,6 +1,6 @@
 ---
 translationOf: guide/editor.md
-sourceHash: 614630dd6d95ccf2
+sourceHash: 76531b1494c66fe3
 reviewed: false
 ---
 
@@ -21,7 +21,7 @@ Mint มี language server คือ `mint lsp` ซึ่งใช้ได้�
 | completion ของ annotation คำสงวน ชื่อ type (`var a: `, พารามิเตอร์/ค่าที่คืน, field ของ `struct`, method ของ `interface`, `type Name = `, `local b: `) และชื่อหลัง `extends`, `use`, `on` และคำทำนองเดียวกัน | Mint |
 | completion ภายในเนื้อหาของฟังก์ชัน: สมาชิก ตัวแปร local และ global | luau-lsp ผ่าน Mint |
 | signature help | luau-lsp ผ่าน Mint |
-| inlay hint: type ของ `var` และ `: ()` ของ `func` บนบรรทัดประกาศ; ตัวแปร local การเรียกใช้ และฟังก์ชันย่อยในเนื้อหา | Mint + luau-lsp |
+| inlay hint: type ของ `var` และ `has` (รวมถึงอาเรย์และดิกชันนารี) อาร์กิวเมนต์ของ `<Class>.new(...)` พารามิเตอร์ของ `on` และ `: ()` ของ `func` บนบรรทัดประกาศ; ตัวแปร local การเรียกใช้ และฟังก์ชันย่อยในเนื้อหา | Mint + luau-lsp |
 | rename, references, การจัดรูปแบบ และ code action | ยังไม่ได้ทำ |
 
 [ข้อมูลอ้างอิงของ language server](../reference/lsp) มีรายละเอียดและตัวเลือก

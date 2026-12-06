@@ -700,6 +700,15 @@ fn find_field_type_on_class(
         {
             return f.type_name.clone().or_else(|| f.inferred_type.clone());
         }
+        if let Some(req) = parsed_cls
+            .header
+            .schema
+            .requirements
+            .iter()
+            .find(|r| r.kind == crate::schema::RequirementKind::Var && r.name == field_name)
+        {
+            return req.type_name.clone();
+        }
         for comp_id in ctx.index.components_from(cid) {
             if let Some(comp_cls) = ctx.parsed.get(comp_id)
                 && let Some(f) = comp_cls
@@ -1217,17 +1226,17 @@ fn compute_decl_hints(
     // 2. Unannotated `var` & `has` field types (`FieldType`) and initializer
     //    `<VisibleClass>.new(...)` call-site parameter names (`ParameterName`).
     const WRAP_PREFIX: &str = "local _ = ";
-    for (idx, field) in class.fields.iter().enumerate() {
+    for field in &class.fields {
         if field.synthetic {
             continue;
         }
-        if field.type_range.is_none() {
+        if field.type_range.is_none() && field.name != "_" {
             let schema_ty = class
                 .header
                 .schema
                 .fields
-                .get(idx)
-                .filter(|sf| sf.name == field.name)
+                .iter()
+                .find(|sf| sf.name == field.name)
                 .and_then(|sf| sf.type_name.clone().or_else(|| sf.inferred_type.clone()));
             let ty = schema_ty.or_else(|| {
                 field.initializer.as_deref().and_then(|expr| {

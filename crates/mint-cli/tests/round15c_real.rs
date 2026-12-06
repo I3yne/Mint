@@ -473,3 +473,109 @@ fn collect_mint_files(dir: &Path) -> Vec<PathBuf> {
     out.sort();
     out
 }
+
+#[test]
+#[ignore = "needs real luau-lsp and rojo"]
+fn r15c_real_bughunt_bind_has_component_requires_and_latency() {
+    let enemy_src = "\
+@server
+className Enemy
+@replicated var hp: number = 100
+";
+    let bag_src = "\
+className Bag
+signal Emitted(item: string, count: number)
+func _init(capacity: number)
+end
+";
+    let comp_src = "\
+extends Component
+className BagWatcher
+requires var bag: Bag
+on bag.Emitted(item, count)
+    local msg = item
+end
+";
+    // `@bind(Enemy)` injects synthetic `target` into `schema.fields[0]` BEFORE `bag`!
+    let view_src = "\
+@client
+@bind(Enemy)
+className EnemyView
+has bag := Bag.new(4)
+on target.HpChanged(newHp, oldHp)
+    local delta = newHp - oldHp
+end
+";
+
+    let (proj, rojo, joined) = real_project(
+        "r15c-real-bughunt",
+        "plugins = replication\ntypeStrict = true\n",
+        &[
+            ("server/Enemy.mint", enemy_src),
+            ("shared/Bag.mint", bag_src),
+            ("shared/BagWatcher.mint", comp_src),
+            ("client/EnemyView.mint", view_src),
+        ],
+    );
+    build(&proj.0);
+
+    let mut client = start_real_client(&rojo, &joined, json!({}));
+    let view_path = proj.path("client/EnemyView.mint");
+    let comp_path = proj.path("shared/BagWatcher.mint");
+
+    let t_cold_start = std::time::Instant::now();
+    client.open(&view_path, view_src);
+    client.open(&comp_path, comp_src);
+    client.settle();
+    let cold_hints = all_hints(&mut client, &view_path);
+    let cold_ms = t_cold_start.elapsed().as_secs_f64() * 1000.0;
+
+    let t_warm_start = std::time::Instant::now();
+    let warm_hints = all_hints(&mut client, &view_path);
+    let warm_ms = t_warm_start.elapsed().as_secs_f64() * 1000.0;
+    println!(
+        "r15c latency: cold(open+settle+inlayHint)={cold_ms:.2}ms, warm(inlayHint)={warm_ms:.2}ms"
+    );
+
+    assert_eq!(cold_hints, warm_hints);
+    // `@bind(Enemy)` with `has bag := Bag.new(4)` must NOT lose `: Bag` due to synthetic `target` field at index 0!
+    assert!(
+        warm_hints.contains(&expected_hint(view_src, 3, "bag", true, ": Bag")),
+        "`@bind` class with `has bag := Bag.new(4)` must emit `: Bag`: {warm_hints:#?}"
+    );
+    assert!(
+        warm_hints.contains(&expected_hint(view_src, 3, "4", false, "capacity:")),
+        "`@bind` class with `has bag := Bag.new(4)` must emit `capacity:`: {warm_hints:#?}"
+    );
+    assert!(
+        warm_hints.contains(&expected_hint(view_src, 4, "newHp", true, ": number")),
+        "`@bind` `on target.HpChanged(newHp, oldHp)` must emit `: number`: {warm_hints:#?}"
+    );
+
+    let comp_hints = all_hints(&mut client, &comp_path);
+    assert!(
+        comp_hints.contains(&expected_hint(comp_src, 3, "item", true, ": string")),
+        "Component `requires var bag: Bag` must emit `: string` on `item`: {comp_hints:#?}"
+    );
+    assert!(
+        comp_hints.contains(&expected_hint(comp_src, 3, "count", true, ": number")),
+        "Component `requires var bag: Bag` must emit `: number` on `count`: {comp_hints:#?}"
+    );
+
+    // Dynamic `enabled: false` -> `true` roundtrip against REAL luau-lsp!
+    client.notify(
+        "workspace/didChangeConfiguration",
+        json!({"settings": {"inlayHints": {"enabled": false}}}),
+    );
+    client.settle();
+    assert_eq!(all_hints(&mut client, &view_path), Vec::new());
+
+    client.notify(
+        "workspace/didChangeConfiguration",
+        json!({"settings": {"inlayHints": {"enabled": true}}}),
+    );
+    client.settle();
+    assert_eq!(all_hints(&mut client, &view_path), warm_hints);
+
+    assert_eq!(client.shutdown(), 0);
+}

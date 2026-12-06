@@ -118,7 +118,7 @@
       "luauLsp": "With `false`, the server reports Mint's own diagnostics only.",
       "luauDiagnostics": "Values: `\"on-save\"` (withhold `luau-lsp` diagnostics on unsaved edits until save), `\"live\"` (show them as you type), or `\"build-only\"` (report them only in `mint check` and `mint build`). An invalid value logs a warning and falls back to `\"on-save\"`.",
       "bodyCompletion": "",
-      "inlayHints": "With `false`, the capability is not announced.",
+      "inlayHints": "Accepts `true`, `false`, or an object (`enabled`, `variableTypes`, `fieldTypes`, `parameterNames`, `parameterTypes`, `functionReturnTypes`, `typeHintMaxLength`). With `false` (or `{\"enabled\": false}`), the capability is not announced.",
       "rojo": "A name on `PATH` or a path.",
       "trace": "Lines are appended to the file; with `stderr` each line starts with `mint lsp trace:`."
     },

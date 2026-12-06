@@ -78,3 +78,29 @@ Measured on 2 vCPUs with `MINT_COST_CLASSES=100 cargo test -p mint-cli --test ls
 - **Generated 100-class project, with `luau-lsp`, debounce 0, idle (and 100 open documents):**
   - `initialize`: `2.5 ms`; `documentSymbol`: `1.3 ms`; hover median: `1.6 ms`
   - 100 open documents `didChange` to settled: `685.7 ms`; `mint lsp` `26.9 MB` RSS (`102.3 MB` peak).
+
+---
+
+## 5. Round 15C Step 3 — Focused Inlay-Hint Bug Hunt & Latency Verification (`D217`)
+
+Following Step 2 of Round 15C (`6acc819`), a focused adversarial audit and real `luau-lsp 1.70.1` + `rojo 7.7.0` stress pass targeted every inlay-hint surface:
+1. Array, record (`NameKey` and valid-identifier `ExpressionKey`), map (`[K]: V`), nested table, `Enum.Variant`, arithmetic/concat/comparison/conditional, and stdlib (`table.create`, `math.*`, `string.*`, `tostring`, `tonumber`) inference across `Class`, `System`, and `Component` files, plus conservative `None` rejection on `{}`, `nil`, mixed arrays/keys, `table.freeze({...})`, and depth `> 8`.
+2. `has` owned fields (`has bag := Bag.new(...)`) in ordinary classes and `@bind` view classes, plus `extends Component` `requires var` signal resolution.
+3. Call-site parameter-name hints on `{ 7, 8 }`, `{}`, `""`, negative/unary args, and `<VisibleClass>.new(...)` inside `var`/`has` initializers, including discard `_` and variadic `...` suppression and `equalsLower(argNameOrIndexName, paramName)` matching.
+4. UTF-16 surrogate pairs (emoji/Thai/CJK), CRLF line endings, tab indentation, multi-line `func`/`on` headers, active error-line (`severity == 1`) hint suppression, warm-vs-cold differential parity across edit/break/recover cycles, and dynamic `workspace/didChangeConfiguration` toggles.
+
+### Bugs Discovered, Red-Tested, and Fixed in Round 15C Step 3
+
+| ID | Location | Bug & Live Zed Impact | Red / Real Test | Root-Cause Fix |
+|---|---|---|---|---|
+| **R15C-BH1** | `crates/mint-core/src/build/session.rs` (`compute_decl_hints`) | `compute_decl_hints` indexed `class.header.schema.fields.get(idx)` using the `class.fields` loop index, and did not skip `field.name == "_"`. In `@bind(Enemy)` view classes (or classes with plugin-injected synthetic fields prepended to `schema.fields[0]`), `schema.fields` shifted by `+1`, dropping `: Bag` on `has bag := Bag.new(4)`; meanwhile `var _ = 1` emitted a noisy `: number` hint on discard `_`. | `r15c_bughunt_component_requires_discard_field_and_dynamic_enable_roundtrip`, `r15c_real_bughunt_bind_has_component_requires_and_latency` | Matched `schema.fields` by `sf.name == field.name` instead of positional `idx`, and skipped `field.name == "_"` (`D217`). |
+| **R15C-BH2** | `crates/mint-core/src/build/session.rs` (`find_field_type_on_class`) | In an `extends Component` mixin declaring `requires var bag: Bag` and `on bag.Emitted(item, count)`, `requirements` (`RequirementKind::Var`) live in `schema.requirements` rather than `schema.fields` (`skeleton.rs:2174`), so `item` and `count` received no parameter type hints. | `r15c_bughunt_component_requires_discard_field_and_dynamic_enable_roundtrip`, `r15c_real_bughunt_bind_has_component_requires_and_latency` | Extended `find_field_type_on_class` to check `schema.requirements` (`RequirementKind::Var`) alongside `schema.fields` and composed components (`D217`). |
+| **R15C-BH3** | `crates/mint-cli/src/lsp/hints.rs`, `crates/mint-cli/src/lsp/luau.rs` (`HintSettings`) | Sending `"typeHintMaxLength": null` via `workspace/didChangeConfiguration` neither reset `type_hint_max_length` to `None` nor restored `luau-lsp`'s cached `typeHintMaxLength` back to default `50`; dynamically toggling `inlayHints.enabled` to `false` omitted `settings["inlayHints"]` in `workspace/configuration`, leaving `luau-lsp`'s previous flags active. | `r15c_bughunt_component_requires_discard_field_and_dynamic_enable_roundtrip` | Handled `null` on `typeHintMaxLength` (sending `50` when resetting a prior custom length), sent explicit all-false `luau_json()` when dynamically disabled while keeping startup `inlayHints: false` omitted, and answered `[]` when dynamically disabled (`D217`). |
+| **R15C-BH4** | `crates/mint-cli/src/lsp/hints.rs` (`did_change_configuration`), `crates/mint-cli/src/lsp/luau.rs` (`Proxy::config_pending`, `luau_event`) | Under real `luau-lsp 1.70.1`, `did_change_configuration` sent `workspace/inlayHint/refresh` to the editor immediately *before* `luau-lsp` requested `workspace/configuration`. The editor's follow-up `textDocument/inlayHint` reached `luau-lsp` ahead of `mint lsp`'s `workspace/configuration` reply (`left` missing body hints on `false -> true` toggle in `r15c_real_bughunt`!). | `r15c_real_bughunt_bind_has_component_requires_and_latency` (caught live on real `luau-lsp 1.70.1`) | Added `Proxy::config_pending` (bounded by `START_PATIENCE` and included in `Proxy::busy()`) and deferred `workspace/inlayHint/refresh` until *after* writing the `workspace/configuration` response to `luau-lsp`'s stdin pipe, guaranteeing FIFO ordering (`D217`). |
+
+### Cold vs Warm Inlay-Hint Latency (Real `luau-lsp 1.70.1` + `rojo 7.7.0`)
+
+- `r15c_real_bughunt_bind_has_component_requires_and_latency` (`plugins = replication`, `typeStrict = true`, 4 files):
+  - **Cold (`didOpen` + `luau-lsp` startup + Rojo sourcemap + `textDocument/inlayHint`):** `2,633–2,798 ms`
+  - **Warm (`textDocument/inlayHint` round trip on open buffer):** `4.24–4.33 ms`
+- `lsp_hints_real` (`typeStrict = false`, 2 files, 30 shown hints): `11.4–20.9 ms`.

@@ -15,7 +15,7 @@ Mint has a language server, `mint lsp`, that works with any editor that speaks t
 | Completion of annotations, keywords, bare types (`var a: `, parameter/return types, `struct` fields, `interface` methods, `type Name = `, `local b: `), and names after `extends`, `use`, `on` and the like | Mint |
 | Completion inside function bodies: members, locals, globals | luau-lsp, through Mint |
 | Signature help | luau-lsp, through Mint |
-| Inlay hints: `var` types and void `func` `: ()` on declarations; locals, calls and lambdas in bodies | Mint + luau-lsp |
+| Inlay hints: `var` and `has` types (including arrays and dictionaries), `<Class>.new(...)` arguments, `on` parameters, and void `func` `: ()` on declarations; locals, calls and lambdas in bodies | Mint + luau-lsp |
 | Rename, references, formatting, code actions | not implemented |
 
 The [language server reference](../reference/lsp) has the details and the options.

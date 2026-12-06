@@ -484,6 +484,9 @@ pub struct Proxy {
     /// Hint requests sent to luau-lsp, hints it gave, hints shown, and how
     /// often the editor was asked to ask again.
     pub(super) hints: [u64; 4],
+    /// Waiting for luau-lsp to re-fetch `workspace/configuration` after
+    /// `workspace/didChangeConfiguration`.
+    pub(super) config_pending: Option<Instant>,
 }
 
 impl Drop for Proxy {
@@ -517,6 +520,7 @@ impl Proxy {
             restarts: 0,
             hints_owed: BTreeSet::new(),
             hints: [0; 4],
+            config_pending: None,
         }
     }
 
@@ -545,6 +549,7 @@ impl Proxy {
             let _ = child.wait();
         }
         self.writer = None;
+        self.config_pending = None;
     }
 
     /// Stop for good: ask it to shut down, and kill it if it has not gone
@@ -573,11 +578,13 @@ impl Proxy {
 
     pub fn deadline(&self) -> Option<Instant> {
         let starting = (self.state == State::Starting).then(|| self.started + START_PATIENCE);
+        let config_wait = self.config_pending.map(|at| at + START_PATIENCE);
         self.pending
             .values()
             .map(|pending| pending.deadline)
             .chain(self.restart_at)
             .chain(starting)
+            .chain(config_wait)
             .min()
     }
 
@@ -588,6 +595,9 @@ impl Proxy {
             State::Ready => {
                 (self.target.is_some() && !self.synced)
                     || !self.pending.is_empty()
+                    || self
+                        .config_pending
+                        .is_some_and(|since| since.elapsed() < START_PATIENCE)
                     || self
                         .open
                         .values()
@@ -1404,8 +1414,16 @@ impl Server {
         let mut replies = Vec::new();
         let mut failure = None;
         let mut stuck = false;
+        let mut expired_config = false;
         if let Some(project) = self.projects.get_mut(root) {
             let proxy = &mut project.luau;
+            if proxy
+                .config_pending
+                .is_some_and(|at| at + START_PATIENCE <= now)
+            {
+                proxy.config_pending = None;
+                expired_config = true;
+            }
             let late: Vec<i64> = proxy
                 .pending
                 .iter()
@@ -1437,6 +1455,20 @@ impl Server {
         for reply in &replies {
             self.send(reply);
         }
+        if expired_config
+            && self.hint_refresh
+            && !self
+                .projects
+                .values()
+                .any(|p| p.luau.config_pending.is_some())
+        {
+            let refresh_id = self.next_id();
+            self.send(&json!({
+                "jsonrpc": "2.0",
+                "id": refresh_id,
+                "method": "workspace/inlayHint/refresh"
+            }));
+        }
         if stuck {
             self.log(
                 2,
@@ -1458,8 +1490,28 @@ impl Server {
             Event::Message(epoch, value) if epoch == current => match rpc::classify(value) {
                 Message::Request { id, method, params } => {
                     let result = self.luau_request(root, &method, &params);
-                    if let Some(project) = self.projects.get(root) {
+                    let mut refresh_after_config = false;
+                    if let Some(project) = self.projects.get_mut(root) {
                         project.luau.write(&rpc::response(&id, result));
+                        if method == "workspace/configuration"
+                            && project.luau.config_pending.take().is_some()
+                        {
+                            refresh_after_config = !self
+                                .projects
+                                .values()
+                                .any(|p| p.luau.config_pending.is_some());
+                        }
+                    }
+                    if refresh_after_config && self.hint_refresh {
+                        trace!(
+                            "inlay hints: luau-lsp configuration updated; asking editor to refresh (workspace/inlayHint/refresh)"
+                        );
+                        let refresh_id = self.next_id();
+                        self.send(&json!({
+                            "jsonrpc": "2.0",
+                            "id": refresh_id,
+                            "method": "workspace/inlayHint/refresh"
+                        }));
                     }
                 }
                 Message::Notification { method, params } => {
@@ -1485,7 +1537,9 @@ impl Server {
                     .and_then(|project| project.luau.target.as_ref())
                     .map_or(Value::Null, |target| target.sync.settings.clone());
                 // Every kind of hint is off in luau-lsp until it is asked for.
-                if self.options.inlay_hints.enabled && settings.is_object() {
+                if (self.options.inlay_hints.enabled || self.options.inlay_hints.was_patched())
+                    && settings.is_object()
+                {
                     settings["inlayHints"] = self.options.inlay_hints.luau_json();
                 }
                 let items = params["items"].as_array().map_or(1, Vec::len);

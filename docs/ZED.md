@@ -87,7 +87,7 @@ The language server's id in Zed's settings is `mint-lsp`. All settings are optio
 | `luauLsp` | `true` | start luau-lsp |
 | `luauDiagnostics` | `"on-save"` | when diagnostics from `luau-lsp` (`source: "luau-lsp"`) are shown: `"on-save"` (withhold on unsaved edits until save; Mint's own errors still show as you type), `"live"` (show on unsaved edits too), or `"build-only"` (report only in `mint check` and `mint build`); an invalid value warns once and falls back to `"on-save"` |
 | `bodyCompletion` | `true` | ask luau-lsp for completion and signature help inside function bodies (a second luau-lsp process per project, started at the first such request) |
-| `inlayHints` | `true` | answer Zed's requests for inlay hints with luau-lsp's hints (Zed asks only when its own `inlay_hints` setting is on; see [Inlay hints](#inlay-hints)) |
+| `inlayHints` | `true` | answer Zed's requests for inlay hints with Mint's declaration hints and luau-lsp's body hints; accepts `true`, `false`, or an object of per-kind switches (`enabled`, `variableTypes`, `fieldTypes`, `parameterNames`, `parameterTypes`, `functionReturnTypes`, `typeHintMaxLength`) (Zed asks only when its own `inlay_hints` setting is on; see [Inlay hints](#inlay-hints)) |
 | `rojo` | `"rojo"` | the Rojo program, for `rojo sourcemap` |
 | `trace` | not set | a file the server writes a trace to: what Zed sent and what the server did with it (see [Logs](#logs)) |
 
@@ -238,15 +238,15 @@ Zed draws no inlay hints until you turn them on. Run `editor: toggle inlay hints
 }
 ```
 
-Then a `local` in a function body shows its type (`local left: number = ...`) and a call shows the names of its parameters (`Heal(amount: left)`). The hints are luau-lsp's; which ones are shown and where is in [LSP.md](LSP.md#inlay-hints). Zed's `show_type_hints` and `show_parameter_hints` (both `true` by default) hide one kind or the other.
+Then unannotated `var` and `has` fields (including homogeneous arrays `{1, 2}` -> `: {number}` and records `{a = 1}` -> `: { a: number }`), `<Class>.new(...)` constructor arguments, untyped `on` handler parameters, void `func` signatures (`: ()`), top-level `local`/`const` bindings, and `local` / `for` / call / closure expressions inside function bodies show their types and parameter names ([LSP.md](LSP.md#inlay-hints)). Zed's `show_type_hints` and `show_parameter_hints` (both `true` by default) hide one kind or the other; finer switches (`variableTypes`, `fieldTypes`, `parameterNames`, `parameterTypes`, `functionReturnTypes`, `typeHintMaxLength`) can also be passed in `"inlayHints"` under `initialization_options` or updated via `workspace/didChangeConfiguration`.
 
-Zed asks for hints 700 ms after an edit (`edit_debounce_ms`). By then the server has usually checked the new text. When it has not, or while the file does not compile, the server answers with no hints and tells Zed to ask again once it has.
+Zed asks for hints 700 ms after an edit (`edit_debounce_ms`). By then the server has usually checked the new text. When it has not, while the file does not compile, or on a line with an active error diagnostic, the server suppresses stale hints and tells Zed to ask again once the check catches up.
 
-To turn hints off for Mint while they stay on for other languages, set `"inlay_hints": { "enabled": false }` under `"Mint"` as above, or `"inlayHints": false` in the server's `initialization_options` (for the sitting project: `python3 scripts/zed-sitting.py hints off`). Seen in Zed 1.30.2 (item Z17): the hints, a new hint after an edit, the toggle, and no hints from a server that was given `"inlayHints": false`.
+To turn hints off for Mint while they stay on for other languages, set `"inlay_hints": { "enabled": false }` under `"Mint"` as above, or `"inlayHints": false` in the server's `initialization_options` (for the sitting project: `python3 scripts/zed-sitting.py hints off`). Seen in Zed 1.30.2 (item Z17, plus Round 15B `R15B-02`): the hints, a new hint after an edit, the toggle, and no hints from a server that was given `"inlayHints": false`.
 
 ## Limits
 
-- **Inlay hints are off in Zed by default**, and they are shown in function bodies and top-level `local` statements only ([Inlay hints](#inlay-hints)).
+- **Inlay hints are off in Zed by default**, and omit ambiguous expressions (`{}`, `nil`, mixed arrays, `table.freeze`, untyped `func` default parameters, and value-returning unannotated `func` signatures; see [Inlay hints](#inlay-hints) and [LSP.md](LSP.md#inlay-hints)).
 - **Completion inside a function needs luau-lsp, Rojo, a built `out/`, and a project that compiles apart from the line being typed.** Then members after `.` and `:`, locals, parameters and globals come from luau-lsp ([LSP.md](LSP.md#inside-function-bodies)). Without one of them the menu holds Mint's own names only (the class's members, the project's classes). The first menu in a project takes about two seconds: a second luau-lsp process starts then. Bare type names (`var a: `, parameter/return colons, `type Name = `, `local b: `) and top-level `type` / `export` keywords come directly from Mint without luau-lsp ([LSP.md](LSP.md#completion)). Seen in Zed 1.30.2 (items Z12 to Z15; type completion added in Round 15, owner check `R15-07`). After `extends `, `use `, or `var a: ` Zed 1.30.2 does not open the menu by itself until a letter is typed or `ctrl-space` is pressed. Inside a function Zed adds its own fuzzy matches to the list (typing `He` showed `Heal` and also `where`, `shared`, `while`).
 - **Hover shows types, not descriptions, for the Roblox API.** luau-lsp is started without a documentation file ([Logs](#logs)).
 - **Hover and go-to-definition need luau-lsp and an up-to-date `out/`.** Run `mint build` after adding a file. Hover answers for names inside function bodies and for a parameter's name on the `func` line (not for a parameter with a default value, the function's name, or a type on that line); go-to-definition on a type name in the `func` line works. Hover on a keyword (`if`, `end`, `return`, ...) answers nothing.
@@ -771,6 +771,23 @@ Reinstall `mint` (`cargo install --path crates/mint-cli --locked`), restart lang
 - **R15B-05 (Outline & Go-To-Definition on `struct`, `enum`, `interface`, and spaceless `:Type`):**
   1. Open a `struct`, `enum`, or `interface` file and make an unsaved edit: confirm Zed's outline keeps all fields, variants, methods, and signals.
   2. Run Go-To-Definition on spaceless `func check(pos:Position)` or `pos::Position`: confirm Zed jumps directly to the `struct Position` line (not line 1 comments).
-  - **Status:** Verified over JSON-RPC (`round15b_red::r15b_step4_*`, `round15b_real::r15b_step4_*`); **owner check pending in live Zed**.
+  - **Status:** Verified over JSON-RPC (`round15b_red::r15b_step4_*`, `round15b_real::r15b_step4_*`); **verified by owner in live Zed (`7bfc34f`)**.
+
+## Round 15C owner checks
+
+Reinstall `mint` (`cargo install --path crates/mint-cli --locked`), restart language servers in Zed (`editor: restart language server`), enable Zed inlay hints (`"inlay_hints": { "enabled": true }` or `editor: toggle inlay hints`), and verify (`docs/ROUND15C_HINTS.md`):
+
+- **R15C-01 (Array, dictionary, nested table, and `Enum.Variant` field & top-level hints):**
+  1. Write `var nums = {1, 2, 3}`, `var cfg = {b = "ok", a = 1}`, `var lookup = {["x-y"] = true}`, `var grid = {{1, 2}, {3, 4}}`, `var mode = Mode.Idle`, and top-level `local TOP = {1, 2}`: confirm `: {number}`, `: { a: number, b: string }`, `: { [string]: boolean }`, `: {{number}}`, `: Mode`, and `: {number}` appear cleanly, while `var empty = {}` and `var mixed = {1, "a"}` show no guessed hint.
+  - **Status:** Verified against real `luau-lsp 1.70.1` + `rojo 7.7.0` (`round15c_real`, `round15c_red`); **owner check pending in live Zed**.
+- **R15C-02 (`has` owned fields, `<Class>.new(...)` constructor args, `{ ... }` call args, and `on` handler parameters):**
+  1. Write `has bag := Bag.new(4, "canvas")`, `signal Scored(points: number, bonus: boolean)`, `on Scored(points, bonus)`, `on Heartbeat(dt)`, and a body call `TakeItems({ 7, 8 })`: confirm `: Bag`, `capacity:`, `label:`, `points: number`, `bonus: boolean`, `dt: number`, and `items:` before `{ 7, 8 }` all appear cleanly.
+  - **Status:** Verified against real `luau-lsp 1.70.1` (`round15c_real`); **owner check pending in live Zed**.
+- **R15C-03 (Error-line suppression & recovery):**
+  1. Introduce a syntax or type error on one line of a file that has hints on neighbouring lines: confirm hints on the broken line disappear while healthy lines keep theirs, and return once fixed.
+  - **Status:** Verified (`round15c_red::r15c_error_lines_suppress_inlay_hints`, `round15c_real::r15c_real_warm_vs_cold_inlay_hint_differential_and_examples`); **owner check pending in live Zed**.
+- **R15C-04 (Per-kind `inlayHints` switches):**
+  1. In `.zed/settings.json`, set `"inlayHints": { "fieldTypes": false, "parameterNames": "literals" }` under `lsp.mint-lsp.initialization_options` and save: confirm `var`/`has` field type hints and non-literal call-argument parameter names hide while body `local` type hints and literal argument names remain.
+  - **Status:** Verified against real `luau-lsp 1.70.1` (`round15c_real`); **owner check pending in live Zed**.
 
 
