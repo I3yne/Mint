@@ -4700,6 +4700,136 @@ pub fn compile_project(
     Ok((out, class, mapping))
 }
 
+/// Rewrite synthetic `type __mint_* = <rhs>;` aliases in a `luau-lsp` diagnostic
+/// message back to the author's compact Luau type so internal codegen names
+/// (`__mint_fty_*`, `__mint_sty_*`, `__mint_mp_*`, `__mint_mr_*`, `__mint_sig_*`,
+/// etc.) never leak into `mint check` or `mint lsp` diagnostics.
+pub fn humanize_mint_type_aliases(generated: &str, message: &str) -> String {
+    if !message.contains("__mint_") {
+        return message.to_owned();
+    }
+    let aliases = collect_mint_type_aliases(generated);
+    if aliases.is_empty() {
+        return message.to_owned();
+    }
+    replace_whole_word_aliases(message, &aliases)
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn collect_mint_type_aliases(generated: &str) -> std::collections::BTreeMap<String, String> {
+    let mut map = std::collections::BTreeMap::new();
+    let bytes = generated.as_bytes();
+    let needle = b"type __mint_";
+    let mut search = 0usize;
+    while search + needle.len() <= bytes.len() {
+        let Some(rel) = generated[search..].find("type __mint_") else {
+            break;
+        };
+        let pos = search + rel;
+        search = pos + needle.len();
+        if pos > 0 && is_ident_byte(bytes[pos - 1]) {
+            continue;
+        }
+        let name_start = pos + 5; // skip `"type "`
+        let mut cur = name_start;
+        while cur < bytes.len() && is_ident_byte(bytes[cur]) {
+            cur += 1;
+        }
+        let alias = &generated[name_start..cur];
+        while cur < bytes.len() && bytes[cur].is_ascii_whitespace() {
+            cur += 1;
+        }
+        if cur >= bytes.len() || bytes[cur] != b'=' {
+            continue;
+        }
+        cur += 1;
+        while cur < bytes.len() && bytes[cur].is_ascii_whitespace() {
+            cur += 1;
+        }
+        let rhs_start = cur;
+        let mut depth = 0i32;
+        let mut quote: Option<u8> = None;
+        while cur < bytes.len() {
+            let b = bytes[cur];
+            match quote {
+                Some(_) if b == b'\\' => {
+                    cur += 2;
+                    continue;
+                }
+                Some(q) if b == q => quote = None,
+                Some(_) => {}
+                None => match b {
+                    b'"' | b'\'' | b'`' => quote = Some(b),
+                    b'(' | b'{' | b'[' | b'<' => depth += 1,
+                    b')' | b'}' | b']' => depth = (depth - 1).max(0),
+                    b'>' if cur == 0 || bytes[cur - 1] != b'-' => depth = (depth - 1).max(0),
+                    b';' if depth == 0 => break,
+                    _ => {}
+                },
+            }
+            cur += 1;
+        }
+        if cur < bytes.len() && bytes[cur] == b';' {
+            let compact = generated[rhs_start..cur]
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !compact.is_empty() {
+                map.insert(alias.to_owned(), compact);
+            }
+        }
+    }
+    // Resolve nested `__mint_*` references inside composite aliases (up to 4 passes).
+    for _ in 0..4 {
+        let snapshot = map.clone();
+        let mut changed = false;
+        for val in map.values_mut() {
+            if val.contains("__mint_") {
+                let next = replace_whole_word_aliases(val, &snapshot);
+                if next != *val {
+                    *val = next;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    map
+}
+
+fn replace_whole_word_aliases(
+    input: &str,
+    aliases: &std::collections::BTreeMap<String, String>,
+) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut last = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"__mint_") && (i == 0 || !is_ident_byte(bytes[i - 1])) {
+            let start = i;
+            while i < bytes.len() && is_ident_byte(bytes[i]) {
+                i += 1;
+            }
+            let ident = &input[start..i];
+            if let Some(replacement) = aliases.get(ident) {
+                out.push_str(&input[last..start]);
+                out.push_str(replacement);
+                last = i;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out.push_str(&input[last..]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

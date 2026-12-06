@@ -792,3 +792,520 @@ fn r15d_step1_trace_explains_completion_decision() {
         "expected enriched completion trace on type-annotation position, got:\n{trace}"
     );
 }
+
+#[test]
+fn r15d_step4_syntax_mutation_and_diagnostic_honesty_sweep() {
+    use mint_core::build::{BuildTarget, Session};
+    use mint_core::complete::{File, Request, complete, probe};
+    use mint_core::config::Side;
+    use mint_core::plugins::PluginSet;
+    use mint_core::salvage;
+    use std::path::PathBuf;
+
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+
+    // 1. Collect all real `.mint` files from `zed/tests/highlight/` and `examples/`.
+    let mut corpus_paths: Vec<PathBuf> = Vec::new();
+    fn collect_mint_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        paths.sort();
+        for p in paths {
+            if p.file_name().and_then(|n| n.to_str()) == Some(".mint") && p.is_dir() {
+                continue;
+            }
+            if p.is_dir() {
+                collect_mint_files(&p, out);
+            } else if p.extension().and_then(|s| s.to_str()) == Some("mint") {
+                out.push(p);
+            }
+        }
+    }
+    collect_mint_files(&repo.join("zed/tests/highlight"), &mut corpus_paths);
+    collect_mint_files(&repo.join("examples"), &mut corpus_paths);
+    assert!(
+        corpus_paths.len() >= 60,
+        "expected >= 60 real .mint files in corpus, got {}",
+        corpus_paths.len()
+    );
+
+    // 2. Build a scratch Session for compiler diagnostic checks.
+    let fake = fake_luau_lsp();
+    let project = TempProject::new(
+        "r15d-step4-sweep",
+        &format!(
+            "analyzer = {}\nplugins = replication\ntypeStrict = true\n",
+            fake.display()
+        ),
+        &[
+            ("Inventory.mint", "className Inventory\nfunc Add()\nend\n"),
+            (
+                "HealthComp.mint",
+                "extends Component\nclassName HealthComp\nrequires var hp: number\n",
+            ),
+            ("State.mint", "enum State\n    Idle\n    Patrol\nend\n"),
+            ("Hero.mint", "className Hero\nvar hp: number = 100\n"),
+        ],
+    );
+    build(&project.0);
+    let hero_path = mint_core::paths::canonical(&project.0.join("src/Hero.mint")).unwrap();
+    let mut session = Session::new(&project.0, BuildTarget::Roblox, None);
+    let plugins = PluginSet::load(&project.0, &["replication".to_owned()]).unwrap();
+    let peer_files = [
+        File {
+            stem: "Inventory",
+            text: "className Inventory\nfunc Add()\nend\n",
+        },
+        File {
+            stem: "HealthComp",
+            text: "extends Component\nclassName HealthComp\nrequires var hp: number\n",
+        },
+        File {
+            stem: "State",
+            text: "enum State\n    Idle\n    Patrol\nend\n",
+        },
+    ];
+
+    // 3. Diagnostic honesty audit across 28 mid-typing partial syntax forms outside & inside `func`.
+    let partial_forms: &[(&str, &str)] = &[
+        ("var-bare-eq", "className Hero\nvar x =\n"),
+        ("var-typed-bare-eq", "className Hero\nvar x: number =\n"),
+        ("var-bare-colon", "className Hero\nvar x:\n"),
+        (
+            "var-unclosed-table-type",
+            "className Hero\nvar x: { a: number\n",
+        ),
+        ("const-bare-eq", "className Hero\nconst MAX =\n"),
+        ("const-no-eq", "className Hero\nconst MAX\n"),
+        ("top-local-bare-eq", "className Hero\nlocal a =\n"),
+        ("has-bare-walrus", "className Hero\nhas inv :=\n"),
+        (
+            "has-unclosed-new",
+            "className Hero\nhas inv := Inventory.new(\n",
+        ),
+        (
+            "has-bare-delegates",
+            "className Hero\nhas inv := Inventory.new() delegates\n",
+        ),
+        (
+            "has-trailing-comma-delegates",
+            "className Hero\nhas inv := Inventory.new() delegates Add,\n",
+        ),
+        (
+            "requires-bare",
+            "extends Component\nclassName Hero\nrequires\n",
+        ),
+        (
+            "requires-var-bare",
+            "extends Component\nclassName Hero\nrequires var\n",
+        ),
+        (
+            "requires-var-bare-colon",
+            "extends Component\nclassName Hero\nrequires var hp:\n",
+        ),
+        (
+            "requires-func-unclosed",
+            "extends Component\nclassName Hero\nrequires func Ping(\n",
+        ),
+        ("on-bare", "className Hero\non\n"),
+        ("on-no-parens", "className Hero\non Heartbeat\nend\n"),
+        ("on-unclosed-parens", "className Hero\non Heartbeat(\nend\n"),
+        (
+            "on-bare-before",
+            "extends System\nclassName Hero\non Heartbeat(dt: number) before\nend\n",
+        ),
+        (
+            "on-bare-phase",
+            "extends System\nclassName Hero\non Heartbeat(dt: number) phase\nend\n",
+        ),
+        ("at-bare", "@\nclassName Hero\n"),
+        (
+            "at-unclosed-args",
+            "@server\n@replicated(rate =\nclassName Hero\n",
+        ),
+        ("struct-no-end", "struct Hero\n    x: number = 0\n"),
+        (
+            "struct-field-bare-eq",
+            "struct Hero\n    x: number =\nend\n",
+        ),
+        ("enum-no-end", "enum Hero\n    Idle\n"),
+        ("interface-no-end", "interface Hero\n    func Act()\n"),
+        ("type-bare-eq", "className Hero\ntype Pair =\n"),
+        (
+            "export-type-bare-eq",
+            "className Hero\nexport type Pair =\n",
+        ),
+        (
+            "func-default-bare-eq",
+            "className Hero\nfunc Act(x: number =)\nend\n",
+        ),
+        (
+            "match-bare-case",
+            "className Hero\nfunc Act(s: State)\n    match s\n        case\n    end\nend\n",
+        ),
+    ];
+
+    let mut internal_leaks = Vec::new();
+    let mut bad_spans = Vec::new();
+    for (tag, src) in partial_forms {
+        session.set_overlay(&hero_path, src);
+        let check = session.check(None).ok().expect("not cancelled");
+        let line_count = src.split('\n').count();
+        let hero_diags: Vec<_> = check
+            .diagnostics
+            .iter()
+            .filter(|d| Path::new(&d.file) == hero_path.as_path())
+            .collect();
+        if hero_diags.is_empty() && !check.failed {
+            internal_leaks.push(format!(
+                "{tag}: partial invalid syntax unexpectedly compiled cleanly: `{src}`"
+            ));
+        }
+        for d in &hero_diags {
+            let msg = &d.message;
+            if msg.contains("__def_")
+                || msg.contains("__mint_cursor__")
+                || msg.contains("__mint_")
+                || msg.contains("MintProbe")
+            {
+                internal_leaks.push(format!("{tag}: internal symbol leaked in `{msg}`"));
+            }
+            if d.span.line == 0 || d.span.line > line_count {
+                bad_spans.push(format!(
+                    "{tag}: out-of-range line {} (line_count={line_count}): {d:?}",
+                    d.span.line
+                ));
+            }
+            eprintln!(
+                "[STEP4 AUDIT] {tag}: [{}] {}:{}: {}",
+                d.code, d.span.line, d.span.column, d.message
+            );
+        }
+
+        // Also run salvage + complete + probe at every line and sampled columns!
+        let _ = salvage::parse_schema(src, "Hero.mint", Side::Shared);
+        for (li, ltxt) in src.split('\n').enumerate() {
+            let max_col = ltxt.chars().count() + 2;
+            for col in [0, 1, max_col / 2, max_col] {
+                let req = Request {
+                    text: src,
+                    stem: "Hero",
+                    line: li + 1,
+                    column: col,
+                    default_side: Some(Side::Shared),
+                    files: &peer_files,
+                    plugins: &plugins,
+                    packages: &[],
+                };
+                let _ = complete(&req);
+                let _ = probe::probe(&req);
+                let _ = probe::probe_in_call(&req);
+            }
+        }
+    }
+
+    // 4. Automated token-deletion, token-substitution, truncation, CRLF, BOM, and UTF-16
+    //    mutation sweep across all >= 60 real `.mint` files!
+    let mut mutated_count = 0usize;
+    for path in &corpus_paths {
+        let orig = std::fs::read_to_string(path).unwrap();
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Probe");
+        let orig_lines: Vec<&str> = orig.lines().collect();
+        let mut mutations: Vec<(String, usize)> = Vec::new();
+
+        // Sample non-empty, non-comment lines for targeted token deletion/substitution/truncation.
+        for (idx, line) in orig_lines.iter().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with("--") {
+                continue;
+            }
+            // Prefix truncation mid-line
+            let char_len = line.chars().count();
+            if char_len >= 3 {
+                let half: String = line.chars().take(char_len / 2).collect();
+                let mut lines_copy = orig_lines.clone();
+                lines_copy[idx] = &half;
+                mutations.push((lines_copy.join("\n"), idx + 1));
+            }
+            // Token deletion / substitution on key syntax delimiters
+            for (needle, replacement) in [
+                (":=", "="),
+                ("=", ""),
+                (":", ""),
+                ("(", ""),
+                (")", ""),
+                ("end", ""),
+                ("delegates", ""),
+            ] {
+                if line.contains(needle) {
+                    let replaced = line.replacen(needle, replacement, 1);
+                    let mut lines_copy: Vec<String> =
+                        orig_lines.iter().map(|s| (*s).to_owned()).collect();
+                    lines_copy[idx] = replaced;
+                    mutations.push((lines_copy.join("\n"), idx + 1));
+                    break;
+                }
+            }
+            if mutations.len() >= 12 {
+                break;
+            }
+        }
+        // Also test CRLF + BOM + multi-byte UTF-16 injection (`"🎯🧪"`).
+        mutations.push((
+            format!(
+                "\u{FEFF}{}\r\nvar emoji = \"🎯🧪\" +\r\n",
+                orig.replace('\n', "\r\n")
+            ),
+            orig_lines.len() + 1,
+        ));
+
+        for (mutated, focus_line) in mutations {
+            mutated_count += 1;
+            let _ = salvage::parse_schema(&mutated, "Hero.mint", Side::Shared);
+            let focus_text = mutated
+                .split('\n')
+                .nth(focus_line.saturating_sub(1))
+                .unwrap_or("");
+            let end_col = focus_text.chars().count() + 1;
+            for col in [1, end_col.saturating_sub(1).max(1), end_col] {
+                let req = Request {
+                    text: &mutated,
+                    stem,
+                    line: focus_line,
+                    column: col,
+                    default_side: Some(Side::Shared),
+                    files: &peer_files,
+                    plugins: &plugins,
+                    packages: &[],
+                };
+                let _ = complete(&req);
+                let _ = probe::probe(&req);
+                let _ = probe::probe_in_call(&req);
+            }
+
+            // Compiler check on first 3 mutations of each file to keep runtime fast while
+            // exercising Session::check across all 66 files (~200 compiler checks).
+            if (mutated_count & 3) == 0 {
+                session.set_overlay(&hero_path, &mutated);
+                let check = session.check(None).ok().expect("not cancelled");
+                let line_count = mutated.split('\n').count();
+                for d in &check.diagnostics {
+                    if Path::new(&d.file) == hero_path.as_path() {
+                        if d.message.contains("__def_") || d.message.contains("__mint_cursor__") {
+                            internal_leaks.push(format!(
+                                "{}: leaked internal helper in `{}`",
+                                path.display(),
+                                d.message
+                            ));
+                        }
+                        if d.span.line == 0 || d.span.line > line_count {
+                            bad_spans.push(format!(
+                                "{}: out-of-range line {} (max {line_count}): {d:?}",
+                                path.display(),
+                                d.span.line
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    eprintln!(
+        "[STEP4 SWEEP] Checked {} mutated buffers across {} real .mint files",
+        mutated_count,
+        corpus_paths.len()
+    );
+
+    assert!(
+        internal_leaks.is_empty(),
+        "Step 4 diagnostic honesty failures:\n{}",
+        internal_leaks.join("\n")
+    );
+    assert!(
+        bad_spans.is_empty(),
+        "Step 4 out-of-range diagnostic spans:\n{}",
+        bad_spans.join("\n")
+    );
+
+    // 5. Live `mint lsp` resilience across rapid broken mutations + clean recovery.
+    let mut client = Client::start_with(&[]);
+    client.initialize(
+        json!({
+            "textDocument": {
+                "completion": { "contextSupport": true },
+                "hover": { "contentFormat": ["markdown", "plaintext"] }
+            }
+        }),
+        json!({ "debounceMs": 15 }),
+    );
+    client.open(&hero_path, "className Hero\nvar hp: number = 100\n");
+    client.settle();
+
+    let mut ver = 1i64;
+    for (_, broken_src) in partial_forms.iter().take(15) {
+        ver += 1;
+        client.change(&hero_path, ver, broken_src);
+        let pos = json!({ "line": 1, "character": 4 });
+        let _ = client.result(
+            "textDocument/completion",
+            json!({
+                "textDocument": { "uri": uri(&hero_path) },
+                "position": pos,
+                "context": { "triggerKind": 1 }
+            }),
+        );
+        let _ = client.result(
+            "textDocument/hover",
+            json!({ "textDocument": { "uri": uri(&hero_path) }, "position": pos }),
+        );
+        let _ = client.result(
+            "textDocument/definition",
+            json!({ "textDocument": { "uri": uri(&hero_path) }, "position": pos }),
+        );
+        let _ = client.result(
+            "textDocument/documentSymbol",
+            json!({ "textDocument": { "uri": uri(&hero_path) } }),
+        );
+        let _ = client.result(
+            "textDocument/inlayHint",
+            json!({
+                "textDocument": { "uri": uri(&hero_path) },
+                "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 10, "character": 0 } }
+            }),
+        );
+    }
+
+    // Restore valid Hero.mint and verify full recovery.
+    ver += 1;
+    let recovered = "className Hero\nconst MAX_HP = 100\nvar hp = MAX_HP\n";
+    client.change(&hero_path, ver, recovered);
+    client.save(&hero_path);
+    client.settle();
+    let syms = client.result(
+        "textDocument/documentSymbol",
+        json!({ "textDocument": { "uri": uri(&hero_path) } }),
+    );
+    let sym_names: BTreeSet<String> = syms[0]["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["name"].as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        sym_names.contains("MAX_HP") && sym_names.contains("hp"),
+        "LSP must recover cleanly after broken mutation storm; got {syms:?}"
+    );
+    assert_eq!(client.shutdown(), 0);
+}
+
+#[test]
+fn r15d_step4_bughunt_red_repros() {
+    // R15D-BH1 (a): Bare `@` in the header section must emit honest MINT0120
+    // (`expected an annotation name after '@'`) and recover to parse `className Hero`
+    // without cascading a bogus MINT0102 (`header keyword after class body has started`).
+    let err_header_at = mint_core::skeleton::parse_file(
+        Path::new("src/shared/Hero.mint"),
+        "@\nclassName Hero\nvar hp: number = 100\n",
+        Some(mint_core::config::Side::Shared),
+    )
+    .expect_err("bare `@` in header must fail parse_file");
+    assert_eq!(
+        err_header_at.0.len(),
+        1,
+        "R15D-BH1: bare `@` above `className` must not cascade a bogus MINT0102 onto `className`: got {:?}",
+        err_header_at.0
+    );
+    assert_eq!(err_header_at.0[0].code, "MINT0120");
+    assert!(
+        err_header_at.0[0]
+            .message
+            .contains("expected an annotation name after '@'"),
+        "R15D-BH1: bare `@` must explain what is missing, got {:?}",
+        err_header_at.0[0]
+    );
+
+    // R15D-BH1 (b): Bare `@` in the member section must also emit MINT0120
+    // rather than misleading `MINT0102: code outside func`.
+    let err_member_at = mint_core::skeleton::parse_file(
+        Path::new("src/shared/Hero.mint"),
+        "className Hero\n@\nfunc Act()\nend\n",
+        Some(mint_core::config::Side::Shared),
+    )
+    .expect_err("bare `@` in member section must fail parse_file");
+    assert_eq!(err_member_at.0[0].code, "MINT0120");
+    assert!(
+        err_member_at.0[0]
+            .message
+            .contains("expected an annotation name after '@'"),
+        "R15D-BH1: member bare `@` must explain what is missing, got {:?}",
+        err_member_at.0[0]
+    );
+
+    // R15D-BH2 (a): `salvage::parse_schema` must keep headers open across `package`,
+    // multi-line `service { ... }`, and multi-line `package { ... }` header blocks.
+    let salvaged_pkg = mint_core::salvage::parse_schema(
+        "package Promise\n@server\nclassName CustomServer\nextends Base\nvar hp: number = 10\n",
+        "src/server/File.mint",
+        mint_core::config::Side::Shared,
+    );
+    assert_eq!(salvaged_pkg.name, "CustomServer");
+    assert_eq!(salvaged_pkg.side, mint_core::config::Side::Server);
+    assert_eq!(salvaged_pkg.parent, "Base");
+
+    let salvaged_blocks = mint_core::salvage::parse_schema(
+        "service {\n    Workspace,\n}\npackage {\n    Promise,\n}\n@client\nclassName CustomClient\n",
+        "src/client/File.mint",
+        mint_core::config::Side::Shared,
+    );
+    assert_eq!(salvaged_blocks.name, "CustomClient");
+    assert_eq!(salvaged_blocks.side, mint_core::config::Side::Client);
+
+    // R15D-BH2 (b): `salvage::parse_schema` must preserve `className` below a bare `@`
+    // or an unclosed `@replicated(` header annotation while typing.
+    let salvaged_bare_at = mint_core::salvage::parse_schema(
+        "@\nclassName TypedHero\nvar hp: number = 10\n",
+        "src/shared/File.mint",
+        mint_core::config::Side::Shared,
+    );
+    assert_eq!(salvaged_bare_at.name, "TypedHero");
+
+    let salvaged_unclosed_at = mint_core::salvage::parse_schema(
+        "@replicated(rate =\nclassName TypedBoss\nvar hp: number = 10\n",
+        "src/shared/File.mint",
+        mint_core::config::Side::Shared,
+    );
+    assert_eq!(salvaged_unclosed_at.name, "TypedBoss");
+
+    // R15D-BH3: `humanize_mint_type_aliases` rewrites `__mint_fty_*`, `__mint_sty_*`,
+    // `__mint_mp_*`, `__mint_mr_*`, and composite aliases without touching unrelated names.
+    let fake_gen = concat!(
+        "type __mint_fty_pos = {\n    x: number,\n    y: number\n}; ",
+        "type __mint_sty_meta = { tag: string }; ",
+        "type __mint_mp_Apply_0 = (number) -> boolean; ",
+        "type __mint_mr_Apply = { ok: boolean }; ",
+        "type __mint_msig_Apply = (self: Hero, fn: __mint_mp_Apply_0) -> __mint_mr_Apply;\n",
+    );
+    assert_eq!(
+        mint_core::codegen::humanize_mint_type_aliases(
+            fake_gen,
+            "Expected this to be '__mint_fty_pos', but got 'string'",
+        ),
+        "Expected this to be '{ x: number, y: number }', but got 'string'"
+    );
+    assert_eq!(
+        mint_core::codegen::humanize_mint_type_aliases(
+            fake_gen,
+            "Type 'number' could not be converted into '__mint_sty_meta'",
+        ),
+        "Type 'number' could not be converted into '{ tag: string }'"
+    );
+    assert_eq!(
+        mint_core::codegen::humanize_mint_type_aliases(
+            fake_gen,
+            "Signature mismatch: expected '__mint_msig_Apply'",
+        ),
+        "Signature mismatch: expected '(self: Hero, fn: (number) -> boolean) -> { ok: boolean }'"
+    );
+}

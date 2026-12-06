@@ -918,3 +918,66 @@ end
 
     assert_eq!(client.shutdown(), 0);
 }
+
+#[test]
+#[ignore = "needs real luau-lsp and rojo; scripts/check-all.sh runs it"]
+fn r15d_step4_real_luau_diagnostic_honesty_multiline_types() {
+    // R15D-BH3: Multi-line type declarations (`var`, `struct`, `func`) emit internal
+    // `__mint_fty_*` / `__mint_sty_*` / `__mint_mp_*` / `__mint_mr_*` aliases in
+    // generated Luau so Luau line counts match 1-to-1. When strict `luau-lsp` reports a
+    // `Luau.TypeError` mentioning one of those synthetic aliases, both `mint check` and
+    // `mint lsp` must rewrite it back to the user's declared type (`{ x: number }`)
+    // rather than leaking `__mint_*` to the author.
+    let hero_src = "className Hero\nvar pos: {\n    x: number\n} = \"wrong\"\n";
+    let (project, rojo, joined_path) = real_project(
+        "mint-r15d-step4-honesty",
+        "",
+        &[("shared/Hero.mint", hero_src)],
+    );
+    let hero = project.0.join("src/shared/Hero.mint");
+
+    // 1. Real `mint check` CLI output must never leak `__mint_fty_pos`.
+    let cli_out = std::process::Command::new(env!("CARGO_BIN_EXE_mint"))
+        .arg("check")
+        .current_dir(&project.0)
+        .env("PATH", &joined_path)
+        .output()
+        .expect("run mint check");
+    assert!(
+        !cli_out.status.success(),
+        "mint check on ill-typed Hero.mint must fail"
+    );
+    let stderr = String::from_utf8_lossy(&cli_out.stderr);
+    assert!(
+        !stderr.contains("__mint_"),
+        "R15D-BH3: `mint check` leaked internal `__mint_*` type alias in stderr:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("{ x: number }"),
+        "R15D-BH3: `mint check` must show user's declared type `{{ x: number }}`:\n{stderr}"
+    );
+
+    // 2. Real `mint lsp` `publishDiagnostics` must also humanize `__mint_fty_pos`.
+    build(&project.0);
+    let (mut client, _) = start_zed_client(&rojo, &joined_path, json!({}));
+    client.open(&hero, hero_src);
+    client.settle();
+    let msgs: Vec<String> = client
+        .shown(&hero)
+        .into_iter()
+        .filter_map(|d| d["message"].as_str().map(str::to_owned))
+        .collect();
+    assert!(
+        !msgs.is_empty(),
+        "real `mint lsp` must publish Luau.TypeError on ill-typed Hero.mint"
+    );
+    assert!(
+        msgs.iter().all(|m| !m.contains("__mint_")),
+        "R15D-BH3: `mint lsp` leaked internal `__mint_*` type alias in diagnostics: {msgs:?}"
+    );
+    assert!(
+        msgs.iter().any(|m| m.contains("{ x: number }")),
+        "R15D-BH3: `mint lsp` must show user's declared type `{{ x: number }}`: {msgs:?}"
+    );
+    assert_eq!(client.shutdown(), 0);
+}

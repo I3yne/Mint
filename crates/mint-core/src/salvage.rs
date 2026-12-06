@@ -216,6 +216,7 @@ fn is_header(line: &str) -> bool {
             | "tags"
             | "pooled"
             | "service"
+            | "package"
             | "dynamic"
             | "tracked"
             | "enum"
@@ -224,7 +225,9 @@ fn is_header(line: &str) -> bool {
             | "use"
             | "implements"
             | "import"
-    ) || (first.starts_with('@') && strip_annotations(line).0.is_empty())
+    ) || first == "@"
+        || (first.starts_with('@')
+            && (strip_annotations(line).0.is_empty() || !looks_like_member_start(line)))
 }
 
 fn bracket_delta(line: &str) -> i32 {
@@ -308,7 +311,10 @@ pub fn parse_schema(source: &str, file: &str, default_side: Side) -> ClassSchema
         }
         let mut joined = stripped.to_owned();
         let mut open_brackets = bracket_delta(stripped);
-        if looks_like_member_start(stripped) || stripped.starts_with('@') {
+        if looks_like_member_start(stripped)
+            || stripped.starts_with('@')
+            || (headers_open && is_header(stripped))
+        {
             while open_brackets > 0 && index < raw_lines.len() {
                 let next_raw = raw_lines[index];
                 let next_stripped = match next_raw.find("--") {
@@ -317,7 +323,10 @@ pub fn parse_schema(source: &str, file: &str, default_side: Side) -> ClassSchema
                 }
                 .trim();
                 let unindented = !next_raw.starts_with(' ') && !next_raw.starts_with('\t');
-                if unindented && looks_like_member_start(next_stripped) {
+                if unindented
+                    && (looks_like_member_start(next_stripped)
+                        || (headers_open && is_header(next_stripped)))
+                {
                     break;
                 }
                 index += 1;

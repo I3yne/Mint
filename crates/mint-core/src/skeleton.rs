@@ -1100,12 +1100,23 @@ fn parse_class_recovering_uncached(
             let current_line = ts[i].span.line;
             let mut annotations = std::mem::take(&mut pending_annotations);
             let mut annotation_args = std::mem::take(&mut pending_args);
-            while i + 1 < ts.len()
+            while i < ts.len()
                 && ts[i].text == "@"
                 && (i == start || ts[i].span.line == ts[i - 1].span.line)
             {
-                if ts[i + 1].span.line != ts[i].span.line {
-                    break;
+                if i + 1 >= ts.len()
+                    || ts[i + 1].span.line != ts[i].span.line
+                    || !valid_identifier(ts[i + 1].text)
+                {
+                    return Err(Diagnostic::error(
+                        "MINT0120",
+                        path,
+                        source,
+                        ts[i].span.clone(),
+                        "expected an annotation name after '@'",
+                        "write an annotation name after '@', such as '@ready' or '@remote'",
+                    )
+                    .into());
                 }
                 let name = ts[i + 1].text;
                 if name != "ready" && plugins.annotation(name).is_none() {

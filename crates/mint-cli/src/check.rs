@@ -291,16 +291,25 @@ fn parse_analyzer(
     let path = root.join(file);
     let path = mint_core::paths::canonical(&path).unwrap_or(path);
     let full_code = format!("Luau.{code}");
+    let gen_text = if full_code == "Luau.LocalUnused" || message.contains("__mint_") {
+        fs::read_to_string(&path).ok()
+    } else {
+        None
+    };
     if full_code == "Luau.LocalUnused"
         && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
-        && let Ok(gen_text) = fs::read_to_string(&path)
+        && let Some(gen_text) = gen_text.as_deref()
         && mint_core::codegen::filtered_alias_unused_artefact(
-            stem, &gen_text, line, column, &full_code, message,
+            stem, gen_text, line, column, &full_code, message,
         )
         .is_some()
     {
         return Some(ParsedAnalyzer::FilteredArtefact);
     }
+    let message = match gen_text.as_deref() {
+        Some(gen_text) => mint_core::codegen::humanize_mint_type_aliases(gen_text, message),
+        None => message.to_owned(),
+    };
     let mut source = path.clone();
     let mut source_line = line;
     let mut source_column = column;
@@ -336,7 +345,7 @@ fn parse_analyzer(
     } else {
         diagnostic["certainty"] = json!("definite");
         diagnostic["causes"] = json!([]);
-        match luau_fix(&code, message) {
+        match luau_fix(&code, &message) {
             Some(fix) => {
                 diagnostic["fix"] = json!(fix);
                 diagnostic["applicability"] = json!("maybe_incorrect");

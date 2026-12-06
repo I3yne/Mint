@@ -443,6 +443,21 @@ fn parse_header_uncached(
             _ => None,
         }) == Some(true);
         if first == "@"
+            && !line
+                .get(1)
+                .is_some_and(|t| t.span.line == line[0].span.line && valid_identifier(t.text))
+        {
+            errors.push(Diagnostic::error(
+                "MINT0120",
+                path,
+                source,
+                line[0].span.clone(),
+                "expected an annotation name after '@'",
+                "write an annotation name after '@', such as '@server' or '@ready'",
+            ));
+            continue;
+        }
+        if first == "@"
             && line.len() >= 2
             && plugins.annotation(line[1].text).is_some_and(|annotation| {
                 // A `class_header` annotation only claims the header when the

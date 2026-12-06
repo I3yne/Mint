@@ -1057,10 +1057,15 @@ fn map_findings(
         .unwrap_or("");
     let mut findings = Vec::new();
     for diagnostic in raw {
-        let (code, message) = code_and_message(diagnostic);
+        let (code, raw_message) = code_and_message(diagnostic);
         let (line, column) = generated_position(&pair, &diagnostic["range"]["start"], luau);
         if let Some(alias) = mint_core::codegen::filtered_alias_unused_artefact(
-            file_stem, generated, line, column, &code, &message,
+            file_stem,
+            generated,
+            line,
+            column,
+            &code,
+            &raw_message,
         ) {
             trace!(
                 "filtered translation-artefact diagnostic on {}: {code} for System className alias '{alias}' ({shown}:{line}:{column})",
@@ -1068,6 +1073,7 @@ fn map_findings(
             );
             continue;
         }
+        let message = mint_core::codegen::humanize_mint_type_aliases(generated, &raw_message);
         let exact = exact_range(&pair, &diagnostic["range"], luau, editor);
         let mut data = json!({"luau": {"file": shown, "line": line, "column": column}});
         let (range, text) = match exact {
