@@ -92,6 +92,44 @@ def main():
     globals_set |= {c["Name"] for c in classes if "Service" not in c.get("Tags",[]) and not any(t in c.get("Tags",[]) for t in ["NotCreatable","Deprecated"])}
     globals_set |= {e["Name"] for e in dump.get("Enums",[])}
     write("reserved-globals.json", {"provenance":provenance,"names":sorted(globals_set)})
+    extern_types = set(re.findall(r'^declare extern type ([A-Za-z_]\w*)', definitions, re.M))
+    exported_aliases = set()
+    for match in re.finditer(r'^export type ([A-Za-z_]\w*)(?:<([^>]*)>)?\s*=', definitions, re.M):
+        alias_name, type_params = match.group(1), match.group(2)
+        if not type_params or all("=" in param for param in type_params.split(",")):
+            exported_aliases.add(alias_name)
+    valid_bare_types = extern_types | exported_aliases
+    api_classes = {
+        c["Name"]
+        for c in classes
+        if not c["Name"].startswith("Internal") and "Deprecated" not in c.get("Tags", [])
+    }
+    api_datatypes = set()
+    for c in classes:
+        for member in c.get("Members", []):
+            refs = []
+            if "ValueType" in member:
+                refs.append(member["ValueType"])
+            if "ReturnType" in member and isinstance(member["ReturnType"], dict):
+                refs.append(member["ReturnType"])
+            for param in member.get("Parameters", []):
+                if "Type" in param:
+                    refs.append(param["Type"])
+            for ref in refs:
+                if isinstance(ref, dict) and ref.get("Category") == "DataType":
+                    api_datatypes.add(ref["Name"].rstrip("?"))
+    roblox_types = sorted(
+        (api_classes | api_datatypes | {"RBXScriptSignal", "RBXScriptConnection", "RaycastResult", "EnumItem"})
+        & valid_bare_types
+    )
+    write(
+        "roblox-types.json",
+        {
+            "provenance": provenance,
+            "types": roblox_types,
+            "note": "Non-deprecated Roblox Instance classes and DataTypes from API-Dump.json verified against globalTypes.d.luau bare exported types.",
+        },
+    )
     write("keywords.json", {"schemaVersion":1,"contextual":True,"headers":["extends","className","name","tags","dynamic","tracked","pooled","service","package","use","implements"],"declarations":["var","func","private","static","override","reactive","signal","on","enum","struct","interface","has","delegates","requires"],"body":["is","match","case","replicate"],"order":["before","after","priority"],"annotations":["server","client","ready"],"reservedPluginAnnotations":["remote","replicated","component","bind"],"luau":["and","break","do","else","elseif","end","false","for","function","if","in","local","nil","not","or","repeat","return","then","true","until","while","continue","type","export"],"note":"Contextual keywords remain valid identifiers outside their declaration positions."})
-    print("Generated events, services, sides, instance classes, reserved globals and keywords.")
+    print("Generated events, services, sides, instance classes, reserved globals, roblox types and keywords.")
 if __name__ == "__main__": main()

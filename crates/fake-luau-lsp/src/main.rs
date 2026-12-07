@@ -452,15 +452,33 @@ impl Fake {
                 }));
             }
         }
-        for place in occurrences(text, "UnusedHere") {
-            diagnostics.push(json!({
-                "range": self.range(text, place),
-                "severity": 2,
-                "code": 7,
-                "source": "Luau",
-                "message": "LocalUnused: Variable 'UnusedHere' is never used; prefix with '_' to silence",
-                "tags": [1],
-            }));
+        let mut unused_words = vec!["UnusedHere".to_owned()];
+        if let Ok(extra) = std::env::var("FAKE_LUAU_UNUSED_WORDS") {
+            unused_words.extend(
+                extra
+                    .split(',')
+                    .filter(|word| !word.is_empty())
+                    .map(str::to_owned),
+            );
+        }
+        for word in &unused_words {
+            let pattern = format!("local {word}");
+            for (line, start, end) in occurrences(text, &pattern) {
+                let content = text.lines().nth(line).unwrap_or("");
+                let after = content.get(end..).and_then(|rest| rest.chars().next());
+                if after.is_some_and(is_word) {
+                    continue;
+                }
+                let word_start = start + "local ".len();
+                diagnostics.push(json!({
+                    "range": self.range(text, (line, word_start, end)),
+                    "severity": 2,
+                    "code": 7,
+                    "source": "Luau",
+                    "message": format!("LocalUnused: Variable '{word}' is never used; prefix with '_' to silence"),
+                    "tags": [1],
+                }));
+            }
         }
         let message = json!({
             "jsonrpc": "2.0",
@@ -478,14 +496,23 @@ fn main() {
     log(&json!({"argv": arguments}));
     if arguments.first().map(String::as_str) == Some("sourcemap") {
         // `rojo sourcemap <project> --output <file>`.
-        if std::env::var("FAKE_ROJO_FAILS").is_ok() {
-            eprintln!("fake rojo: the project file is broken");
-            std::process::exit(1);
-        }
         let output = arguments
             .iter()
             .position(|argument| argument == "--output")
             .and_then(|at| arguments.get(at + 1));
+        if std::env::var("FAKE_ROJO_FAILS").is_ok() {
+            eprintln!("fake rojo: the project file is broken");
+            std::process::exit(1);
+        }
+        if let Ok(marker) = std::env::var("FAKE_ROJO_FAILS_FILE")
+            && std::path::Path::new(&marker).exists()
+        {
+            if let Some(path) = output {
+                let _ = std::fs::write(path, "TRUNCATED");
+            }
+            eprintln!("fake rojo: failed mid-write");
+            std::process::exit(1);
+        }
         match output {
             Some(path)
                 if std::fs::write(
@@ -541,7 +568,7 @@ fn main() {
                     "inlayHintProvider": true,
                 }}));
             }
-            Some("initialized") => send(&json!({
+            Some("initialized" | "workspace/didChangeConfiguration") => send(&json!({
                 "jsonrpc": "2.0",
                 "id": "configuration",
                 "method": "workspace/configuration",

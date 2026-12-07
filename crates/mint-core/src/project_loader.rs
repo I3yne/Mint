@@ -207,6 +207,217 @@ pub(crate) fn body_syntax_errors(
     errors
 }
 
+fn is_reserved_class_member_name(name: &str) -> bool {
+    matches!(
+        name,
+        "new"
+            | "is"
+            | "cast"
+            | "Destroy"
+            | "HasTag"
+            | "AddTag"
+            | "RemoveTag"
+            | "maid"
+            | "__fields"
+            | "__ownedFields"
+            | "__implements"
+            | "__methods"
+            | "__parent"
+            | "__index"
+            | "__pool"
+            | "__mintGeneration"
+            | "__mintReadyThread"
+            | "__mintPluginDestroying"
+            | "__plugin_init"
+            | "__plugin_ready"
+            | "__plugin_destroy"
+    )
+}
+
+fn local_class_semantic_errors(
+    path: &Path,
+    source: &str,
+    class: &ParsedClass,
+    all_class_names: &[&str],
+    enum_names: &[String],
+    partial: bool,
+) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let schema = &class.header.schema;
+    if schema.is_component() {
+        for field in schema.fields.iter().filter(|f| f.reactive) {
+            let ty = field
+                .type_name
+                .as_deref()
+                .or(field.inferred_type.as_deref())
+                .unwrap_or("");
+            if !matches!(
+                ty.trim(),
+                "number" | "string" | "boolean" | "Vector2" | "Vector3"
+            ) && !enum_names.iter().any(|name| name == ty.trim())
+            {
+                out.push(Diagnostic::error(
+                    "MINT0721",
+                    path,
+                    source,
+                    Span::line(source, field.line),
+                    format!("reactive field '{}' has an unsupported type", field.name),
+                    "use a supported reactive type",
+                ));
+            }
+        }
+        return out;
+    }
+    let aliases = crate::codegen::file_type_aliases(class, source);
+    for field in schema.fields.iter().filter(|field| field.reactive) {
+        let signal_name = format!(
+            "{}{}Changed",
+            field
+                .name
+                .chars()
+                .next()
+                .map(|c| c.to_ascii_uppercase())
+                .unwrap_or_default(),
+            &field.name[field.name.chars().next().map_or(0, char::len_utf8)..]
+        );
+        let ty = schema
+            .signals
+            .iter()
+            .find(|signal| signal.name == signal_name)
+            .and_then(|signal| signal.params.first())
+            .and_then(|param| param.type_name.as_deref());
+        if !ty.is_some_and(|ty| {
+            matches!(
+                ty.trim(),
+                "number" | "string" | "boolean" | "Vector2" | "Vector3"
+            ) || enum_names.iter().any(|name| name == ty.trim())
+        }) && !(partial && ty.is_none())
+        {
+            out.push(Diagnostic::error(
+                "MINT0721",
+                path,
+                source,
+                Span::line(source, field.line),
+                format!("reactive field '{}' has an unsupported type", field.name),
+                "use number, string, boolean, Vector2, Vector3, or a supported enum",
+            ));
+        }
+    }
+    if schema.is_system() {
+        for (field, decl) in schema
+            .fields
+            .iter()
+            .zip(&class.fields)
+            .filter(|(field, _)| !field.private)
+        {
+            if partial && decl.initializer.is_some() {
+                continue;
+            }
+            let ty = field
+                .type_name
+                .clone()
+                .or_else(|| field.inferred_type.clone())
+                .or_else(|| {
+                    decl.initializer.as_deref().and_then(|value| {
+                        crate::codegen::infer_type(value, all_class_names, &aliases)
+                    })
+                });
+            if ty.is_none() {
+                out.push(Diagnostic::error(
+                    "MINT0401",
+                    path,
+                    source,
+                    Span::new(source, decl.range.start, decl.range.end),
+                    format!("cannot infer type of '{}'", field.name),
+                    "write an explicit type annotation",
+                ));
+            }
+        }
+        return out;
+    }
+    for (decl, metadata) in class
+        .fields
+        .iter()
+        .zip(&schema.fields)
+        .filter(|(_, f)| f.ready)
+    {
+        if metadata.is_static || decl.initializer.is_none() {
+            out.push(Diagnostic::error(
+                "MINT0101",
+                path,
+                source,
+                Span::new(source, decl.range.start, decl.range.end),
+                "@ready requires an instance field with an initializer",
+                "remove static and provide an initial value",
+            ));
+        }
+        if class.header.pooled {
+            out.push(Diagnostic::error(
+                "MINT0501",
+                path,
+                source,
+                Span::new(source, decl.range.start, decl.range.end),
+                "pooled classes cannot declare @ready fields",
+                "remove pooled or @ready",
+            ));
+        }
+    }
+    for (field, decl) in schema.fields.iter().zip(&class.fields) {
+        if !decl.synthetic && is_reserved_class_member_name(&field.name) {
+            out.push(Diagnostic::error(
+                "MINT0101",
+                path,
+                source,
+                Span::new(source, decl.range.start, decl.range.end),
+                format!("'{}' is reserved for generated class machinery", field.name),
+                "rename this field",
+            ));
+        }
+        if partial && decl.initializer.is_some() {
+            continue;
+        }
+        let ty = field
+            .type_name
+            .clone()
+            .or_else(|| field.inferred_type.clone())
+            .or_else(|| {
+                decl.initializer
+                    .as_deref()
+                    .and_then(|value| crate::codegen::infer_type(value, all_class_names, &aliases))
+            })
+            .or_else(|| {
+                schema
+                    .owned_fields
+                    .iter()
+                    .any(|owned| owned.name == field.name && owned.delegates.is_empty())
+                    .then(|| "any".to_owned())
+            });
+        if ty.is_none() {
+            out.push(Diagnostic::error(
+                "MINT0401",
+                path,
+                source,
+                Span::new(source, decl.range.start, decl.range.end),
+                format!("cannot infer type of '{}'", field.name),
+                "write an explicit type annotation",
+            ));
+        }
+    }
+    for f in &class.functions {
+        if !f.handler && is_reserved_class_member_name(&f.name) {
+            out.push(Diagnostic::error(
+                "MINT0101",
+                path,
+                source,
+                Span::new(source, f.header.start, f.header.end),
+                format!("'{}' is reserved for generated class machinery", f.name),
+                "rename this method",
+            ));
+        }
+    }
+    out
+}
+
 /// Index a project, collecting every independent error instead of stopping at
 /// the first (Round 5 M3).
 ///
@@ -228,18 +439,105 @@ pub fn index_project(
     let mut index = ProjectIndex::default();
     let mut parsed = Vec::new();
     let mut errors = Diagnostics::default();
+    let pre_enums: Vec<(Side, String, Vec<String>)> = inputs
+        .iter()
+        .filter_map(|(path, source)| {
+            let (header, _) =
+                crate::parser::parse_header_recovering(path, source, default_side, plugins).ok()?;
+            if header.kind != crate::parser::FileKind::Enum {
+                return None;
+            }
+            let (data, _) = crate::data_file::parse_recovering(path, source).ok()?;
+            if data.kind != crate::data_file::DataKind::Enum || data.name.is_empty() {
+                return None;
+            }
+            Some((
+                header.schema.side,
+                data.name,
+                data.members.into_iter().map(|m| m.name).collect(),
+            ))
+        })
+        .collect();
     // Positions in `inputs` of the files that parsed and were indexed.
     let mut loaded = Vec::new();
     // Names declared by files that did not load.
     let mut poisoned = std::collections::BTreeSet::new();
     for (position, (path, source)) in inputs.iter().enumerate() {
         let outcome: Result<ParsedClass> = (|| {
-            let header =
-                crate::parser::parse_header_with_plugins(path, source, default_side, plugins)?;
+            let (header, mut file_errors) =
+                crate::parser::parse_header_recovering(path, source, default_side, plugins)?;
             let mut class = if header.kind == crate::parser::FileKind::Class {
-                skeleton::parse_class_with_plugins(path, source, default_side, plugins)?
+                let (mut parsed_class, class_errors) =
+                    skeleton::parse_class_recovering(path, source, default_side, plugins)?;
+                file_errors = class_errors;
+                if !pre_enums.is_empty() {
+                    let visible_enums: Vec<(String, Vec<String>)> = pre_enums
+                        .iter()
+                        .filter(|(eside, _, _)| parsed_class.header.schema.side.sees(eside))
+                        .map(|(_, ename, members)| (ename.clone(), members.clone()))
+                        .collect();
+                    if !visible_enums.is_empty() {
+                        let aliases = crate::codegen::file_type_aliases(&parsed_class, source);
+                        let mut reactive_updates: Vec<(String, String)> = Vec::new();
+                        for (field, decl) in parsed_class
+                            .header
+                            .schema
+                            .fields
+                            .iter_mut()
+                            .zip(&parsed_class.fields)
+                        {
+                            if field.type_name.is_none()
+                                && field.inferred_type.is_none()
+                                && let Some(init) = decl.initializer.as_deref()
+                                && let Some(ty) = crate::codegen::infer_type_with_enums(
+                                    init,
+                                    &[],
+                                    &aliases,
+                                    &visible_enums,
+                                )
+                            {
+                                if field.reactive {
+                                    let sig_name = format!(
+                                        "{}{}Changed",
+                                        field
+                                            .name
+                                            .chars()
+                                            .next()
+                                            .map(|c| c.to_ascii_uppercase())
+                                            .unwrap_or_default(),
+                                        &field.name
+                                            [field.name.chars().next().map_or(0, char::len_utf8)..]
+                                    );
+                                    reactive_updates.push((sig_name, ty.clone()));
+                                }
+                                field.inferred_type = Some(ty);
+                            }
+                        }
+                        for (sig_name, ty) in reactive_updates {
+                            if let Some(sig) = parsed_class
+                                .header
+                                .schema
+                                .signals
+                                .iter_mut()
+                                .find(|s| s.name == sig_name)
+                            {
+                                for param in &mut sig.params {
+                                    if param.type_name.is_none() {
+                                        param.type_name = Some(ty.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                parsed_class
             } else if header.kind == crate::parser::FileKind::Interface {
-                let interface = crate::interface_file::parse(path, source)?;
+                let (interface, iface_errors) =
+                    crate::interface_file::parse_recovering(path, source)?;
+                file_errors.extend(iface_errors);
+                if !file_errors.0.is_empty() {
+                    return Err(file_errors);
+                }
                 let mut header = header;
                 header.schema.name = interface.name.clone();
                 header.schema.class_name = Some(interface.name);
@@ -268,12 +566,17 @@ pub fn index_project(
                     fields: vec![],
                     functions: vec![],
                     signal_ranges: vec![],
+                    signal_param_spans: vec![],
                     passthrough: vec![],
                     annotation_ranges: vec![],
                     requirement_ranges: vec![],
                 }
             } else {
-                let data = crate::data_file::parse(path, source)?;
+                let (data, data_errors) = crate::data_file::parse_recovering(path, source)?;
+                file_errors.extend(data_errors);
+                if !file_errors.0.is_empty() {
+                    return Err(file_errors);
+                }
                 let mut header = header;
                 header.schema.name = data.name.clone();
                 header.schema.class_name = Some(data.name);
@@ -282,6 +585,7 @@ pub fn index_project(
                     fields: vec![],
                     functions: vec![],
                     signal_ranges: vec![],
+                    signal_param_spans: vec![],
                     passthrough: vec![],
                     annotation_ranges: vec![],
                     requirement_ranges: vec![],
@@ -319,15 +623,14 @@ pub fn index_project(
                         })
                         .map(|token| token.span.clone())
                         .unwrap_or_default();
-                    return Err(Diagnostic::error(
+                    file_errors.push(Diagnostic::error(
                         code,
                         path,
                         source,
                         span,
                         message,
                         "remove this instance-only header from the System",
-                    )
-                    .into());
+                    ));
                 }
                 if class.header.schema.side != Side::Server
                     && let Some(handler) = class
@@ -335,15 +638,14 @@ pub fn index_project(
                         .iter()
                         .find(|f| f.handler && f.name == "Shutdown")
                 {
-                    return Err(Diagnostic::error(
+                    file_errors.push(Diagnostic::error(
                         "MINT1403",
                         path,
                         source,
                         Span::new(source, handler.header.start, handler.header.end),
                         "System Shutdown runs on the server, not the client",
                         "move the shutdown handler to a server System or remove it",
-                    )
-                    .into());
+                    ));
                 }
             }
             if class.header.schema.parent == "System" {
@@ -365,46 +667,46 @@ pub fn index_project(
                             .iter()
                             .find(|token| !token.trivia && token.text == name)
                             .map_or(range.start, |token| range.start + token.span.start);
-                        return Err(Diagnostic::error(
+                        file_errors.push(Diagnostic::error(
                             "MINT1409",
                             path,
                             source,
                             Span::new(source, start, start + name.len()),
                             format!("a System has no '{name}' instance operation"),
                             "rename the member; Systems are module-level singletons",
-                        )
-                        .into());
+                        ));
                     }
                 }
                 for function in &class.functions {
                     let body = &source[function.body.clone()];
-                    let lowered = prepass::transform(path, body, source, function.body.start)?;
-                    let params = function
-                        .params
-                        .iter()
-                        .map(|parameter| ParamSpec {
-                            name: parameter.name.clone(),
-                            source_location: None,
-                        })
-                        .collect::<Vec<_>>();
-                    let wrapped = format!("\n{}", lowered.text);
-                    if let Ok(references) = free_references(&wrapped, &params, function.line)
-                        && let Some(reference) = references.iter().find(|r| r.name == "self")
+                    if let Ok(lowered) = prepass::transform(path, body, source, function.body.start)
                     {
-                        return Err(Diagnostic::error(
-                            "MINT1404",
-                            path,
-                            source,
-                            lowered.original_span(
+                        let params = function
+                            .params
+                            .iter()
+                            .map(|parameter| ParamSpec {
+                                name: parameter.name.clone(),
+                                source_location: None,
+                            })
+                            .collect::<Vec<_>>();
+                        let wrapped = format!("\n{}", lowered.text);
+                        if let Ok(references) = free_references(&wrapped, &params, function.line)
+                            && let Some(reference) = references.iter().find(|r| r.name == "self")
+                        {
+                            file_errors.push(Diagnostic::error(
+                                "MINT1404",
+                                path,
                                 source,
-                                function.body.start,
-                                reference.location.line.saturating_sub(function.line).max(1),
-                                reference.location.column,
-                            ),
-                            "a System has no implicit self",
-                            "use bare member names in a System",
-                        )
-                        .into());
+                                lowered.original_span(
+                                    source,
+                                    function.body.start,
+                                    reference.location.line.saturating_sub(function.line).max(1),
+                                    reference.location.column,
+                                ),
+                                "a System has no implicit self",
+                                "use bare member names in a System",
+                            ));
+                        }
                     }
                 }
             }
@@ -445,7 +747,7 @@ pub fn index_project(
                     None
                 };
                 if let Some(problem) = problem {
-                    return Err(Diagnostic::error("MINT1501", path, source, span, problem, "use @client @bind(ReplicatedClass) on an unpooled Object with parameterless _init and no target member").into());
+                    file_errors.push(Diagnostic::error("MINT1501", path, source, span, problem, "use @client @bind(ReplicatedClass) on an unpooled Object with parameterless _init and no target member"));
                 }
             }
             // Validate composition-specific prohibitions before parent resolution:
@@ -466,31 +768,48 @@ pub fn index_project(
                         .find(|pair| pair[0].text == "@" && pair[1].text == "component")
                         .map(|pair| Span::new(source, pair[0].span.start, pair[1].span.end))
                         .unwrap_or_default();
-                    return Err(Diagnostic::error(
+                    file_errors.push(Diagnostic::error(
                         "MINT1302",
                         path,
                         source,
                         span,
                         "a Component mixin cannot use @component tagged instance binding",
                         "remove @component from the mixin and apply it to a normal host class instead",
-                    )
-                    .into());
+                    ));
                 }
-                if let Some(field) = class
+                for field in class
                     .header
                     .schema
                     .fields
                     .iter()
-                    .find(|field| field.annotations.iter().any(|a| a == "replicated"))
+                    .filter(|field| field.annotations.iter().any(|a| a == "replicated"))
                 {
-                    return Err(Diagnostic::error(
+                    file_errors.push(Diagnostic::error(
                         "MINT1303", path, source, Span::line(source, field.line),
                         format!("Component field '{}' cannot be @replicated", field.name),
                         "put the replicated field on the host and mutate it through a requires func implemented by the host",
-                    ).into());
+                    ));
                 }
             }
-            plugins.apply_fields(path, source, &mut class)?;
+            if let Err(plugin_errs) = plugins.apply_fields(path, source, &mut class) {
+                file_errors.extend(plugin_errs);
+            }
+            if !file_errors.0.is_empty() {
+                if class.header.kind == crate::parser::FileKind::Class {
+                    file_errors.0.extend(local_class_semantic_errors(
+                        path,
+                        source,
+                        &class,
+                        &[],
+                        &[],
+                        true,
+                    ));
+                    file_errors
+                        .0
+                        .extend(body_syntax_errors(path, source, &class));
+                }
+                return Err(file_errors);
+            }
             let tokens = crate::lexer::tokenize(path, source)?;
             let tokens: Vec<_> = tokens.iter().filter(|token| !token.trivia).collect();
             let declaration = class
@@ -979,7 +1298,10 @@ pub fn index_project(
                 let schema = &class.header.schema;
                 let mut expressions: Vec<(&str, usize, usize)> = Vec::new();
                 for (field, metadata) in class.fields.iter().zip(&schema.fields) {
-                    if let Some(value) = field.initializer.as_deref() {
+                    if let Some(ir) = &field.init_range {
+                        let start_line = Span::new(&inputs[id].1, ir.start, ir.start).line;
+                        expressions.push((&inputs[id].1[ir.clone()], ir.start, start_line));
+                    } else if let Some(value) = field.initializer.as_deref() {
                         let at = field.range.start
                             + inputs[id].1[field.range.clone()].rfind(value).unwrap_or(0);
                         expressions.push((value, at, metadata.line));
@@ -988,8 +1310,15 @@ pub fn index_project(
                 for function in &class.functions {
                     let header = &inputs[id].1[function.header.clone()];
                     let mut offset = 0;
-                    for parameter in &function.params {
-                        if let Some(value) = parameter.default.as_deref() {
+                    for (idx, parameter) in function.params.iter().enumerate() {
+                        if let Some(dr) = function
+                            .param_spans
+                            .get(idx)
+                            .and_then(|ps| ps.default_range.as_ref())
+                        {
+                            let start_line = Span::new(&inputs[id].1, dr.start, dr.start).line;
+                            expressions.push((&inputs[id].1[dr.clone()], dr.start, start_line));
+                        } else if let Some(value) = parameter.default.as_deref() {
                             let at = header[offset..]
                                 .find(value)
                                 .map(|n| n + offset)
@@ -1008,7 +1337,8 @@ pub fn index_project(
                         + inputs[id].1[handler.header.clone()]
                             .find(&handler.name)
                             .unwrap_or(0);
-                    expressions.push((&handler.name, at, handler.line));
+                    let at_line = Span::new(&inputs[id].1, at, at).line;
+                    expressions.push((&handler.name, at, at_line));
                 }
                 for (expression, base, line) in expressions {
                     let file_locals =
@@ -1032,6 +1362,16 @@ pub fn index_project(
                             {
                                 continue;
                             }
+                            let rel_line = reference.location.line.saturating_sub(line).max(1);
+                            let column = if rel_line == 1 {
+                                reference
+                                    .location
+                                    .column
+                                    .saturating_sub("return ".len())
+                                    .max(1)
+                            } else {
+                                reference.location.column.max(1)
+                            };
                             let target = if schema.is_system() && reference.name == schema.name {
                                 Some(id)
                             } else {
@@ -1039,12 +1379,8 @@ pub fn index_project(
                             };
                             if let Some(target) = target {
                                 if parsed[target].header.schema.is_component() {
-                                    let column = reference
-                                        .location
-                                        .column
-                                        .saturating_sub("return ".len())
-                                        .max(1);
-                                    let root = Span::at_line_column(&lowered.text, 1, column).start;
+                                    let root =
+                                        Span::at_line_column(&lowered.text, rel_line, column).start;
                                     if let Some(member) = system_instance_member(&words, root) {
                                         let start =
                                             base + lowered.original_offset(member.span.start);
@@ -1060,12 +1396,8 @@ pub fn index_project(
                                     }
                                 }
                                 if parsed[target].header.schema.is_system() {
-                                    let column = reference
-                                        .location
-                                        .column
-                                        .saturating_sub("return ".len())
-                                        .max(1);
-                                    let root = Span::at_line_column(&lowered.text, 1, column).start;
+                                    let root =
+                                        Span::at_line_column(&lowered.text, rel_line, column).start;
                                     if let Some(member) = system_instance_member(&words, root) {
                                         let start =
                                             base + lowered.original_offset(member.span.start);
@@ -1099,16 +1431,11 @@ pub fn index_project(
                                     Side::Server => "MINT0902",
                                     Side::Client => "MINT0901",
                                 };
-                                let column = reference
-                                    .location
-                                    .column
-                                    .saturating_sub("return ".len())
-                                    .max(1);
                                 return Err(Diagnostic::error(
                                     code,
                                     &inputs[id].0,
                                     &inputs[id].1,
-                                    lowered.original_span(&inputs[id].1, base, 1, column),
+                                    lowered.original_span(&inputs[id].1, base, rel_line, column),
                                     format!(
                                         "class '{}' is not visible on the {} side",
                                         reference.name,
@@ -1742,7 +2069,10 @@ pub fn index_project(
                 }
                 let mut expressions = Vec::new();
                 for (field, metadata) in class.fields.iter().zip(&schema.fields) {
-                    if let Some(value) = field.initializer.as_deref() {
+                    if let Some(ir) = &field.init_range {
+                        let start_line = Span::new(source, ir.start, ir.start).line;
+                        expressions.push((&source[ir.clone()], ir.start, start_line));
+                    } else if let Some(value) = field.initializer.as_deref() {
                         expressions.push((
                             value,
                             field.range.start
@@ -1752,13 +2082,22 @@ pub fn index_project(
                     }
                 }
                 for function in &class.functions {
-                    for value in function.params.iter().filter_map(|p| p.default.as_deref()) {
-                        expressions.push((
-                            value,
-                            function.header.start
-                                + source[function.header.clone()].find(value).unwrap_or(0),
-                            function.line,
-                        ));
+                    for (idx, param) in function.params.iter().enumerate() {
+                        if let Some(dr) = function
+                            .param_spans
+                            .get(idx)
+                            .and_then(|ps| ps.default_range.as_ref())
+                        {
+                            let start_line = Span::new(source, dr.start, dr.start).line;
+                            expressions.push((&source[dr.clone()], dr.start, start_line));
+                        } else if let Some(value) = param.default.as_deref() {
+                            expressions.push((
+                                value,
+                                function.header.start
+                                    + source[function.header.clone()].find(value).unwrap_or(0),
+                                function.line,
+                            ));
+                        }
                     }
                 }
                 for handler in class
@@ -1770,7 +2109,8 @@ pub fn index_project(
                         + source[handler.header.clone()]
                             .find(&handler.name)
                             .unwrap_or(0);
-                    expressions.push((&handler.name, at, handler.line));
+                    let at_line = Span::new(source, at, at).line;
+                    expressions.push((&handler.name, at, at_line));
                 }
                 for (value, base, line) in expressions {
                     let locals = crate::codegen::file_locals_before(class, source, base);
@@ -1787,14 +2127,19 @@ pub fn index_project(
                             {
                                 continue;
                             }
-                            let column = reference
-                                .location
-                                .column
-                                .saturating_sub("return ".len())
-                                .max(1);
+                            let rel_line = reference.location.line.saturating_sub(line).max(1);
+                            let column = if rel_line == 1 {
+                                reference
+                                    .location
+                                    .column
+                                    .saturating_sub("return ".len())
+                                    .max(1)
+                            } else {
+                                reference.location.column.max(1)
+                            };
                             event_candidates.push((
                                 reference.name,
-                                lowered.original_span(source, base, 1, column),
+                                lowered.original_span(source, base, rel_line, column),
                             ));
                         }
                     }
@@ -1802,14 +2147,19 @@ pub fn index_project(
                         && let Ok(refs) = direct_service_references(&body, &[], line)
                     {
                         for reference in refs {
-                            let column = reference
-                                .location
-                                .column
-                                .saturating_sub("return ".len())
-                                .max(1);
+                            let rel_line = reference.location.line.saturating_sub(line).max(1);
+                            let column = if rel_line == 1 {
+                                reference
+                                    .location
+                                    .column
+                                    .saturating_sub("return ".len())
+                                    .max(1)
+                            } else {
+                                reference.location.column.max(1)
+                            };
                             direct_candidates.push((
                                 reference.name,
-                                lowered.original_span(source, base, 1, column),
+                                lowered.original_span(source, base, rel_line, column),
                             ));
                         }
                     }
@@ -1820,14 +2170,19 @@ pub fn index_project(
                                 && !schema.fields.iter().any(|f| f.name == reference.name)
                                 && !schema.methods.iter().any(|m| m.name == reference.name)
                             {
-                                let column = reference
-                                    .location
-                                    .column
-                                    .saturating_sub("return ".len())
-                                    .max(1);
+                                let rel_line = reference.location.line.saturating_sub(line).max(1);
+                                let column = if rel_line == 1 {
+                                    reference
+                                        .location
+                                        .column
+                                        .saturating_sub("return ".len())
+                                        .max(1)
+                                } else {
+                                    reference.location.column.max(1)
+                                };
                                 candidates.push((
                                     reference.name,
-                                    lowered.original_span(source, base, 1, column),
+                                    lowered.original_span(source, base, rel_line, column),
                                 ));
                             }
                         }
@@ -2374,15 +2729,45 @@ pub fn index_project(
         return Ok((index, parsed));
     }
     // Something failed, so code generation will not run. It is the stage that
-    // reports Luau syntax errors inside bodies, and those are independent of
-    // everything above, so report them now rather than one build later.
+    // reports Luau syntax errors inside bodies and per-class field/member
+    // errors, and those are independent of everything above, so report them
+    // now rather than one build later.
     let cascades: Vec<Diagnostic> = errors.0.split_off(per_file_errors);
     errors.0.extend(
         cascades
             .into_iter()
             .filter(|diagnostic| !follows_from_missing(diagnostic, &poisoned)),
     );
-    for ((path, source), class) in inputs.iter().zip(&parsed) {
+    let mut all_class_names: Vec<&str> = index
+        .classes()
+        .iter()
+        .filter_map(|c| c.schema.class_name.as_deref())
+        .collect();
+    for p in &poisoned {
+        if !all_class_names.contains(&p.as_str()) {
+            all_class_names.push(p.as_str());
+        }
+    }
+    let enum_names: Vec<String> = parsed
+        .iter()
+        .filter(|c| c.header.kind == crate::parser::FileKind::Enum)
+        .filter_map(|c| c.header.schema.class_name.clone())
+        .collect();
+    for (id, ((path, source), class)) in inputs.iter().zip(&parsed).enumerate() {
+        if !failed[id] && class.header.kind == crate::parser::FileKind::Class {
+            errors.0.extend(
+                local_class_semantic_errors(
+                    path,
+                    source,
+                    class,
+                    &all_class_names,
+                    &enum_names,
+                    false,
+                )
+                .into_iter()
+                .filter(|d| !follows_from_missing(d, &poisoned)),
+            );
+        }
         errors.0.extend(body_syntax_errors(path, source, class));
     }
     Err(errors)

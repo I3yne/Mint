@@ -27,6 +27,7 @@ const EVENT: u8 = 23;
 const FIELD: u8 = 5;
 const ENUM: u8 = 13;
 const STRUCT: u8 = 22;
+const TYPE_PARAMETER: u8 = 25;
 
 fn kind(kind: ItemKind) -> u8 {
     match kind {
@@ -43,6 +44,7 @@ fn kind(kind: ItemKind) -> u8 {
         ItemKind::Field => FIELD,
         ItemKind::Enum => ENUM,
         ItemKind::Struct => STRUCT,
+        ItemKind::Type => TYPE_PARAMETER,
     }
 }
 
@@ -84,26 +86,20 @@ fn read_sources(directory: &Path, files: &mut Vec<(PathBuf, String)>) {
 
 impl Server {
     /// Every `.mint` file of the project other than the one at `at`, as
-    /// (path, text): the buffer of an open document, else the text of the
-    /// last check that indexed the project, else (a project that has not
-    /// been indexed since the server started, because a file in it does not
-    /// parse) the files as they are on disk.
+    /// (path, text): the buffer of an open document, else `Check::inputs` of
+    /// the last check when no watched-file notification is pending, else the
+    /// files as they are on disk.
     fn other_files(&self, at: &At, src: &Path) -> Vec<(PathBuf, String)> {
-        let checked = self.projects.get(&at.root).and_then(|project| {
-            project
-                .last
-                .as_ref()
-                .filter(|check| !check.sources.is_empty())
-                .or(project.compiled.as_ref())
+        let inputs = self.projects.get(&at.root).and_then(|project| {
+            if project.watched_pending {
+                None
+            } else {
+                project.last.as_ref().map(|check| &check.inputs)
+            }
         });
         let mut files: Vec<(PathBuf, String)> = vec![];
-        match checked {
-            Some(check) => files.extend(
-                check
-                    .sources
-                    .iter()
-                    .map(|source| (source.path.clone(), source.text.clone())),
-            ),
+        match inputs {
+            Some(list) => files.extend(list.iter().cloned()),
             None => read_sources(&at.root.join(src), &mut files),
         }
         files.retain(|(path, _)| *path != at.path && self.open_document(path).is_none());
@@ -128,8 +124,63 @@ impl Server {
         let Some(at) = self.at(params) else {
             return Some(rpc::response(id, nothing()));
         };
-        let (items, probe) = self.own_items(&at, Want::Completion);
+        let trigger_desc = match params["context"]["triggerKind"].as_u64() {
+            Some(1) => "Invoked".to_owned(),
+            Some(2) => format!(
+                "TriggerCharacter({:?})",
+                params["context"]["triggerCharacter"].as_str().unwrap_or("")
+            ),
+            Some(3) => "TriggerForIncompleteCompletions".to_owned(),
+            Some(other) => format!("TriggerKind({other})"),
+            None => "none".to_owned(),
+        };
+        let space_trigger = params["context"]["triggerKind"].as_u64() == Some(2)
+            && params["context"]["triggerCharacter"].as_str() == Some(" ");
+        let mut space_after_assign = false;
+        if space_trigger {
+            let starts = text::line_starts(&at.text);
+            let line_content = text::line_text(&at.text, &starts, at.line - 1);
+            let before_cursor: String = line_content
+                .chars()
+                .take(at.column.saturating_sub(1))
+                .collect();
+            let trimmed = before_cursor.trim_end();
+            if trimmed.is_empty() {
+                super::trace::trace!(
+                    "completion {}:{}:{} trigger={} -> suppressed (blank space trigger)",
+                    super::trace::shown(&at.path, Some(&at.root)),
+                    at.line,
+                    at.column,
+                    trigger_desc
+                );
+                return Some(rpc::response(id, nothing()));
+            }
+            if let Some(prefix) = trimmed.strip_suffix('=') {
+                space_after_assign = !prefix.ends_with(['=', '~', '<', '>']);
+            }
+        }
+        let (items, mint_matched, probe, probe_skip) = self.own_items(&at, Want::Completion);
+        if space_trigger && probe.is_some() && !space_after_assign {
+            super::trace::trace!(
+                "completion {}:{}:{} trigger={} -> suppressed (space trigger in probed expression)",
+                super::trace::shown(&at.path, Some(&at.root)),
+                at.line,
+                at.column,
+                trigger_desc
+            );
+            return Some(rpc::response(id, nothing()));
+        }
         let Some(probe) = probe else {
+            super::trace::trace!(
+                "completion {}:{}:{} trigger={} -> {} mint item(s) (mint_context={}, no_probe={})",
+                super::trace::shown(&at.path, Some(&at.root)),
+                at.line,
+                at.column,
+                trigger_desc,
+                items.len(),
+                if mint_matched { "matched" } else { "unmatched" },
+                probe_skip
+            );
             return Some(rpc::response(
                 id,
                 json!({"isIncomplete": false, "items": items}),
@@ -152,7 +203,7 @@ impl Server {
         let Some(at) = self.at(params) else {
             return nothing();
         };
-        let (_, Some(probe)) = self.own_items(&at, Want::Signature) else {
+        let (_, _, Some(probe), _) = self.own_items(&at, Want::Signature) else {
             return nothing();
         };
         let buffer = self
@@ -162,9 +213,9 @@ impl Server {
             .map(|_| rpc::response(id, Value::Null))
     }
 
-    /// Mint's own items at a position, and the probe for luau-lsp when the
-    /// position is in a function body.
-    fn own_items(&self, at: &At, want: Want) -> (Vec<Value>, Option<Probe>) {
+    /// Mint's own items at a position, whether Mint matched a completion
+    /// context, the probe for luau-lsp, and why no probe was built when `None`.
+    fn own_items(&self, at: &At, want: Want) -> (Vec<Value>, bool, Option<Probe>, &'static str) {
         let config = self
             .projects
             .get(&at.root)
@@ -178,7 +229,7 @@ impl Server {
         // Without a configuration the side of a file is not known, and the
         // side decides most of what fits.
         let Some(config) = config else {
-            return (Vec::new(), None);
+            return (Vec::new(), false, None, "no_config");
         };
         // A plugin that does not load is a diagnostic of the check; here its
         // annotations are simply not offered.
@@ -220,18 +271,28 @@ impl Server {
             packages: &aliases,
         };
         if want == Want::Signature {
-            return (Vec::new(), probe::probe_in_call(&request));
+            return (
+                Vec::new(),
+                false,
+                probe::probe_in_call(&request),
+                "signature",
+            );
         }
         let probe = probe::probe(&request);
+        let probe_skip = if probe.is_some() {
+            "probed"
+        } else {
+            probe::skip_reason(&request)
+        };
         let Some(answer) = complete::complete(&request) else {
-            return (Vec::new(), probe);
+            return (Vec::new(), false, probe, probe_skip);
         };
         let starts = text::line_starts(&at.text);
         let content = text::line_text(&at.text, &starts, at.line - 1);
-        // The typed word, from its first character to the cursor.
+        // The typed word, from its first character to its end.
         let range = json!({
             "start": text::position(at.line - 1, text::character(content, answer.start, self.encoding)),
-            "end": text::position(at.line - 1, text::character(content, at.column, self.encoding)),
+            "end": text::position(at.line - 1, text::character(content, answer.end, self.encoding)),
         });
         let items: Vec<Value> = answer
             .items
@@ -251,6 +312,6 @@ impl Server {
                 })
             })
             .collect();
-        (items, probe)
+        (items, true, probe, probe_skip)
     }
 }

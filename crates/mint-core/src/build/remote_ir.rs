@@ -18,13 +18,13 @@ use std::{fs, path::Path};
 pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
     let remote_enabled = ctx.config.plugins.iter().any(|name| name == "replication");
     let mut data_shapes: Vec<crate::remote::DataShape> = Vec::new();
-    for (path, source) in &ctx.inputs {
-        if let Ok(crate::skeleton::ParsedFile::Data(file)) =
-            crate::skeleton::parse_file(path, source, ctx.config.default_side)
+    for ((path, source), class) in ctx.inputs.iter().zip(&ctx.parsed) {
+        if matches!(
+            class.header.kind,
+            crate::parser::FileKind::Enum | crate::parser::FileKind::Struct
+        ) && let Ok(file) = crate::data_file::parse(path, source)
         {
-            let side = crate::parser::parse_header(path, source, ctx.config.default_side)
-                .map(|header| header.schema.side)
-                .unwrap_or(crate::config::Side::Shared);
+            let side = class.header.schema.side;
             // Both enums and structs can be a remote parameter: an enum by its
             // member list, a struct by its field types.
             let is_enum = file.kind == crate::data_file::DataKind::Enum;

@@ -2,7 +2,7 @@
 use crate::invariant::Invariant;
 use crate::{
     config::valid_identifier,
-    diagnostics::{Diagnostic, Result, Span},
+    diagnostics::{Diagnostic, Diagnostics, Result, Span},
     lexer::tokenize,
     schema::Parameter,
 };
@@ -13,29 +13,33 @@ pub struct InterfaceMember {
     pub name: String,
     pub signal: bool,
     pub params: Vec<Parameter>,
+    pub param_spans: Vec<crate::skeleton::ParamSpan>,
     pub returns: Option<String>,
+    pub return_range: Option<std::ops::Range<usize>>,
+    pub decl_range: std::ops::Range<usize>,
     pub span: Span,
 }
 #[derive(Clone, Debug)]
 pub struct InterfaceFile {
     pub name: String,
     pub members: Vec<InterfaceMember>,
+    pub header_range: std::ops::Range<usize>,
+    pub end_range: std::ops::Range<usize>,
     pub span: Span,
 }
 
 pub fn parse(path: &Path, source: &str) -> Result<InterfaceFile> {
+    let (file, errors) = parse_recovering(path, source)?;
+    errors.finish()?;
+    Ok(file)
+}
+
+pub fn parse_recovering(path: &Path, source: &str) -> Result<(InterfaceFile, Diagnostics)> {
     let tokens = tokenize(path, source)?;
-    let mut lines: Vec<Vec<_>> = Vec::new();
-    for token in tokens
+    let ts: Vec<_> = tokens
         .iter()
         .filter(|token| !token.trivia && !token.text.is_empty())
-    {
-        if lines.len() < token.span.line {
-            lines.resize_with(token.span.line, Vec::new);
-        }
-        lines[token.span.line - 1].push(token);
-    }
-    let mut lines = lines.into_iter().filter(|line| !line.is_empty());
+        .collect();
     let err = |span: Span, message: &str| {
         Diagnostic::error(
             "MINT0101",
@@ -46,113 +50,207 @@ pub fn parse(path: &Path, source: &str) -> Result<InterfaceFile> {
             "use interface Name with typed func/signal signatures and a closing end",
         )
     };
-    let first = lines
-        .next()
-        .ok_or_else(|| err(Span::new(source, 0, 0), "missing interface declaration"))?;
+    if ts.is_empty() {
+        return Err(err(Span::new(source, 0, 0), "missing interface declaration").into());
+    }
+    let header_stop = crate::skeleton::advance_line(&ts, 0);
+    let first = &ts[..header_stop];
     if first.len() != 2 || first[0].text != "interface" || !valid_identifier(first[1].text) {
         return Err(err(first[0].span.clone(), "invalid interface declaration").into());
     }
+    let header_range = first[0].span.start..first[1].span.end;
     let mut members = Vec::new();
     let mut names = BTreeSet::new();
-    let mut closed = false;
-    for line in lines {
-        if closed {
-            return Err(err(line[0].span.clone(), "code after interface end").into());
+    let mut end_range = None;
+    let mut errors = Diagnostics::default();
+    let mut i = header_stop;
+    let recover_iface_member = |member_start: usize, after_tok: usize| -> usize {
+        let mut pos = crate::skeleton::advance_line(&ts, after_tok);
+        while pos < ts.len() {
+            let stop = crate::skeleton::advance_line(&ts, pos);
+            let is_end = ts[pos].text == "end" && stop == pos + 1;
+            let is_sig = matches!(ts[pos].text, "func" | "signal");
+            if is_end
+                || (is_sig
+                    && (ts[pos].span.column == 1
+                        || crate::skeleton::delimiter_state(&ts[member_start..pos])
+                            .is_ok_and(|u| u.is_none())))
+            {
+                break;
+            }
+            pos = stop;
         }
-        if line.len() == 1 && line[0].text == "end" {
-            closed = true;
+        pos
+    };
+    while i < ts.len() {
+        if end_range.is_some() {
+            errors.push(err(ts[i].span.clone(), "code after interface end"));
+            break;
+        }
+        let line_stop = crate::skeleton::advance_line(&ts, i);
+        if line_stop == i + 1 && ts[i].text == "end" {
+            end_range = Some(ts[i].span.start..ts[i].span.end);
+            i = line_stop;
             continue;
         }
-        if line.len() < 4
-            || !matches!(line[0].text, "func" | "signal")
-            || !valid_identifier(line[1].text)
-            || line[2].text != "("
+        if i + 2 >= line_stop
+            || !matches!(ts[i].text, "func" | "signal")
+            || !valid_identifier(ts[i + 1].text)
+            || ts[i + 2].text != "("
         {
-            return Err(err(
-                line[0].span.clone(),
+            errors.push(err(
+                ts[i].span.clone(),
                 "interface allows only func and signal signatures",
-            )
-            .into());
+            ));
+            i = recover_iface_member(i, i);
+            continue;
         }
-        if !names.insert(line[1].text) {
-            return Err(err(line[1].span.clone(), "duplicate interface member").into());
+        if !names.insert(ts[i + 1].text) {
+            errors.push(err(ts[i + 1].span.clone(), "duplicate interface member"));
+            i = recover_iface_member(i, i);
+            continue;
         }
-        let mut depth = 0i32;
-        let mut close = None;
-        for (i, token) in line.iter().enumerate().skip(2) {
-            match token.text {
-                "(" => depth += 1,
-                ")" => {
-                    depth -= 1;
-                    if depth == 0 {
-                        close = Some(i);
-                        break;
-                    }
+        let close = match crate::skeleton::scan_balanced_parens(
+            path,
+            source,
+            &ts,
+            i + 2,
+            "unterminated interface parameters",
+            "use interface Name with typed func/signal signatures and a closing end",
+        ) {
+            Ok(close) => close,
+            Err(diag) => {
+                errors.extend(diag);
+                let next = recover_iface_member(i, i);
+                if next >= ts.len() || ts[next].text == "end" {
+                    end_range = Some(source.len()..source.len());
+                    break;
                 }
-                _ => {}
+                i = next;
+                continue;
             }
-        }
-        let close =
-            close.ok_or_else(|| err(line[2].span.clone(), "unterminated interface parameters"))?;
-        let params = crate::skeleton::parameters(path, source, &line[3..close])?;
+        };
+        let (params, param_spans) =
+            match crate::skeleton::parameters_with_spans(path, source, &ts[i + 3..close]) {
+                Ok(ok) => ok,
+                Err(diag) => {
+                    errors.extend(diag);
+                    i = recover_iface_member(i, close);
+                    continue;
+                }
+            };
         if params
             .iter()
             .any(|param| param.type_name.is_none() || param.default.is_some())
         {
-            return Err(err(
-                line[0].span.clone(),
+            errors.push(err(
+                ts[i].span.clone(),
                 "interface parameters must have types and no defaults",
-            )
-            .into());
+            ));
+            i = recover_iface_member(i, close);
+            continue;
         }
-        let returns = if close + 1 == line.len() {
-            None
+        let close_line_stop = crate::skeleton::advance_line(&ts, close);
+        let (decl_stop, returns, return_range) = if close + 1 == close_line_stop {
+            (close_line_stop, None, None)
         } else {
-            if line[0].text == "signal" || line[close + 1].text != ":" || close + 2 == line.len() {
-                return Err(err(
-                    line[close + 1].span.clone(),
+            if ts[i].text == "signal" || ts[close + 1].text != ":" {
+                errors.push(err(
+                    ts[close + 1].span.clone(),
                     "invalid interface return annotation",
-                )
-                .into());
+                ));
+                i = recover_iface_member(i, close);
+                continue;
             }
-            Some(
-                source[line[close + 2].span.start
-                    ..line
-                        .last()
-                        .invariant("a logical line holds at least one token")
-                        .span
-                        .end]
-                    .trim()
-                    .to_owned(),
-            )
+            if close + 2 >= ts.len()
+                || (ts[close + 2].text == "end"
+                    && crate::skeleton::advance_line(&ts, close + 2) == close + 3)
+            {
+                errors.push(err(
+                    ts[close + 1].span.clone(),
+                    "invalid interface return annotation",
+                ));
+                i = recover_iface_member(i, close);
+                continue;
+            }
+            let (ret_stop, ret_ty, ret_range) = match crate::skeleton::scan_return_type_tail(
+                path,
+                source,
+                &ts,
+                close + 2,
+                ts[close + 1].span.clone(),
+                "invalid interface return annotation",
+                "use interface Name with typed func/signal signatures and a closing end",
+            ) {
+                Ok(ok) => ok,
+                Err(diag) => {
+                    errors.extend(diag);
+                    let next = recover_iface_member(i, close);
+                    if next >= ts.len() || ts[next].text == "end" {
+                        end_range = Some(source.len()..source.len());
+                        break;
+                    }
+                    i = next;
+                    continue;
+                }
+            };
+            if ret_stop != crate::skeleton::advance_line(&ts, ret_stop - 1) {
+                errors.push(err(
+                    ts[ret_stop].span.clone(),
+                    "invalid interface return annotation",
+                ));
+                i = recover_iface_member(i, ret_stop.saturating_sub(1));
+                continue;
+            }
+            (ret_stop, Some(ret_ty), Some(ret_range))
         };
-        for ty in params
-            .iter()
-            .filter_map(|param| param.type_name.as_deref())
-            .chain(returns.iter().map(String::as_str))
-        {
-            if !full_moon::parse(&format!("type __InterfaceType = {ty}")).is_ok_and(|ast| {
-                ast.nodes().stmts().count() == 1 && ast.nodes().last_stmt().is_none()
-            }) {
-                return Err(err(line[0].span.clone(), "invalid interface type annotation").into());
+        let mut bad_type = false;
+        for ty in params.iter().filter_map(|param| param.type_name.as_deref()) {
+            if !crate::skeleton::is_valid_luau_type(ty) {
+                errors.push(err(ts[i].span.clone(), "invalid interface type annotation"));
+                bad_type = true;
+                break;
             }
+        }
+        if let Some(ret) = returns.as_deref()
+            && !crate::skeleton::is_valid_luau_return_type(ret)
+        {
+            errors.push(err(ts[i].span.clone(), "invalid interface type annotation"));
+            bad_type = true;
+        }
+        if bad_type {
+            i = decl_stop;
+            continue;
         }
         members.push(InterfaceMember {
-            name: line[1].text.to_owned(),
-            signal: line[0].text == "signal",
+            name: ts[i + 1].text.to_owned(),
+            signal: ts[i].text == "signal",
             params,
+            param_spans,
             returns,
-            span: line[1].span.clone(),
+            return_range,
+            decl_range: ts[i].span.start..ts[decl_stop - 1].span.end,
+            span: ts[i + 1].span.clone(),
         });
+        i = decl_stop;
     }
-    if !closed {
-        return Err(err(first[0].span.clone(), "interface is missing end").into());
-    }
-    Ok(InterfaceFile {
-        name: first[1].text.to_owned(),
-        members,
-        span: first[1].span.clone(),
-    })
+    let end_range = match end_range {
+        Some(range) => range,
+        None => {
+            errors.push(err(first[0].span.clone(), "interface is missing end"));
+            source.len()..source.len()
+        }
+    };
+    Ok((
+        InterfaceFile {
+            name: first[1].text.to_owned(),
+            members,
+            header_range,
+            end_range,
+            span: first[1].span.clone(),
+        },
+        errors,
+    ))
 }
 
 /// Emit an interface module independently of host classes. Imported signature
@@ -217,6 +315,206 @@ pub fn emit(
     ))
 }
 
+/// Emit an interface module while preserving user line numbers and 1-to-1
+/// byte offsets across parameter and return type annotations.
+pub fn emit_preserving_lines(
+    source: &str,
+    interface: &InterfaceFile,
+    signal_require: Option<&str>,
+    imports: &[crate::codegen::Import<'_>],
+) -> Result<(String, Vec<usize>)> {
+    if interface.members.iter().any(|member| member.signal) && signal_require.is_none() {
+        return Err(Diagnostic::error(
+            "MINT0101",
+            "interface",
+            "",
+            Span::default(),
+            "interface signal requires Signal runtime",
+            "supply the Signal module",
+        )
+        .into());
+    }
+    let mut prologue = String::new();
+    if let Some(require) = signal_require {
+        prologue.push_str(&format!("local __mint_Signal = {require}; "));
+    }
+    for import in imports {
+        prologue.push_str(&format!(
+            "local {name} = {require}; type {name} = {name}.{name}; ",
+            name = import.name,
+            require = import.require
+        ));
+    }
+    let name = &interface.name;
+    let mut output = String::new();
+    let mut offsets = Vec::new();
+    let mut cursor = 0usize;
+    let push_gen = |output: &mut String, offsets: &mut Vec<usize>, at: usize, text: &str| {
+        output.push_str(text);
+        offsets.extend(std::iter::repeat_n(at, text.len()));
+    };
+    let push_verbatim =
+        |output: &mut String, offsets: &mut Vec<usize>, range: std::ops::Range<usize>| {
+            output.push_str(&source[range.clone()]);
+            offsets.extend(range);
+        };
+    let newlines_in = |start: usize, end: usize| -> String {
+        "\n".repeat(source[start..end].bytes().filter(|b| *b == b'\n').count())
+    };
+    push_verbatim(
+        &mut output,
+        &mut offsets,
+        cursor..interface.header_range.start,
+    );
+    push_gen(
+        &mut output,
+        &mut offsets,
+        interface.header_range.start,
+        &format!(
+            "{prologue}export type {name} = {{{}",
+            newlines_in(interface.header_range.start, interface.header_range.end)
+        ),
+    );
+    cursor = interface.header_range.end;
+    for member in &interface.members {
+        push_verbatim(&mut output, &mut offsets, cursor..member.decl_range.start);
+        let at = member.decl_range.start;
+        let type_ranges: Vec<std::ops::Range<usize>> = member
+            .param_spans
+            .iter()
+            .filter_map(|ps| ps.type_range.clone())
+            .collect();
+        if member.signal {
+            if let [first, .., last] = type_ranges.as_slice() {
+                let nl0 = newlines_in(member.decl_range.start, first.start);
+                push_gen(
+                    &mut output,
+                    &mut offsets,
+                    at,
+                    &format!("{}: __mint_Signal.Signal<{nl0}", member.name),
+                );
+                for (idx, tr) in type_ranges.iter().enumerate() {
+                    if idx > 0 {
+                        let nlk = newlines_in(type_ranges[idx - 1].end, tr.start);
+                        let sep = if nlk.is_empty() { ", " } else { "," };
+                        push_gen(&mut output, &mut offsets, tr.start, &format!("{sep}{nlk}"));
+                    }
+                    push_verbatim(&mut output, &mut offsets, tr.clone());
+                }
+                let last_end = last.end;
+                let nlt = newlines_in(last_end, member.decl_range.end);
+                push_gen(&mut output, &mut offsets, last_end, &format!("{nlt}>,"));
+            } else {
+                let nl = newlines_in(member.decl_range.start, member.decl_range.end);
+                push_gen(
+                    &mut output,
+                    &mut offsets,
+                    at,
+                    &format!("{}: __mint_Signal.Signal<{nl}>,", member.name),
+                );
+            }
+        } else if let [first, .., last] = type_ranges.as_slice() {
+            let nl0 = newlines_in(member.decl_range.start, first.start);
+            let lead_sep = if nl0.is_empty() { " " } else { "" };
+            push_gen(
+                &mut output,
+                &mut offsets,
+                at,
+                &format!("{}: (self: {name},{lead_sep}{nl0}", member.name),
+            );
+            for (idx, tr) in type_ranges.iter().enumerate() {
+                if idx > 0 {
+                    let nlk = newlines_in(type_ranges[idx - 1].end, tr.start);
+                    let sep = if nlk.is_empty() { ", " } else { "," };
+                    push_gen(&mut output, &mut offsets, tr.start, &format!("{sep}{nlk}"));
+                }
+                push_verbatim(&mut output, &mut offsets, tr.clone());
+            }
+            let last_end = last.end;
+            if let Some(rr) = &member.return_range {
+                let nlr = newlines_in(last_end, rr.start);
+                push_gen(&mut output, &mut offsets, last_end, &format!("){nlr} -> "));
+                push_verbatim(&mut output, &mut offsets, rr.clone());
+                let nlt = newlines_in(rr.end, member.decl_range.end);
+                push_gen(&mut output, &mut offsets, rr.end, &format!("{nlt},"));
+            } else {
+                let nlt = newlines_in(last_end, member.decl_range.end);
+                push_gen(
+                    &mut output,
+                    &mut offsets,
+                    last_end,
+                    &format!("){nlt} -> (),"),
+                );
+            }
+        } else if let Some(rr) = &member.return_range {
+            let nl1 = newlines_in(member.decl_range.start, rr.start);
+            push_gen(
+                &mut output,
+                &mut offsets,
+                at,
+                &format!("{}: (self: {name}){nl1} -> ", member.name),
+            );
+            push_verbatim(&mut output, &mut offsets, rr.clone());
+            let nl2 = newlines_in(rr.end, member.decl_range.end);
+            push_gen(&mut output, &mut offsets, rr.end, &format!("{nl2},"));
+        } else {
+            let nl = newlines_in(member.decl_range.start, member.decl_range.end);
+            push_gen(
+                &mut output,
+                &mut offsets,
+                at,
+                &format!("{}: (self: {name}){nl} -> (),", member.name),
+            );
+        }
+        cursor = member.decl_range.end;
+    }
+    push_verbatim(&mut output, &mut offsets, cursor..interface.end_range.start);
+    push_gen(&mut output, &mut offsets, interface.end_range.start, "}");
+    cursor = interface.end_range.end;
+    push_verbatim(&mut output, &mut offsets, cursor..source.len());
+    if !output.ends_with('\n') {
+        output.push('\n');
+        offsets.push(source.len());
+    }
+    output.push_str(&format!(
+        "-- [mint] generated\nlocal {name} = {{}}\nfunction {name}.is(value: any): boolean\n    if type(value) ~= \"table\" then return false end\n    local class = getmetatable(value)\n    return type(class) == \"table\" and ((rawget(class, \"__implements\") :: any) or {{}})[\"{name}\"] == true\nend\nfunction {name}.cast(value: any): {name}?\n    return if {name}.is(value) then value :: {name} else nil\nend\nreturn {name}\n"
+    ));
+    Ok((output, offsets))
+}
+
+pub(crate) fn normalize_luau_type(value: Option<&str>) -> String {
+    let text = value.unwrap_or("");
+    let Ok(tokens) = crate::lexer::tokenize(Path::new("interface-type"), text) else {
+        return text.trim().to_owned();
+    };
+    let sig: Vec<&str> = tokens
+        .iter()
+        .filter(|token| !token.trivia && !token.text.is_empty())
+        .map(|token| token.text)
+        .collect();
+    let start = usize::from(matches!(sig.first().copied(), Some("|" | "&")));
+    let mut out = String::new();
+    for idx in start..sig.len() {
+        if matches!(sig[idx], "," | ";") && sig.get(idx + 1) == Some(&"}") {
+            continue;
+        }
+        if !out.is_empty()
+            && sig[idx - 1]
+                .bytes()
+                .last()
+                .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && sig[idx]
+                .bytes()
+                .next()
+                .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            out.push(' ');
+        }
+        out.push_str(sig[idx]);
+    }
+    out
+}
+
 /// Interfaces introduced by this class or its nested components (not parents).
 pub(crate) fn composed_interfaces<'a>(
     index: &crate::project::ProjectIndex,
@@ -273,16 +571,7 @@ pub(crate) fn validate_implementations(
         }
     }
     fn normalize(value: Option<&str>) -> String {
-        let text = value.unwrap_or("");
-        crate::lexer::tokenize(Path::new("interface-type"), text)
-            .map(|tokens| {
-                tokens
-                    .into_iter()
-                    .filter(|token| !token.trivia)
-                    .map(|token| token.text)
-                    .collect()
-            })
-            .unwrap_or_else(|_| text.trim().to_owned())
+        normalize_luau_type(value)
     }
     fn signature(a: &[Parameter], b: &[Parameter]) -> bool {
         a.len() == b.len()

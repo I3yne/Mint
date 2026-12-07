@@ -1953,7 +1953,7 @@ The revised A–G systems-test-bed scope and final full gate are complete; no pl
 
 **How to flip.** `Body::stop` in `crates/mint-cli/src/lsp/body.rs`.
 
-## D157: Inlay hints are luau-lsp's, placed by the map, and on by default (Round 8)
+## D157: Inlay hints are luau-lsp's, placed by the map, and on by default (Round 8; declaration-line exclusion superseded by D213)
 
 **Question.** Which hints does a `.mint` file show, where, and who switches them?
 
@@ -2553,4 +2553,265 @@ The ten steps of `mint packages sync`:
 **Stale-link-file (and `.gitkeep`) limitation.** Because Mint never opens files or inspects `_Index`, a `<old_alias>.lua` left in `Packages/` after `<old_alias>` was removed from `wally.toml` (before `wally install` has cleaned the folder) looks identical by name and type to a hand-made `.lua` file and is reported by the Step 4 scan, with the explicit note that it may be a link file from a removed dependency. Likewise, `mint init --packages wally` writes `Packages/.gitkeep` so Rojo 7.7.0 accepts the mapped `$path` before the first install (D189/D194); until the first `wally install` removes it, `.gitkeep` is reported as an unrecognised file on the first `sync`. Neither is silently exempted without an owner decision.
 
 **How to verify.** Red-first reproduction test (`owner_repro_new_dependency_installs_before_writing_mapping`) plus tests `a`–`j` in `crates/mint-cli/tests/packages_cli.rs` and `crates/mint-cli/tests/setup_cli.rs`, unit tests in `crates/mint-core/src/packages/` and `crates/mint-cli/src/packages.rs`, `scripts/check-site.sh`, and the full gate `bash scripts/check-all.sh`.
+
+## D205: Multi-line Mint declarations via token-stream scanning and source-line type/default aliases (Round 15 M1)
+
+**Question.** Observation 1 (`docs/ROUND15_FINDINGS.md`) proved that `skeleton.rs`, `parser.rs`, `plugins::annotation_args`, `data_file.rs`, and `interface_file.rs` sliced declarations by physical line (`line_stop` / `source.lines()`), causing continuation lines of valid Luau multi-line types, table literals, parameter lists, return types, annotations, `struct` fields, and `interface` signatures to fail with `MINT0101` and cascading `MINT0102` (`code outside func`). How should Mint parse and emit multi-line declarations across classes, `extends System`, `extends Component`, `struct`, and `interface` so that:
+1. every construct accepted by `luau-lsp 1.70.1` (`docs/ROUND15_SYNTAX.md` `S01`–`S25`, including top-level `const` and multi-return type packs `(T, U)`) is accepted;
+2. single-line generated Luau stays 100% byte-identical across all 27 existing golden files;
+3. multi-line generated Luau stays strictly line-preserving (`remap` empty in `.mintmap`), maps diagnostics inside multi-line types and expressions to their exact `.mint` line and column, and never emits duplicate `generated: true` diagnostics on line 1 when a multi-line type contains an error (`numebr`)?
+
+**Choices and reasons.**
+1. **Token-stream scanning with delimiter + continuation lookahead (`skeleton.rs`, `parser.rs`, `plugins/mod.rs`, `data_file.rs`, `interface_file.rs`, `salvage.rs`).**
+   - Tokenization continues to run through `full_moon`'s Luau lexer (`lexer.rs`), so multi-line strings (`[[...]]`, `` `...` ``) and comments (`--`, `--[[...]]`) are single tokens or trivia before delimiter counting begins; unbalanced `(`, `{`, `[` or `end` inside strings/comments never confuse bracket tracking.
+   - `advance_line` and `tok_line_end` advance to the line where a multi-line token *ends* (`span.end - 1`), not where it started (`span.start`), so multi-line long strings and interpolated strings inside `var`, `has`, `func`, and `local` declarations are never sliced mid-token.
+   - Declaration tails (`scan_var_tail`, `scan_type_tail`, `scan_return_type_tail`, `has`, `struct`, and top-level `local`/`const`/`type`/`export`) probe line-by-line until `delimiter_state` is balanced (`Ok(None)`), `full_moon` accepts the prefix statement/type, **and** the next line does not start with a Luau continuation token (`|`, `&`, `->`, `+`, `-`, `*`, `/`, `..`, `.`, `:`, `and`, `or`, `then`, `else`, `elseif`, etc.). Generic `<>` depth (accounting for `>>` / `>>>`) is also tracked before `=` in `type Name<\n T\n> = ...`.
+   - When a genuine delimiter is left unclosed before a top-level declaration boundary (`is_member_decl_start` at column 1 or `end` / EOF), the scanner stops and emits a single `MINT0101` pointing at the unclosed opener token with zero follow-up `MINT0102` cascade (`E01`–`E04`).
+2. **Two-representation types (compact schema strings + exact source byte ranges).**
+   - `ClassSchema` (`Field.type_name`, `Parameter.type_name`, `Method.returns`) stores `compact_text` (inter-token newlines collapsed to spaces) so `mint schema`, `@remote`/`@replicated` wire type checks, `component` requirement matching (`normalize_luau_type`), and completion see normalized single-line Luau types.
+   - `FieldDecl.{type_range, init_range}`, `FunctionDecl.{param_spans, return_range}`, `ParsedClass.signal_param_spans`, `DataMember.{type_range, default_range}`, and `InterfaceMember.{param_spans, return_range}` retain exact `Range<usize>` slices in `source` for codegen and `project_loader` cross-file reference spans.
+3. **Monotonic `EditBuilder` and source-line `__mint_*` aliases (`codegen.rs`, `codegen/system.rs`, `codegen/component.rs`, `data_file.rs`, `interface_file.rs`).**
+   - Single-line declarations (`!source[range].contains('\n')`) take the unchanged fast path (0 golden diffs).
+   - Multi-line declarations emit user types and expressions **once, verbatim (or line-preserving resolved) on their exact `.mint` lines** via `EditBuilder`:
+     - multi-line field types → `type __mint_fty_<field> = <verbatim>` + `__def_<field>()` / `__ready_<field>()` / `___sdef_<field>` / `__component_default_<field>`;
+     - multi-line signal parameter types → `type __mint_sig_<i>_<j> = <verbatim>`;
+     - multi-line function parameter types & defaults → `type __mint_mp_<fn>_<i> = <verbatim>` + `local function __mint_md_<fn>_<i>(...) return <resolved> end`;
+     - multi-line single return types → `type __mint_mr_<fn> = <verbatim>`;
+     - multi-line return type packs `(boolean, string)` / variadics `...T` (which Luau rejects in `type R = (A, B)` aliases, verified via `luau-lsp analyze`) → validated with `is_valid_luau_return_type` (`type __MintReturnCheck = () -> <ret>`) and emitted via a function-signature alias `type __mint_msig_<fn><__S> = (self: __S, ...) -> <verbatim ret>` (or non-generic for static/`System` functions) paired with `local ___chk_<fn>: __mint_msig_<fn><Internal> = <target>` in the epilogue;
+     - multi-line `struct` members → `type __mint_sty_<field> = <verbatim>` + `local function __mint_sdef_<field>(): __mint_sty_<field> return <verbatim> end`;
+     - `interface` files → `interface_file::emit_preserving_lines` wired into `build/emit_classes.rs`.
+   - Every generated epilogue surface (`export type`, `Class.new`, `type *Class`, `Struct.new`) references only the `__mint_*` alias names rather than repeating raw multi-line type text after `-- [mint] generated`. Consequently, a typo like `numebr` is checked by `luau-lsp` once at its exact 1-to-1 `.mint` line and column (`Place::Exact`), with **zero** `generated: true` duplicate findings on line 1.
+
+**How to verify.** `docs/ROUND15_SYNTAX.md` (`S01`–`S25`, `N01`–`N04`, `E01`–`E04`), `crates/mint-cli/tests/round15_red.rs` (`obs1_*`, `m1_*`), `crates/mint-cli/tests/round15_real.rs` (`obs1_*`, `m1_real_*` under `luau-lsp 1.70.1` + `rojo 7.7.0`), and `bash scripts/check-all.sh`.
+
+## D206: Intra-file declaration and semantic error collection without false unknown-name cascades (Round 15 M2; supersedes D151's declaration-stop rule)
+
+**Question.** `D151` (Round 7.1) collected errors across `func` bodies in `codegen.rs`, but deliberately stopped at the first header, declaration, or field semantic error in a file because continuing with an incomplete member list could cause `MINT0320` (`unknown name`) false cascades in method bodies. Observation 2 (`docs/ROUND15_FINDINGS.md`) showed that in practice a single file with multiple broken `var`/`func` declarations or multiple untyped/invalid fields forced the author to fix errors one by one in both `mint check` and `mint lsp`, and a blank line 1 could leave `type-checking-paused` anchored on a zero-width range `(0,0)-(0,0)` where editors may not underline anything. How should Mint report every independent error in a file in one pass while preserving Round 5's one-mistake-one-error rule and avoiding `D151`'s false-cascade hazard?
+
+**Choices and reasons.**
+1. **Declaration-boundary recovery across all file kinds (`parser.rs`, `skeleton.rs`, `data_file.rs`, `interface_file.rs`, `memo.rs`).**
+   - `parse_header_recovering`, `parse_class_recovering`, `data_file::parse_recovering`, and `interface_file::parse_recovering` collect `Diagnostics` and advance to the next safe declaration boundary (`recover_after_decl_error` in classes, `recover_struct_member` in structs/enums, `recover_iface_member` in interfaces).
+   - When a `func` or `on` signature fails (`func BadSig(x:)`), `skeleton.rs` records the member name (preventing bogus duplicate/missing confusion) and skips cleanly past its balanced `block_end` (`end`) so statements inside the skipped body are never misread as top-level `MINT0102` (`code outside func`).
+   - `crate::memo::{header, class}` caches the `(T, Diagnostics)` pair keyed by `(source, default_side, plugins.plugins.len())`, preserving Round 8's incremental `Session` parse memoization while ensuring pluginless callers can never poison plugin-enabled parses.
+2. **Explicit stop-early boundaries where recovery is not provably safe (recorded in `docs/ROUND15_FINDINGS.md`).**
+   - Intra-file declaration recovery stops only in three cases where token or block boundaries past the fault do not exist: (a) lexer failure (`unterminated string` / unclosed `--[[` comment), (b) `func` / `on` / `local function` / `const function` missing its closing `end` (`block_end == None`), and (c) unclosed `(`, `{`, or `[` in `struct` / `interface` swallowing `end` / EOF (`E03`).
+3. **Collect-all semantic & codegen pass with partial-class `MINT0320` withholding (`project_loader.rs`, `codegen.rs`, `codegen/system.rs`, `codegen/component.rs`).**
+   - In `compile_project`, `compile_system`, and `compile_component`, early `return Err(...)` exits on field type inference (`MINT0401`), `@ready` rules (`MINT0101`, `MINT0501`), unsupported `reactive` types (`MINT0721`), reserved member names (`MINT0101`), private-vs-local collisions, field initializer resolution (`MINT0320`), and standalone lifecycle checks (`MINT9001`) now accumulate into the per-class `Diagnostics` collector alongside all function body errors (`MINT0301`, `MINT0320`).
+   - In `project_loader::index_project`, when any file prevents codegen from running:
+     - For files whose declarations parsed completely (`!failed[id]`), `local_class_semantic_errors(..., partial = false)` and `body_syntax_errors` report all independent field errors (`MINT0401`, `MINT0501`, `MINT0721`, reserved names) and body Luau syntax errors (`MINT0301`) even while another file in the project is broken.
+     - For files with declaration parse errors (`partial = true`), `local_class_semantic_errors(..., partial = true)` and `body_syntax_errors` run every check that does **not** depend on unparsed declarations (bare `var` `MINT0401`, `@ready` / `reactive` / reserved-name errors, `System`/`Component`/`@bind` rules `MINT1302`/`1303`/`1401`–`1409`/`1501`, and `MINT0301` syntax errors in parsed `func` bodies), while **withholding `MINT0320` unknown-identifier checks** on that partially-parsed file so an unparsed declaration never cascades false unknown-name errors (`D151`'s concern).
+4. **Visible, explicit `type-checking-paused` notice (`crates/mint-cli/src/lsp/luau.rs`).**
+   - Anchors `type-checking-paused` across the first non-empty line (falling back to line 1 only on a completely empty file) so a blank line 1 never hides the diagnostic on a zero-width `(0,0)-(0,0)` range.
+   - States explicitly what is paused and why (`"Luau type checking is paused: Mint reports N error(s) in this project (the first is at FILE:LINE: [CODE] MESSAGE), so there is no generated Luau for luau-lsp to check. Type errors are not shown for this file until the project compiles again."`) and attaches up to 5 blocking error locations in `relatedInformation` when `textDocument.publishDiagnostics.relatedInformation` was advertised by the client.
+
+**How to verify.** `crates/mint-cli/tests/round15_red.rs` (`obs2_*`, `m2_*`), `crates/mint-cli/tests/collect_all.rs`, `crates/mint-cli/tests/lsp_paused.rs`, `crates/mint-cli/tests/render_golden.rs`, `crates/mint-core/tests/round3_diagnostic_matrix.rs`, and `bash scripts/check-all.sh`.
+
+## D207: Fast Mint-native closed-world checks, `luauDiagnostics` routing, and narrow translation-artefact filtering (Round 15 M3)
+
+**Question.** While typing in `.mint`, relying on `luau-lsp` for every member or service typo means waiting for a clean Mint compile, a built `out/` tree, and `luau-lsp` analysis — or seeing noisy `luau-lsp` diagnostics on half-written unsaved edits and translation artefacts (`Luau.LocalUnused` on `extends System` when `className != file_stem`, Observation 4). Which checks can Mint perform natively on unsaved text without a build, which checks must remain in `luau-lsp`, how should `luau-lsp` diagnostics be routed in `mint lsp`, and which `luau-lsp` findings may be filtered?
+
+**Choices and reasons.**
+1. **Mint-native closed-world checks on unsaved text without `out/` or `luau-lsp` (`crates/mint-core/src/body/spike.rs`, `crates/mint-core/src/build/validate.rs`).**
+   - Implemented in `validate::project` (shared by `Session::check`, `mint check`, and `mint build`, running purely in memory on `BuildContext` without writing `out/` or invoking `luau-lsp`) using `MINT0320` (`Certainty::Probable`, `applicability: "none"`, `fix: ""`, with `did_you_mean` hints in the message when a close candidate exists):
+     - **`Enum.<Variant>`:** checks unshadowed dot/colon access on visible Mint `enum` modules whose `DataFile` parsed without errors (`data_errors.is_empty()`), after lowering valid `match`/`case` arms (`transform_with_enums` so `case Enum.Bad` continues to report `MINT0811`).
+     - **`Struct.<Member>`:** checks unshadowed module-table access on visible Mint `struct` modules (`new` and `clone`).
+     - **`System.<Member>` / `System:<Method>()`:** checks unshadowed access on same/shared-side `extends System` modules against declared fields, reactive `<Pascal>Changed` signals, signals, methods (plus private members, `maid`, `_init`, `_ready` inside the System itself, and `onReady`/`isReady` on `@replicated` Systems), skipping `new`/`Destroy` (already reported as `MINT1409`) and cross-side facades.
+     - **`Class.<Member>` / `Class:<Method>()`:** checks unshadowed module-table access on same/shared-side ordinary Mint classes whose inheritance and component hierarchy resolved completely (`hierarchy_complete`), against `new`, `is`, `cast`, `Destroy`, `HasTag`, `AddTag`, `RemoveTag`, own/inherited static fields, own/inherited/composed/delegated public & static methods (plus own private static fields/methods inside the class itself).
+     - **`self.<member>` / `self:<Method>()`:** inside non-static methods of ordinary Mint classes (`!is_system()`, `!is_component()`, `hierarchy_complete`), checks unshadowed `self` accesses against own/inherited/composed/plugin instance fields, reactive `<Pascal>Changed` signals, signals, `has` owned fields & delegated methods, instance methods, `maid`, `target` (under `@bind`), and `Object` methods (`Destroy`, `HasTag`, `AddTag`, `RemoveTag`), skipping `__`-prefixed runtime internals and ancestor private members (already reported as `MINT0212`).
+     - **Direct `game:GetService("<Literal>")`:** checks unshadowed literal service calls against `sides::is_service` (alongside `project_loader.rs`'s existing `MINT0901`/`MINT0902` side checks).
+   - Every check honours full `full_moon` lexical shadowing (`is_free(&collector.bindings, receiver)` for parameters, `local`/`const` bindings, `for` loops, `repeat...until`, `if local`/`if const`, and closures), caller member/service/package shadowing (`caller_shadow_names`), and always exempts `complete::probe::MARKER` (`"__mint_cursor__"`).
+   - **Candidates deliberately left in `luau-lsp` (not duplicated in Mint):**
+     - *Open-world Luau / Roblox `.d.luau` type names (`numebr`, `Part`, generic type arguments):* Mint does not parse `globalTypes.d.luau`; guessing type names caused the `MINT0102` false errors in Observation 1 (`obs1_`).
+     - *Member access on local variables, parameters, and arbitrary expressions (`a:MisspelledPing()`, `arg:BogusParamMethod()`):* requires full Luau flow/type inference and generic instantiation; keeping `Session::build` permissive here lets `out/` emit so `luau-lsp` checks strict structural types (`obs5_`, M4).
+     - *General Luau expression type mismatches, call argument counts/types, return-type checking, and nil narrowing:* owned by `luau-lsp` (D123).
+     - *Raw `require(...)` Instance paths:* depend on external Rojo tree mappings outside `src/`.
+     - *Save-stage lints:* remain governed by `onChange` so heuristic warnings never distract mid-keystroke.
+2. **Routed `luau-lsp` diagnostics via `initializationOptions.luauDiagnostics` (`crates/mint-cli/src/lsp/{server.rs,luau.rs}`).**
+   - Every `luau-lsp` diagnostic carries `source: "luau-lsp"` (Mint's own carry `source: "mint"`).
+   - `luauDiagnostics` accepts `"on-save"` (**default**), `"live"`, or `"build-only"`:
+     - `"on-save"`: tracks `saved_hash` on each open `Document` (`didOpen` and `didSave` update `saved_hash`; `didChange` sets `dirty = hash(text) != saved_hash`). While `dirty`, `luau_refresh` withholds `source: "luau-lsp"` diagnostics on that buffer while Mint's own diagnostics update live and `luau-lsp` stays synced in memory for hover, definition, and instant publish on `didSave` (or undo back to `saved_hash`).
+     - `"live"`: delivers `source: "luau-lsp"` diagnostics on unsaved `didChange` edits as well as saves.
+     - `"build-only"`: suppresses `luau-lsp` diagnostics (and `type-checking-paused` notes) in `mint lsp` so only `mint check` and `mint build` report them, while keeping hover, go-to-definition, completion, and inlay hints active when `luauLsp: true`.
+   - Any unrecognised string or non-string value in `initializationOptions.luauDiagnostics` emits a `window/showMessage` + `window/logMessage` warning naming the invalid value and valid modes (`"live"`, `"on-save"`, `"build-only"`), logs to the trace, and falls back to `"on-save"` without crashing.
+3. **Narrow translation-artefact filter (`codegen::filtered_alias_unused_artefact`, `lsp/luau.rs`, `check.rs`).**
+   - Filters **only** `Luau.LocalUnused` (`Variable '<alias>' is never used; prefix with '_' to silence`) when `<alias> != <file_stem>` and the diagnostic's generated Luau line and column match the exact compiler-emitted System prologue `local <file_stem> = {} :: any; local <alias> = <file_stem>; ` (`codegen/system.rs:895–905`, Observation 4).
+   - Records `filtered translation-artefact diagnostic on <file>: Luau.LocalUnused for System className alias '<alias>'` in the LSP trace whenever fired.
+   - Never filters author-written `local <alias> = ...` on any user line, unused `service` declarations, other unused locals, or `Unknown global 'script'` / `Unknown type` (Observation 5 proved hiding those masks broken cross-class types; M4 fixes their codegen/Rojo causes directly).
+
+**How to verify.** `crates/mint-cli/tests/round15_red.rs` (`m3_*`), `crates/mint-cli/tests/round15_real.rs` (`obs4_*`, `m3_real_*`), `crates/mint-cli/tests/{lsp_luau.rs,lsp_paused.rs,lsp_step3.rs}`, `scripts/site_gen.py --check`, and `bash scripts/check-all.sh`.
+
+## D208: Line-preserving exported class types for distinct `className`s and Rojo/Lune `init.mint` module paths (Round 15 M4)
+
+**Question.** Observation 5 and Caution 8 (`docs/ROUND15_FINDINGS.md`) proved two real compiler bugs when classes reference each other across files and subfolders:
+1. **Bug 5A (`className != file_stem`, e.g. `src/HeroFile.mint` with `className Hero`, `src/x/n.mint` with `className NClass`, `src/CompFile.mint` with `extends Component` + `className HealthComp`):** every importer emitted `local NClass = require(script.Parent.x.n); type NClass = NClass.NClass; `, while `codegen.rs` and `codegen/component.rs` exported only `export type <file_stem>` (`export type n`, `export type HeroFile`, `export type CompFile`) and did not bind `<ClassName>` in the declaring file's own `ResolveContext` or prologue. Under `luau-lsp 1.70.1`, `type NClass = NClass.NClass` failed with `Luau.TypeError: Unknown type 'NClass.NClass'` and bound `NClass` to `*error-type*`, silently disabling strict member checking on every typed field and parameter (`arg:BogusParamMethod()` produced zero errors — confirming Caution 8!).
+2. **Bug 5B (`init.mint` -> `<dir>/init.luau`, e.g. `src/init.mint` or `src/sub/init.mint`):** Rojo 7.7.0 collapses `<dir>/init.luau` onto `<dir>` itself as a `ModuleScript` (no child named `init`), and Lune 0.11.1 rejects `require("./sub/init")` and `require("./x/n")` from `init.luau` (`could not resolve child component "init" (ambiguous)`), requiring `@self/...` for children of an `init.luau` module and `<parent>/<dir>` when requiring an `init.luau` module from outside. `RojoMap` and `lune_require` treated `init.luau` like an ordinary child file, producing `Unknown require` in `luau-lsp` and runtime require errors in Lune.
+
+**Choices and reasons.**
+1. **Exporting the structural type under `<ClassName>` with a `<file_stem>` compatibility alias (`codegen.rs`, `codegen/component.rs`).**
+   - When `className == file_stem` (or `className` is omitted), generated Luau is **100% byte-identical** to previous rounds across all 34 snapshot projects and 162 `.mint` files.
+   - When `className` (`exported_type`) differs from `file_stem` (`name`):
+     - In `codegen.rs`, the `-- [mint] generated` epilogue (after all user lines, keeping `.mintmap` `remap` empty and strictly line-preserving) emits `export type {exported_type} = ...` followed by `export type {name} = {exported_type}`, types `new`, `cast`, `Destroy`, `HasTag`, `AddTag`, `RemoveTag`, and public/override methods against `{exported_type}` (so `luau-lsp` hover and `Luau.TypeError` messages display the author's `className` rather than the file stem), adds `{alias}` to `scoped_locals`, and binds `local {alias} = {name}; local _ = {alias}; ` in the line-1 prologue so self-references (`Hero.new()`, `Hero.cast(v)`, `v is Hero`, `var rival: Hero?`) inside the declaring file compile and type-check cleanly without `Luau.LocalUnused`.
+     - In `codegen/component.rs`, the descriptor epilogue emits `export type {exported_type} = ...` followed by `export type {file_stem} = {exported_type}`, so both importer `type HealthComp = HealthComp.HealthComp` and host `use` intersections (`__mint_component_0.CompFile`) resolve.
+     - `codegen/system.rs` already exported `export type {alias} = {name}`, and `data_file.rs` / `interface_file.rs` already exported `{declared_name}`.
+2. **Exact Rojo 7.7.0 and Lune 0.11.1 `init.mint` module-node resolution (`rojo.rs`, `build/mod.rs`, `build/validate.rs`).**
+   - `RojoMap::instance_path` pops `"init.luau"` / `"init.lua"` onto the parent directory node (still enforcing `instance.len() >= 2` so mapping an `init.luau` directly onto a DataModel service fails cleanly with `MINT0602`), and `RojoMap::module_require` emits `require(script.<descendant>)` when `to` is a strict descendant of `from` (`src/init.mint` -> `src/x/HeroFile.mint` emits `require(script.x.HeroFile)`, matching the owner's `script.x.n` path), `require(script.Parent)` for child -> `sub/init.mint`, and `require(script.Parent.Parent)` for grandchild -> root `init.mint`.
+   - `lune_require` resolves `init.luau` -> descendant via Luau's `@self/<rel>` prefix and collapses `/init.luau` targets to their directory name (`../sub`, `../../shared`), verified against real `lune 0.11.1`.
+   - `validate::check_init_module_collisions` rejects colliding `<dir>.mint` + `<dir>/init.mint` pairs on the same side (and `src/Mint/init.mint` colliding with `shared/Mint`) with `MINT0101` before codegen or Rojo runs.
+
+**How to verify.** `crates/mint-cli/tests/round15_red.rs::m4_distinct_class_name_exports_type_and_init_mint_resolves_rojo_and_lune_paths`, `crates/mint-cli/tests/round15_real.rs::{obs5_*,m4_real_*}` (verified with real `luau-lsp 1.70.1`, `rojo 7.7.0`, and `lune 0.11.1`), `bash scripts/check-snapshot.sh` (34 projects, 162 `.mint` files byte-identical), and `bash scripts/check-all.sh`.
+
+## D209: Atomic `.mint/lsp/sourcemap.json` refresh and external Zed Luau extension popup diagnosis (Round 15 M5)
+
+**Question.** Observation 6 (`docs/ROUND15_FINDINGS.md`) reported an editor popup on `Mint-Test`: `"Failed to load sourcemap.json for workspace 'Mint-Test'. You can use the Studio Plugin for DataModel info instead"`. M5 requires establishing with evidence whether `mint lsp` or an external language server caused it, hardening any sourcemap timing/atomicity path inside `mint lsp` without filtering real sourcemap errors, and documenting the prevention + owner check.
+
+**Choices and reasons.**
+1. **Evidence that the popup originates from Zed's external Luau extension (`luau-lsp`), not `mint lsp`.**
+   - `luau-lsp` (`src/RobloxLanguageServer.cpp:22–36`) formats `"Failed to load " + config.sourcemap.sourcemapFile + " for workspace '" + name + "'..."`.
+   - Both `luau-lsp` children managed by `mint lsp` (`crates/mint-cli/src/lsp/luau.rs` and `body.rs`) pass `"workspaceFolders": [{"uri": root_uri, "name": "mint"}]` (never the folder basename `'Mint-Test'`) and `"sourcemapFile": ".mint/lsp/sourcemap.json"` (never root `'sourcemap.json'`), start only after `out/` exists and `rojo sourcemap` succeeds, and log child `window/showMessage` notifications to `stderr` (`mint lsp: luau-lsp: ...`) without forwarding editor popups.
+   - Reproducing Zed's standalone Luau extension by starting `luau-lsp lsp` directly on `Mint-Test` with `"name": "Mint-Test"` and default settings (`autogenerate = false`, `sourcemapFile = "sourcemap.json"`) and opening `out/shared/Hello.luau` produces the exact character-for-character `window/showMessage` popup (`round15_real::m5_real_mint_lsp_lifecycle_and_standalone_luau_lsp_popup_reproduction`).
+2. **Atomic `.mint/lsp/sourcemap.json` write (`crates/mint-cli/src/lsp/luau.rs`) with zero error hiding.**
+   - `Preparer::prepare` now runs `rojo sourcemap` against a unique sibling temporary path (`sourcemap.json.tmp.<pid>.<n>`) and atomically renames it onto `.mint/lsp/sourcemap.json` (cleaning up the temporary file on failure), preventing any partial/truncated file on disk if `rojo` fails mid-write or if `preparer` and `probe_preparer` refresh while a running `luau-lsp` child reads `.mint/lsp/sourcemap.json`.
+   - Child `luau-lsp` warnings on `stderr` are left completely unfiltered so real sourcemap load failures are never hidden.
+3. **Documentation and owner check `R15-06`.**
+   - Documented the exact symptom, root cause, and `.zed/settings.json` configurations (`"languages": { "Luau": { "language_servers": ["!luau-lsp", "..."] } }` or `sourcemapFile = ".mint/lsp/sourcemap.json"`) in `docs/ZED.md`, `docs/LSP.md`, and `site/pages/guide/editor.md` (+ `site/pages/th/guide/editor.md` with `reviewed: false`), paired with live-Zed owner check `R15-06`.
+
+**How to verify.** `crates/mint-cli/tests/round15_red.rs::m5_atomic_sourcemap_write_preserves_valid_sourcemap_and_never_emits_popup`, `crates/mint-cli/tests/round15_real.rs::{obs6_*,m5_real_*}`, `bash scripts/check-site.sh`, and `bash scripts/check-all.sh`.
+
+## D210: Completion outside functions, bare type catalog, and wire-type completion (Round 15 M6)
+
+**Question.** Observation 3 (`docs/ROUND15_FINDINGS.md`) reported that outside function bodies, Mint offered no completions for top-level Luau constructs (`type`, `export`) or type annotation positions (`var a: `, parameter types, return types, `type Name = `, and body `local x: `). M6 requires offering compiler-valid completions in those positions without duplicates, inserting only the bare name, using a reliable repository source for Roblox types, and keeping ordinary completion and `mint lsp` start-up unchanged.
+
+**Choices and reasons.**
+1. **Verified bare Roblox type catalog (`scripts/gen-data.py` -> `data/roblox-types.json`, `907` types).**
+   - `spikes/roblox/API-Dump.json` contains 929 non-deprecated, non-`Internal*` `Instance` classes plus member `DataType` names, but 28 API-Dump classes (`UIBlur`, `AnimationGraphDefinition`, etc.) are absent from `spikes/analyze/globalTypes.d.luau` and fail `--!strict` `luau-lsp analyze`, while non-exported aliases (`ContentId`) and generic definitions (`SharedTable` is 0-arg, whereas parametric definitions require `<...>`) also fail bare type positions.
+   - `scripts/gen-data.py` deterministically intersects non-`Internal*`, non-`Deprecated` `API-Dump.json` classes, member `DataType` names, and core engine types (`RBXScriptSignal`, `RBXScriptConnection`, `RaycastResult`, `EnumItem`) with `declare extern type` and zero-required-arg `export type` entries in `spikes/analyze/globalTypes.d.luau`, writing `907` verified bare types to `data/roblox-types.json` (checked by `scripts/check-data.sh` and tested against `--!strict` `luau-lsp 1.70.1`).
+2. **Compiler-faithful lexical dispatch in `mint_core::complete` (`complete.rs`, `complete/probe.rs`, `lsp/complete.rs`).**
+   - Added `ItemKind::Type` (mapped to `CompletionItemKind::TYPE_PARAMETER` / `25` in `lsp/complete.rs`) so type items stay distinct from value/declaration items and require zero child `luau-lsp` processes at `mint lsp` start-up.
+   - Added `"type"` and `"export"` at member-line start (never after `@annotations` or `private`/`static`/`reactive` modifiers, which the skeleton parser rejects) and `"type"` after `"export "`.
+   - Offered bare types in `[private|static|reactive] var <name>: |`, `requires var <name>: |`, `[override|private|static] func <Name>(..., <param>: |)` (including mid-line before `)` or `,` and with half-written earlier parameters), `func <Name>(...): |`, `[export] type <Name> = |`, `local <name>: |` inside function bodies (including before `= expr`), and flat `A | |` union continuations, while `complete/probe.rs` suppresses the second `luau-lsp` body probe on `local` / `const` / `for` header lines before `=` or `in`.
+   - Enforced compiler rules at every position: duplicate member/parameter/type-alias names (including synthetic `@bind` `target`, self-aliases, and class-name/stem collisions) return `None`; `@replicated var` and `@remote static func` restrict offerings to `remote::resolve_type`-valid wire types (`number`, `string`, `boolean`, `Vector2`, `Vector3`, `CFrame`, `Color3`, plus `Side::Shared` `enum`s and wire-valid `struct`s; `Player` only on parameter 0 of `@server` `@remote static func`; `None` on `@client` `@remote` return types and non-`static` `@remote func`).
+
+**How to verify.** `crates/mint-cli/tests/round15_red.rs::{obs3_*,m6_*}`, `crates/mint-core/tests/complete_properties.rs` (`49` line beginnings, `5,715` compiled projects, `0` failures), `bash scripts/check-data.sh`, `bash scripts/check-site.sh`, and `bash scripts/check-all.sh`.
+
+## D211: Long-term language server direction (`docs/LSP_DIRECTION.md`, Round 15 M7)
+
+**Question.** Given the measurements in M0–M6 (`docs/ROUND15_FINDINGS.md`, `D205`–`D210`) and earlier LSP rounds (`Round 6 M6`, `Round 8`), should Mint (a) rely on live `luau-lsp` as primary feedback, (b) pair fast Mint-native checks and completion with routed `luau-lsp` (`on-save` default), or (c) build a Mint-owned Luau type checker to replace `luau-lsp`?
+
+**Choices and reasons.**
+1. **Adopt Option (b) and keep `luau-lsp` (documented in `docs/LSP_DIRECTION.md`).**
+   - Every Round 15 owner issue came from Mint's front-end line splitting (`M1`), single-error early return + whole-project compile gate (`M2`), missing closed-world unsaved checks / unrouted live `luau-lsp` delivery / `extends System` alias prologue (`M3`), `export type` file-stem mismatch + `init.mint` require paths (`M4`), or Zed's standalone Luau extension (`M5`) and missing top-level/type completion (`M6`) — none came from a defect in `luau-lsp`'s `--!strict` type solver.
+   - Option (b) delivers instant unsaved diagnostics and top-level/type completion without `out/`, `rojo`, or `luau-lsp` and while other files fail to compile, while retaining 100% parity with Luau `--!strict` and Roblox's `20,016`-line `globalTypes.d.luau` (`851 KB`) at save/build time and for hover, signature help, inlay hints, and `.` / `:` body completion.
+2. **Do not start Option (c) (a Mint-owned Luau type checker) now.**
+   - Replacing `luau-lsp` would save `~280–650 MB` RSS across two child processes and remove the `rojo` / `out/` bootstrap step, at the cost of re-implementing and perpetually tracking Luau's bidirectional inference, type refinements, generics/type packs, overloaded `declare extern type` hierarchies, and lints — while `70%` of the `2.4 s` 1,000-class check time (`1.7 s`) is currently Mint's own non-incremental cross-file passes (`D136`), not `luau-lsp`.
+   - `docs/LSP_DIRECTION.md` explicitly records remaining open work under Option (b) (`D136` incrementality, first-run `out/` setup, compound type completion, declaration hover, workspace `references`/`rename`) and what could not be measured headless (`R15-01`–`R15-08` in live Zed, 1,000-class body completion, and live Windows editor sessions).
+
+**How to verify.** `docs/LSP_DIRECTION.md` and `bash scripts/check-all.sh`.
+
+## D212: Space trigger gating, mid-word type replacement ranges, compound/multi-line type contexts, and `struct`/`interface` type completion (Round 15B; extends D210)
+
+**Question.** In live Zed 1.30.x, typing `var a: ` did not open completion automatically, editing or tabbing into an existing/snippet type (`var count: |number = 0`, `var count: num|ber = 0`) offered zero items, and compound (`{ x: | }`, `(a: |) -> |`, `typeof(x) | |`, `val :: |`), multi-line (`var count:\n    |`), `struct`, and `interface` type positions either returned empty or offered wrong member keywords. How should `mint lsp` and `mint_core::complete` handle Zed's keystroke flow and all Luau type positions without noisy popups on ordinary spaces?
+
+**Choices and reasons.**
+1. **Add `" "` to `completionProvider.triggerCharacters` (`["@", ".", ":", " "]`) with strict `" "` gating (`server.rs`, `lsp/complete.rs`).**
+   - Zed auto-requests completion after `var name: `, `extends `, `use `, `implements `, `on `, `func f(p: `, `func f(): `, and `local x: ` only when `" "` is in `triggerCharacters`.
+   - Whenever `context.triggerKind == 2` and `triggerCharacter == " "`, `lsp/complete.rs` returns an empty `CompletionList` immediately if `line_before_cursor.trim().is_empty()` (blank/indentation spaces) or `body::probe` applies (spaces inside function bodies), preventing popup spam on ordinary whitespace and preventing unnecessary `luau-lsp #2` queries on every space in a function body.
+2. **Replace full identifier spans in type positions (`Answer::end`, `suffix_after_word_code`).**
+   - `mint_core::complete::Answer` now carries `end: usize` alongside `from`. In type positions, `end` extends across any trailing identifier characters after the cursor (`suffix_word_len`), and lexical gates inspect `suffix_after_word_code` (`= ...`, `)`, `,`, `}`, `|`, `->`) rather than requiring `suffix_code.is_empty()`. Non-type positions keep `suffix_word_len == 0` so mid-word keyword edits preserve existing behaviour (`lsp_completion`).
+3. **Compound, multi-line, `::` cast, `struct`, and `interface` type dispatch (`complete.rs`, `complete/probe.rs`, `salvage.rs`).**
+   - Extended `mint_core::complete` to `FileKind::Struct` fields and `FileKind::Interface` method parameter/return types, nested table/tuple/function-arrow types (`{ x: | }`, `(a: |) -> |`, `(A | |)`), `::` type-cast RHS (`probe.rs::last_type_cast_rhs`), and multi-line `var` / `func` type continuations (`salvage::line_continues_expr`, breaking out when the next line starts a new member declaration via `starts_new_member_decl`).
+
+**How to verify.** `crates/mint-cli/tests/round15b_red.rs::r15b_a_*`, `crates/mint-cli/tests/round15b_real.rs::r15b_a_*`, and `crates/mint-core/tests/complete_properties.rs`.
+
+## D213: Compiler-backed inlay hints on Mint `var` and void `func` declarations alongside `luau-lsp` body hints (Round 15B; supersedes D157's declaration-line exclusion)
+
+**Question.** `D157` dropped all inlay hints on lines Mint rewrites (`var`, `func`, `signal`). Even if `luau-lsp` hints were kept there, Mint lowers unannotated `var x = 1` to `self.x = 1` inside `Class.new` (where `luau-lsp` emits zero property type hints) and lowers `Class` tables with `:: any` (causing `luau-lsp 1.70.1` to emit `: ...any` on methods and `: string` on `: string?`). How should `mint lsp` provide accurate, non-speculative inlay hints on Mint `var` and `func` declarations?
+
+**Choices and reasons.**
+1. **Compute exact `DeclHint`s in `mint-core` (`build/session.rs::compute_decl_hints`, `Source::decl_hints`).**
+   - For `FileKind::Class` unannotated `var` declarations (`field.type_range.is_none()`): uses `skeleton::infer_field_type` plus exact `Class.new(...)` / `Enum.Variant` resolution against known project types to emit `: <Type>` (`kind = 1`, `paddingLeft = false`, `paddingRight = false`) immediately after the field identifier. When the initializer type cannot be proven with certainty (e.g., arbitrary calls or complex expressions), no hint is emitted.
+   - For `FileKind::Class` unannotated void `func` declarations (`!func.has_return_type`, excluding lifecycle `_init`, `_ready`, `_destroy`): verifies the function body contains no value-returning `return <expr>` outside nested `function` literals and places `: ()` (`kind = 1`) immediately after the closing `)` of the parameter list (supporting both single-line and multi-line signatures). Unannotated value-returning `func` declarations omit the hint rather than guessing.
+2. **Merge and clip in `lsp/hints.rs` while keeping `D157`'s filter on generated `luau-lsp` lines.**
+   - `lsp/hints.rs` keeps dropping `luau-lsp`'s raw hints on rewritten declaration lines (preventing `: ...any` and `: string`-for-`string?` artefacts) and merges `Source::decl_hints` into the sorted hint list, respecting `Options::inlay_hints`, `Options::luau`, client `variableTypes` / `functionReturnTypes` preferences, requested line-range clipping, and UTF-8/UTF-16/UTF-32 column conversion.
+
+**How to verify.** `crates/mint-cli/tests/round15b_red.rs::r15b_b_*`, `crates/mint-cli/tests/round15b_real.rs::r15b_b_*`, `crates/mint-cli/tests/lsp_hints.rs`, and `crates/mint-cli/tests/lsp_hints_real.rs`.
+
+## D214: Current-state project input capture (`Check::inputs`), `watched_pending` tracking, and explicit `class_name` indexing (Round 15B)
+
+**Question.** Why did project class names (`Position`, `Goblin`, `Spatial`) intermittently disappear or revert to old renamed names (`GoblinKind`) in type completion across multi-file Zed editing sessions?
+
+**Choices and reasons.**
+1. **Capture `Check::inputs` before `load_sources_cached` can fail (`build/discover.rs`, `build/session.rs`).**
+   - Whenever any file in the project failed to parse (including the half-typed declaration being completed!), `Check::sources` was empty, and `lsp/complete.rs::project_files` fell back to `project.compiled` — resurrecting stale class names from an older build and hiding newly created files.
+   - `discover::run` now populates `ctx.inputs` (`Check::inputs`) immediately after source discovery, before `load_sources_cached` runs. `project_files` prefers `project.last` (`sources`, else `inputs`) overlaid with all open editor buffers, never falling back over `project.last` to stale `project.compiled`, and uses `Project::watched_pending` so disk re-scans happen only when file-watcher events are still unindexed (zero disk reads per keystroke).
+2. **Match `schema.class_name` only across files (`complete.rs`).**
+   - Cross-file lookup in `mint_core::complete` now matches `entry.schema.class_name` only (never `entry.stem`), preventing `Sub/init.mint` (`stem == "init"`) or files where `className != stem` from colliding or mis-resolving, while preserving self-stem alias checks inside the active file.
+
+**How to verify.** `crates/mint-cli/tests/round15b_red.rs::{r15b_c_*,r15b_step2_*}`, `crates/mint-cli/tests/round15b_real.rs::{r15b_c_*,r15b_step2_*}`, and `crates/mint-cli/tests/lsp_cost.rs`.
+
+## D215: Structural `leads_back` cycle check, `disk_seen` overlay tracking, and `.luau`-before-`sourcemap.json` watcher ordering (Round 15B)
+
+**Question.** Why did project class references inside function bodies (`World`, `World.`, `Goblin.new()`) intermittently fail across warm/cold sessions, tab close, `$/cancelRequest`, or newly built classes?
+
+**Choices and reasons.**
+1. **Structural `leads_back` graph traversal (`complete.rs`).**
+   - `complete.rs::leads_back` previously used `contains_word(&entry.source, target)` over raw file text — so if `World/init.mint` contained the word `"Hello"` inside `print("Hello from World")` or a comment, `leads_back("World", "Hello")` returned `true` and dropped `World` from `Hello.mint`'s completion scope.
+   - Replaced `contains_word` with structural traversal over real Mint dependencies (`schema.parent`, `schema.components`, `schema.implements`, `schema.owned_fields`, and `import` headers).
+2. **Track `disk_seen` independently of temporary overlays and order `.luau` before `sourcemap.json` (`lsp/body.rs`, `lsp/luau.rs`).**
+   - Both `Proxy::sync` (`luau.rs`) and `Body::give` (`body.rs`) now record `disk_seen` (`0` when not yet written to `out/`) even while an in-memory `didOpen` overlay is open on a child `luau-lsp`, ensuring `FileChangeType::CREATED` (`1`) rather than `CHANGED` (`2`) is sent when `mint build` materializes a new `.luau` module on disk, and always emit `.luau` `didChangeWatchedFiles` events strictly before `sourcemap.json` (`type = 2`).
+
+**How to verify.** `crates/mint-cli/tests/round15b_red.rs::{r15b_d_*,r15b_step2_*}` and `crates/mint-cli/tests/round15b_real.rs::{r15b_d_*,r15b_step2_*}`.
+
+## D216: Navigation and `salvage::parse_schema` parity for spaceless type colons, `struct`/`enum`/`interface` outlines, and unnamed `init.mint` stems (Round 15B Step 4)
+
+**Question.** During the Round 15B Step 4 seven-surface bug hunt (`docs/ROUND15B_BUGHUNT.md`), `textDocument/definition` and `textDocument/documentSymbol` exhibited five defects (`BH-1`–`BH-4`, `BH-6`): stale `project.compiled` fallback when active buffers failed to parse, unnamed `Sub/init.mint` hijacking `local init` definitions, `class_line` jumping to line 1 comments on `struct`/`enum`/`interface`/`name` files, spaceless `pos:Position` / `pos::Position` misparsing `:` as a method call, and `salvage::parse_schema` / `Source::schema` omitting `file_kind` and members on `struct`/`enum`/`interface` files.
+
+**Choices and reasons.**
+1. **`lsp/features.rs` (`word_and_qualifier`, `class_line`, `index`, `mint_definition`, `document_symbols`).**
+   - `word_and_qualifier` treats `::` as a Luau cast (`qualifier = None`) and single `:` as a method call (`other:Get()`) only when followed by Luau call arguments (`(`, `{`, string literal), keeping spaceless `:Type` and `::Type` navigable as bare type names.
+   - `class_line` locates `className`, `name`, `struct`, `enum`, or `interface` headers after comments/annotations.
+   - `Server::index` uses `project.last` (`sources`, else `inputs`) plus all open project buffers, and `mint_definition` matches cross-file classes strictly on `schema.class_name.as_deref() == Some(name)`.
+2. **`salvage::parse_schema` and `build/session.rs` (`Source::schema`).**
+   - `salvage::parse_schema` now recognizes `enum`, `struct`, `interface`, `use`, `implements`, and `import` headers and recovers `enum` variants, `struct` fields, and bodyless `interface` `func`/`signal` declarations; `session.rs` populates `file_kind` and `fields` on `Source::schema` so `documentSymbol` reports `STRUCT` (`23`), `ENUM` (`10`, children `ENUM_MEMBER = 22`), and `INTERFACE` (`11`) consistently in both saved and unsaved states.
+
+**How to verify.** `crates/mint-cli/tests/round15b_red.rs::r15b_step4_*`, `crates/mint-cli/tests/round15b_real.rs::r15b_step4_*`, and `crates/mint-cli/tests/lsp_navigation.rs`.
+
+## D217: Comprehensive inlay hints — conservative AST table/enum/expression inference, `has`/`var` constructor parameter names, `on` handler parameter types, error-line suppression, and switchable `HintSettings` (Round 15C)
+
+**Question.** Owner verification of Round 15 + 15B (`7bfc34f`) confirmed all prior Zed checks passed, leaving one gap: inlay hints were missing on array and dictionary declarations (`var nums = {1, 2, 3}`, `var cfg = {a = 1}`, top-level `local`/`const` unsealed tables) and across several Mint-specific constructs (`has` owned fields, cross-file `Enum.Variant` fields, untyped `on` handler parameters, `<Class>.new(...)` arguments in field initializers, and `{ ... }` / `""` call arguments in bodies), and lacked per-kind switches (`docs/ROUND15C_HINTS.md`).
+
+**Choices and reasons.**
+1. **Conservative `infer_type_with_enums` (`codegen.rs`, `project_loader.rs`).**
+   - Extended syntactic AST inference (`depth <= 8`) to cover homogeneous non-empty arrays (`{T}`), sorted-key records (`{ a: T1, b: T2 }` for `NameKey` and identifier-valid string `ExpressionKey`, matching `luau-lsp 1.70.1`), homogeneous dynamic/non-identifier maps (`{ [K]: V }`, `{V}` when `K == "number"`), nested tables, validated project `Enum.Variant` (pre-scanned in `project_loader::index_project` so field types and reactive `<Field>Changed` signals see cross-file enums regardless of file order), 2-arg `Instance.new`, Roblox constructors/constants, arithmetic/concat/comparison/`not`/`#`/`if-then-else`, and `table.create`/`math.*`/`string.*`/`tostring`/`tonumber`.
+   - Kept strict soundness boundaries: empty `{}`, `nil`, mixed arrays, mixed array+record tables, `table.freeze({...})`, unknown calls, and untyped `func` default parameters (`__mint_arg_0: any?`) never guess a type.
+2. **Typed `DeclHintKind` (`build/mod.rs`, `build/session.rs`) without altering `.mintmap` declaration-line rules (`D157`).**
+   - `compute_decl_hints` emits `FieldType` on unannotated `var` and `has` fields (matched by field name on `schema.fields`, skipping `_`), `VariableType` on top-level `local`/`const` table constructors (deduplicated against real `luau-lsp` so `luau-lsp`'s exact `{| ... |}` wins when present), `ParameterName { literal_arg }` on `<VisibleClass>.new(...)` in `var`/`has` initializers, `ParameterType` on untyped `on` handler parameters across own/inherited/component/`requires var` signals, reactive `<Field>Changed`, `RunService` events, `System.<Signal>`, `<field_or_has>.<Signal>`, and `@bind` `target.<Signal>` / PascalCase `target.<Field>Changed`, plus `FunctionReturnType` (`: ()`) on void `func` declarations.
+3. **`before_argument` direct punctuation mapping, error-line suppression, and FIFO-synchronized `HintSettings` (`lsp/hints.rs`, `lsp/luau.rs`).**
+   - `before_argument` tries `exact(pair, line, column)` on non-closing/non-comma characters before scanning to a word, preserving `{ 7, 8 }`, `{}`, and `""` call-site parameter hints while keeping `)` and mutated `#left` rejected.
+   - `hints_answer` suppresses hints on 0-based lines carrying an active error diagnostic (`severity == 1`) from `project.mint`, `project.luau_findings`, or `project.luau.mapped_diagnostics`.
+   - `HintSettings` supports boolean or object `inlayHints` (`enabled`, `variableTypes`, `fieldTypes`, `parameterNames`, `parameterTypes`, `functionReturnTypes`, `typeHintMaxLength`) in `initializationOptions` and `workspace/didChangeConfiguration`, holding `Proxy::config_pending` until `mint lsp` writes its `workspace/configuration` reply to `luau-lsp` before emitting `workspace/inlayHint/refresh`.
+
+**How to verify.** `crates/mint-core/src/codegen.rs::tests::infer_type_with_enums_handles_tables_enums_and_conservative_limits`, `crates/mint-cli/tests/round15c_red.rs`, and `crates/mint-cli/tests/round15c_real.rs` (`--ignored`).
+
+## D218: Declaration-initializer completion & signature help, whole-language LSP/Zed coverage (`G01`–`G12`), syntax recovery, and `__mint_*` type-alias humanization (Round 15D)
+
+**Question.** Owner verification of Round 15C (`d37cb9f`) confirmed all Zed checks up to `R15C-04` passed, leaving completion silent outside `func` bodies (`var` initializers and other outside-`func` expressions) and motivating a full-language LSP/editor coverage audit (`docs/ROUND15D_COVERAGE.md`) and syntax robustness sweep (`docs/ROUND15B_BUGHUNT.md` §6).
+
+**Choices and reasons.**
+1. **Declaration-initializer probing (`G01`, `probe.rs`, `complete.rs`, `lsp/{complete,body}.rs`).**
+   - `probe_at` previously rejected every cursor outside `func`/`on` bodies (`me.lines[index].depth == 0` or `FileKind::Struct`). Added `probe_decl_initializer` covering `var` (`allow_self = true` only on `@ready var`), `const`, top-level `local`, `has name :=`, `func` parameter default values, and `struct` field defaults (by wrapping the `struct` probe expression inside a temporary synthetic probe function so generated Luau compiles cleanly for the second `luau-lsp` process).
+   - Enforced `!ask.probe.allow_self` in `body.rs::keep_item` before `known_global("self")` (since `"self"` is in `data/reserved-globals.json`), kept `luau-lsp`'s snippet-formatted `.`/`:` items ahead of Mint's deterministic `receiver_member_items` fallback, added `Instance.new("|")` creatable Roblox class completion, and gated `TriggerCharacter(" ")` to `= ` / `:= ` declaration initializers without regressing blank-line or body-space suppression.
+2. **Whole-language completion, hover, definition, symbol, outline, and snippet gaps (`G02`–`G12`).**
+   - Extended `mint_core::complete` (`G02`–`G07`) for `@replicated`/`@remote` key-value arguments and custom `plugin.config` annotations, `const` at member level, `requires var`/`func`, `has ... delegates`, `on ... before`/`after`/`priority`/`phase`, and body `match`/`case` (`Enum.Variant`), `is`, and `replicate(...)`.
+   - Added Markdown hover (`G08`) on Mint annotations, `service` names, and `on` engine events while preserving `D155` null-hover invariants on bare keywords, rewritten declaration headers, and annotation argument keys; fixed go-to-definition (`G09`) on `delegates` methods (skipping synthetic `owned::resolve` entries where `method.line == has_line`), `super.Method`, `override func`, `on` signal/field targets, and same-file `type`/`const`/`local`; expanded `documentSymbol` (`G10`) with `const`, `local`, `type`/`export type`, `on`, and `requires`; updated `zed/languages/mint/outline.scm` (`G11`: `export type`, `type function`) and `zed/snippets/mint.json` (`G12`: `29` snippets).
+   - Recorded `tree-sitter-cli@0.25.10` regeneration (blocked on `release-assets.githubusercontent.com` in the sandbox, preventing `const`/`phase` additions to `data/keywords.json` via `zed_check.py:601`) as the single `"not possible this round"` item in `docs/ROUND15D_COVERAGE.md`.
+3. **Syntax mutation robustness, `humanize_mint_type_aliases`, and missing-`rojo` setup hint (`R15D-BH1`–`R15D-BH3`).**
+   - Bare/malformed `@` (`R15D-BH1`) now emits `MINT0120: expected an annotation name after '@'` in both `parser.rs` (recovering cleanly across subsequent headers) and `skeleton.rs` rather than cascading `MINT0102: code outside func`.
+   - `salvage::parse_schema` (`R15D-BH2`) preserves headers across `package`, multi-line `service { ... }` / `package { ... }` blocks, bare `@`, and unclosed `@(`.
+   - `codegen::humanize_mint_type_aliases` (`R15D-BH3`) rewrites synthetic `type __mint_* = <rhs>;` multi-line aliases (`__mint_fty_*`, `__mint_sty_*`, `__mint_mp_*`, `__mint_mr_*`, `__mint_msig_*`) back to the author's compact Luau type in both `check.rs::parse_analyzer` and `lsp/luau.rs::map_findings` before `luau_fix`, keeping golden `.luau` output byte-identical.
+   - Missing `rojo` (and missing `luau-lsp` in `mint check`) now names the tool and points to `mint setup` in both CLI and `mint lsp`.
+
+**How to verify.** `crates/mint-core/tests/complete_probe.rs`, `crates/mint-core/tests/complete_properties.rs` (`--release`), `crates/mint-cli/tests/round15d_red.rs`, `crates/mint-cli/tests/round15d_real.rs` (`--ignored`), and `python3 scripts/zed_check.py`.
+
+
+
 

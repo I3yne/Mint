@@ -450,11 +450,21 @@ def lsp_page(notes: dict) -> str:
     default_of = {name: value.strip().rstrip(",") for name, value in re.findall(r"(\w+): (.+)", defaults[1])}
     kinds = {"as_u64": "number", "as_bool": "boolean", "as_str": "string"}
     options = []
-    for key, kind, rest in re.findall(r'value\.get\("(\w+)"\)\.and_then\(Value::(\w+)\)(.*?)\n        \}', reader[1], re.S):
+    for key, maybe_kind, rest in re.findall(
+        r'value\.get\("(\w+)"\)(?:\.and_then\(Value::(\w+)\))?(.*?)\n        \}',
+        reader[1],
+        re.S,
+    ):
         field = re.search(r"options\.(\w+) =", rest)
         if not field or field[1] not in docs:
             raise Stop(f"crates/mint-cli/src/lsp/server.rs: cannot tell which field `{key}` sets; update scripts/site_gen.py")
-        options.append((key, kinds[kind], field[1]))
+        if maybe_kind:
+            kind = kinds[maybe_kind]
+        elif "HintSettings::from_init_value" in rest:
+            kind = "boolean or object"
+        else:
+            raise Stop(f"crates/mint-cli/src/lsp/server.rs: unknown parser for `{key}`; update scripts/site_gen.py")
+        options.append((key, kind, field[1]))
     if len(options) != len(docs):
         raise Stop(f"crates/mint-cli/src/lsp/server.rs: `Options` has {len(docs)} fields and `from_json` reads {len(options)} keys")
     texts = notes["lsp"]
@@ -471,6 +481,10 @@ def lsp_page(notes: dict) -> str:
             return "not set"
         if key == "onChange":
             return '"all"' if raw == "true" else "not set"
+        if raw == "LuauDiagnostics::OnSave":
+            return '"on-save"'
+        if raw == "super::hints::HintSettings::default()":
+            return "true"
         return raw
 
     for key, _, _ in options:

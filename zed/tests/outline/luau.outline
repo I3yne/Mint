@@ -1,7 +1,7 @@
 # source: zed/tests/highlight/luau.mint
 className Sample
 type Pair
-type Handler
+export type Handler
 type Shape
 local function clamp
 func Run

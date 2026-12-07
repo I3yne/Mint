@@ -28,7 +28,7 @@ mod replication_ir;
 mod session;
 mod validate;
 
-pub use session::{Check, Session, Source};
+pub use session::{Check, DeclHint, DeclHintKind, Session, Source};
 
 use crate::{
     config::Config,
@@ -52,6 +52,55 @@ pub(crate) fn io_error(path: &Path, error: impl std::fmt::Display) -> Diagnostic
 }
 
 fn lune_require(from: &Path, to: &Path) -> String {
+    let is_init = |p: &Path| {
+        matches!(
+            p.file_name().and_then(|n| n.to_str()),
+            Some("init.luau" | "init.lua")
+        )
+    };
+    if is_init(from) || is_init(to) {
+        let to_node: PathBuf = if is_init(to) {
+            to.parent().unwrap_or(Path::new("")).to_path_buf()
+        } else {
+            to.with_extension("")
+        };
+        let from_dir = if is_init(from) {
+            let self_dir = from.parent().unwrap_or(Path::new(""));
+            if let Ok(rel) = to_node.strip_prefix(self_dir)
+                && !rel.as_os_str().is_empty()
+            {
+                let rel_path = rel
+                    .components()
+                    .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                let path = format!("@self/{rel_path}");
+                return format!("require({path:?})");
+            }
+            self_dir.parent().unwrap_or(Path::new(""))
+        } else {
+            from.parent().unwrap_or(Path::new(""))
+        };
+        let a: Vec<_> = from_dir.components().collect();
+        let b: Vec<_> = to_node.components().collect();
+        let common = a
+            .iter()
+            .zip(&b)
+            .take_while(|(x, y)| x == y)
+            .count()
+            .min(b.len().saturating_sub(1));
+        let mut pieces = vec!["..".to_owned(); a.len().saturating_sub(common)];
+        pieces.extend(
+            b[common..]
+                .iter()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned()),
+        );
+        let mut path = pieces.join("/");
+        if !path.starts_with('.') {
+            path = format!("./{path}");
+        }
+        return format!("require({path:?})");
+    }
     let from_dir = from.parent().invariant("output parent");
     let a: Vec<_> = from_dir.components().collect();
     let b: Vec<_> = to.components().collect();

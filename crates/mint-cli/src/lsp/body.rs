@@ -323,16 +323,49 @@ impl Body {
             json!({"imports": {"enabled": false}, "enableFragmentAutocomplete": false});
         self.settings = settings;
         let first = self.disk_seen.is_empty();
+        let mut changed_on_disk = Vec::new();
+        let mut listed: HashSet<&Path> = HashSet::new();
+        for file in &prepared.sync.files {
+            listed.insert(&file.path);
+            let uri = text::path_to_uri(&file.path);
+            if !first {
+                let prev = self.disk_seen.get(&file.path).copied().unwrap_or(0);
+                if prev != file.disk {
+                    let change_type = match (prev, file.disk) {
+                        (0, _) => 1,
+                        (_, 0) => 3,
+                        _ => 2,
+                    };
+                    changed_on_disk.push(json!({"uri": uri, "type": change_type}));
+                }
+            }
+            self.disk_seen.insert(file.path.clone(), file.disk);
+        }
+        let gone_disk: Vec<(PathBuf, u64)> = self
+            .disk_seen
+            .iter()
+            .filter(|(path, _)| !listed.contains(path.as_path()))
+            .map(|(path, disk)| (path.clone(), *disk))
+            .collect();
+        for (path, prev_disk) in gone_disk {
+            self.disk_seen.remove(&path);
+            if !first && prev_disk != 0 {
+                changed_on_disk.push(json!({"uri": text::path_to_uri(&path), "type": 3}));
+            }
+        }
+        if !changed_on_disk.is_empty() {
+            self.notify(
+                "workspace/didChangeWatchedFiles",
+                json!({"changes": changed_on_disk}),
+            );
+        }
         if prepared.sync.sourcemap_changed || first {
             self.notify(
                 "workspace/didChangeWatchedFiles",
                 json!({"changes": [{"uri": text::path_to_uri(&prepared.sync.sourcemap), "type": 2}]}),
             );
         }
-        let mut changed_on_disk = Vec::new();
-        let mut listed: HashSet<&Path> = HashSet::new();
         for file in &prepared.sync.files {
-            listed.insert(&file.path);
             let content = if file.path == prepared.output {
                 Some(prepared.place.text.as_str())
             } else if file.differs {
@@ -367,19 +400,14 @@ impl Body {
                         Some(_) => {}
                     }
                 }
-                None => {
-                    if self.open.remove(&file.path).is_some() {
-                        self.notify(
-                            "textDocument/didClose",
-                            json!({"textDocument": {"uri": uri}}),
-                        );
-                    }
-                    if !first && self.disk_seen.get(&file.path) != Some(&file.disk) {
-                        changed_on_disk.push(json!({"uri": uri, "type": 2}));
-                    }
+                None if self.open.remove(&file.path).is_some() => {
+                    self.notify(
+                        "textDocument/didClose",
+                        json!({"textDocument": {"uri": uri}}),
+                    );
                 }
+                None => {}
             }
-            self.disk_seen.insert(file.path.clone(), file.disk);
         }
         let gone: Vec<PathBuf> = self
             .open
@@ -392,12 +420,6 @@ impl Body {
             self.notify(
                 "textDocument/didClose",
                 json!({"textDocument": {"uri": text::path_to_uri(&path)}}),
-            );
-        }
-        if !changed_on_disk.is_empty() {
-            self.notify(
-                "workspace/didChangeWatchedFiles",
-                json!({"changes": changed_on_disk}),
             );
         }
     }
@@ -500,6 +522,9 @@ fn keep_item(
         return None;
     }
     if !ask.probe.member {
+        if label == "self" && !ask.probe.allow_self {
+            return None;
+        }
         if item["kind"].as_u64() == Some(KEYWORD) {
             if !VALUE_WORDS.contains(&label) {
                 return None;
@@ -694,40 +719,84 @@ impl Server {
             self.send(&rpc::response(&ask.editor_id, answer));
             return;
         }
-        let mut items = ask.mint.clone();
+        let mut items = Vec::new();
         match (result, &ask.asked) {
             (Some(result), Some(asked)) => {
                 let received: &[Value] = result
                     .as_array()
                     .or_else(|| result["items"].as_array())
                     .map_or(&[], Vec::as_slice);
-                let mut labels: HashSet<String> = items
-                    .iter()
-                    .filter_map(|item| item["label"].as_str().map(str::to_owned))
-                    .collect();
-                let before = items.len();
+                let mut luau_kept = Vec::new();
                 for item in received {
-                    if let Some(kept) = keep_item(item, &ask, asked, body.encoding, editor)
-                        && let Some(label) = kept["label"].as_str()
-                        && labels.insert(label.to_owned())
-                    {
-                        items.push(kept);
+                    if let Some(kept) = keep_item(item, &ask, asked, body.encoding, editor) {
+                        luau_kept.push(kept);
                     }
                 }
-                body.stats[2] += received.len() as u64;
-                body.stats[3] += (items.len() - before) as u64;
-                trace!(
-                    "completion in a body: luau-lsp gave {} item(s), {} kept, {} of Mint's own",
-                    received.len(),
-                    items.len() - before,
-                    before
-                );
+                // For `.` / `:` member access, put luau-lsp's items first so its
+                // resolved types and snippet formatting (`Count()$0`) win on matching
+                // labels, then append any Mint-known members not already present.
+                let mut labels: HashSet<String> = HashSet::new();
+                if ask.probe.member {
+                    let mut kept_count = 0usize;
+                    for kept in luau_kept {
+                        if let Some(label) = kept["label"].as_str()
+                            && labels.insert(label.to_owned())
+                        {
+                            items.push(kept);
+                            kept_count += 1;
+                        }
+                    }
+                    let mut mint_added = 0usize;
+                    for mint_item in &ask.mint {
+                        if let Some(label) = mint_item["label"].as_str()
+                            && labels.insert(label.to_owned())
+                        {
+                            items.push(mint_item.clone());
+                            mint_added += 1;
+                        }
+                    }
+                    body.stats[2] += received.len() as u64;
+                    body.stats[3] += kept_count as u64;
+                    trace!(
+                        "completion in a body: luau-lsp gave {} item(s), {} kept, {} of Mint's own",
+                        received.len(),
+                        kept_count,
+                        mint_added
+                    );
+                } else {
+                    items.extend(ask.mint.iter().cloned());
+                    for item in &items {
+                        if let Some(label) = item["label"].as_str() {
+                            labels.insert(label.to_owned());
+                        }
+                    }
+                    let mint_count = items.len();
+                    for kept in luau_kept {
+                        if let Some(label) = kept["label"].as_str()
+                            && labels.insert(label.to_owned())
+                        {
+                            items.push(kept);
+                        }
+                    }
+                    let kept_count = items.len() - mint_count;
+                    body.stats[2] += received.len() as u64;
+                    body.stats[3] += kept_count as u64;
+                    trace!(
+                        "completion in a body: luau-lsp gave {} item(s), {} kept, {} of Mint's own",
+                        received.len(),
+                        kept_count,
+                        mint_count
+                    );
+                }
             }
             (_, Some(asked)) => {
                 // Asked, and no answer will be used.
+                items.extend(ask.mint);
                 body.notify("$/cancelRequest", json!({"id": asked.id}));
             }
-            _ => {}
+            _ => {
+                items.extend(ask.mint);
+            }
         }
         self.send(&rpc::response(&ask.editor_id, reply(items, incomplete)));
     }
@@ -1017,6 +1086,7 @@ mod tests {
                 start: column - typed,
                 typed,
                 member,
+                allow_self: true,
                 holder: (!member).then_some("math"),
                 copies: Vec::new(),
             },

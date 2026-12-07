@@ -34,7 +34,10 @@ jobs:
       # No `--locked`: the committed Cargo.lock lacks three optional packages that
       # are never built (borsh, bytes, cfg_aliases), so cargo adds them here (D134).
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo clippy --workspace --all-targets -- -D warnings 2>&1 | tee -a test.log
       # The same targets as the `cargo test` line of scripts/check-all.sh. That
       # script also runs two tests that are ignored here because they need the
       # real luau-lsp and Rojo (zed_snippets, lsp_body_real, lsp_hints_real). There are no
@@ -61,7 +64,12 @@ jobs:
             block != "" { block = block "%0A" $0 }
             END { if (block != "") print block }
           ' test.log | cut -c1-3000 | head -n 9 | sed 's/^/::error::/'
-          grep -E '^error: test failed|^error(\[E[0-9]+\])?:' test.log | head -n 5 | sed 's/^/::error::/' || true
+          awk '
+            /^error(\[|:)/ { if (eb != "") print eb; eb = $0; n = 1; next }
+            n > 0 && n < 8 { eb = eb "%0A" $0; n++; next }
+            END { if (eb != "") print eb }
+          ' test.log | head -n 9 | sed 's/^/::error::/' || true
+          grep -E '^error: test failed' test.log | head -n 5 | sed 's/^/::error::/' || true
 
   catalog:
     name: Catalog and extension

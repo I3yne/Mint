@@ -7,7 +7,7 @@ A site that cannot fail says so with `.invariant("...")` (`crates/mint-core/src/
 and is listed here with the reason the invariant holds. Anything that depends on user input is a
 diagnostic instead. If one of these ever fires, the CLI reports an internal compiler error (exit 3).
 
-108 `.invariant` sites, 75 distinct invariants, 8 assertions.
+104 `.invariant` sites, 75 distinct invariants, 8 assertions.
 
 ## Why each category holds
 
@@ -23,11 +23,11 @@ Serializing a plain string, or one of Mint's own `Serialize` types, to JSON. Non
 
 The path was built by joining onto that same prefix (or has at least one component below it) earlier in the same stage, so stripping the prefix or taking the parent cannot fail.
 
-### validated-earlier (35 sites)
+### validated-earlier (34 sites)
 
 An earlier pass in the same build resolved or validated exactly this (a name on a side, a field, a method, a schema entry) and returns a diagnostic when it is missing, so control only reaches this line when it exists. The pass is named by the invariant.
 
-### token-line (6 sites)
+### token-line (3 sites)
 
 The header and data parsers split tokens into logical lines and never produce an empty one, so a line always has a first and a last token.
 
@@ -102,10 +102,6 @@ Established by the lines immediately above in the same function (the value was j
 | `crates/mint-core/src/data_file.rs` | `emit_with_imports` | data name | validated-earlier |
 | `crates/mint-core/src/data_file.rs` | `emit_with_imports` | struct type | validated-earlier |
 | `crates/mint-core/src/data_file.rs` | `emit_with_imports` | struct type | validated-earlier |
-| `crates/mint-core/src/data_file.rs` | `emit_with_imports` | struct type | validated-earlier |
-| `crates/mint-core/src/data_file.rs` | `parse` | a logical line holds at least one token | token-line |
-| `crates/mint-core/src/data_file.rs` | `parse` | a logical line holds at least one token | token-line |
-| `crates/mint-core/src/interface_file.rs` | `parse` | a logical line holds at least one token | token-line |
 | `crates/mint-core/src/interface_file.rs` | `signature` | interface visibility was checked | validated-earlier |
 | `crates/mint-core/src/interface_file.rs` | `signature` | interface visibility was checked | validated-earlier |
 | `crates/mint-core/src/lexer.rs` | `is_contextual_keyword` | generated keyword data must be valid JSON | bundled-data |
@@ -150,7 +146,7 @@ Established by the lines immediately above in the same function (the value was j
 | `crates/mint-core/src/sides.rs` | `service_map` | generated side data | bundled-data |
 | `crates/mint-core/src/sides.rs` | `service_map` | services object | bundled-data |
 | `crates/mint-core/src/sides.rs` | `service_map` | sides array | bundled-data |
-| `crates/mint-core/src/skeleton.rs` | `parse_class_uncached` | event data | bundled-data |
+| `crates/mint-core/src/skeleton.rs` | `parse_class_recovering_uncached` | event data | bundled-data |
 | `crates/mint-core/src/skeleton.rs` | `text` | a logical line holds at least one token | token-line |
 | `crates/mint-core/src/storage.rs` | `persist` | manifest parent | path-prefix |
 | `crates/mint-core/src/storage.rs` | `persist` | manifest serializes | serialization |

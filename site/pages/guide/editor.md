@@ -8,14 +8,15 @@ Mint has a language server, `mint lsp`, that works with any editor that speaks t
 |---|---|
 | Mint's errors and lints while you type | Mint |
 | Type errors, on your `.mint` lines | luau-lsp, through Mint |
-| Hover, inside function bodies | luau-lsp, through Mint |
-| Go to definition: classes and members, across files | Mint |
+| Hover, inside function bodies and on annotations, `service` names, and `on` events | Mint + luau-lsp |
+| Go to definition: classes, members, `delegates`, `super`, `override`, `on` targets, and file-local `type`/`const`/`local` | Mint |
 | Go to definition: locals and parameters | luau-lsp, through Mint |
-| Outline of the file | Mint |
-| Completion of annotations, keywords and names after `extends`, `use`, `on` and the like | Mint |
-| Completion inside function bodies: members, locals, globals | luau-lsp, through Mint |
-| Signature help, inlay hints | luau-lsp, through Mint |
-| Completion of types, rename, references, formatting, code actions | not implemented |
+| Outline of the file (`var`, `const`, `local`, `type`, `func`, `signal`, `on`, `requires`, `struct`, `enum`, `interface`) | Mint |
+| Completion of annotations and their arguments, keywords, types (`var a: `, parameter/return types, `struct` fields, `interface` methods, `type Name = `, `local b: `, `{ x: }`), and names after `extends`, `use`, `requires`, `delegates`, `on`, `match`/`case`, `is`, and `replicate(` | Mint |
+| Completion in function bodies and declaration initializers (`var`, `const`, `local`, `has`, `func` defaults, `struct` defaults): members, locals, globals, `Instance.new("...")` | luau-lsp, through Mint |
+| Signature help in function bodies and declaration initializers | luau-lsp, through Mint |
+| Inlay hints: `var` and `has` types (including arrays and dictionaries), `<Class>.new(...)` arguments, `on` parameters, and void `func` `: ()` on declarations; locals, calls and lambdas in bodies | Mint + luau-lsp |
+| Rename, references, formatting, code actions | not implemented |
 
 The [language server reference](../reference/lsp) has the details and the options.
 
@@ -84,10 +85,11 @@ The repository has an older VS Code extension in `extension/`. It is kept as it 
 ## Watch for
 
 - **"Type checking is paused."** While any file of the project has a Mint error, nothing new is generated, so luau-lsp cannot check files that changed. Those files show one information line instead of type errors. Fix the Mint errors.
-- **Completion inside a function needs a project that compiles** apart from the line you are typing.
+- **"Failed to load sourcemap.json for workspace '...' ... Studio Plugin".** If Zed's separate Luau extension is installed and you open a `.luau` file (such as `out/*.luau`), Zed starts a standalone `luau-lsp` looking for a root `sourcemap.json` (`mint lsp` keeps its own sourcemap at `.mint/lsp/sourcemap.json`). In `.zed/settings.json`, set `"languages": { "Luau": { "language_servers": ["!luau-lsp", "..."] } }`, or point `lsp.luau-lsp.settings.luau-lsp.sourcemap.sourcemapFile` at `".mint/lsp/sourcemap.json"`.
+- **Expression completion via luau-lsp (in function bodies and declaration initializers) needs a project that compiles** apart from the line you are typing; Mint's own project and receiver names stay available either way.
 - **Hover shows types, not documentation,** for the Roblox API.
-- **An error in the declarations hides the others.** A misspelled keyword or a duplicate member is reported alone until it is fixed, because no function can be checked without the declarations.
-- **In Zed the completion menu does not always open by itself** after a space; `ctrl-space` opens it.
+- **Unclosed delimiters stop scanning inside a file.** Independent declaration and body mistakes in a file are reported together, whereas an unclosed `{`, `(`, or string stops scanning of the rest of that file until closed.
+- **Declaration spaces open completion where Mint expects a name, type, or initializer.** Typing `: ` on a `var`, parameter, return type, or `local`, `= ` / `:= ` on a declaration initializer, or a space after `extends`, `use`, `implements`, `requires`, or `on`, triggers completion automatically; at the start of a blank line, use `ctrl-space` or start typing a keyword.
 
 ## Verified
 

@@ -28,8 +28,11 @@ use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, SyncSender};
 use std::time::{Duration, Instant};
+
+static NEXT_SOURCEMAP_TMP: AtomicU64 = AtomicU64::new(0);
 
 /// A forwarded request that luau-lsp has not answered after this long is
 /// answered with nothing.
@@ -218,11 +221,16 @@ impl Preparer {
                 ));
                 return Some(sync);
             }
+            let temp_sourcemap = sourcemap.with_file_name(format!(
+                "sourcemap.json.tmp.{}.{}",
+                std::process::id(),
+                NEXT_SOURCEMAP_TMP.fetch_add(1, Ordering::Relaxed)
+            ));
             let ran = Command::new(rojo)
                 .arg("sourcemap")
                 .arg(&project)
                 .arg("--output")
-                .arg(&sourcemap)
+                .arg(&temp_sourcemap)
                 .current_dir(root)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -230,18 +238,28 @@ impl Preparer {
                 .output();
             match ran {
                 Ok(output) if output.status.success() => {
-                    self.sourcemap_key = Some(key);
-                    sync.sourcemap_changed = true;
+                    if let Err(error) = std::fs::rename(&temp_sourcemap, &sourcemap) {
+                        let _ = std::fs::remove_file(&temp_sourcemap);
+                        sync.blocked = Some(format!(
+                            "Mint: type checking is off: cannot write {}: {error}",
+                            mint_core::paths::display_path(&sourcemap)
+                        ));
+                    } else {
+                        self.sourcemap_key = Some(key);
+                        sync.sourcemap_changed = true;
+                    }
                 }
                 Ok(output) => {
+                    let _ = std::fs::remove_file(&temp_sourcemap);
                     sync.blocked = Some(format!(
                         "Mint: type checking is off: `rojo sourcemap` failed: {}",
                         String::from_utf8_lossy(&output.stderr).trim()
                     ));
                 }
                 Err(error) => {
+                    let _ = std::fs::remove_file(&temp_sourcemap);
                     sync.blocked = Some(format!(
-                        "Mint: type checking is off: cannot run `{rojo} sourcemap` ({error}). luau-lsp needs the Rojo sourcemap to find modules; install Rojo or set `rojo` in the server options. Mint's own diagnostics are not affected."
+                        "Mint: type checking is off: cannot run `{rojo} sourcemap` ({error}). luau-lsp needs the Rojo sourcemap to find modules; install Rojo (run `mint setup` for instructions) or set `rojo` in the server options. Mint's own diagnostics are not affected."
                     ));
                 }
             }
@@ -466,6 +484,9 @@ pub struct Proxy {
     /// Hint requests sent to luau-lsp, hints it gave, hints shown, and how
     /// often the editor was asked to ask again.
     pub(super) hints: [u64; 4],
+    /// Waiting for luau-lsp to re-fetch `workspace/configuration` after
+    /// `workspace/didChangeConfiguration`.
+    pub(super) config_pending: Option<Instant>,
 }
 
 impl Drop for Proxy {
@@ -499,6 +520,7 @@ impl Proxy {
             restarts: 0,
             hints_owed: BTreeSet::new(),
             hints: [0; 4],
+            config_pending: None,
         }
     }
 
@@ -527,6 +549,7 @@ impl Proxy {
             let _ = child.wait();
         }
         self.writer = None;
+        self.config_pending = None;
     }
 
     /// Stop for good: ask it to shut down, and kill it if it has not gone
@@ -555,11 +578,13 @@ impl Proxy {
 
     pub fn deadline(&self) -> Option<Instant> {
         let starting = (self.state == State::Starting).then(|| self.started + START_PATIENCE);
+        let config_wait = self.config_pending.map(|at| at + START_PATIENCE);
         self.pending
             .values()
             .map(|pending| pending.deadline)
             .chain(self.restart_at)
             .chain(starting)
+            .chain(config_wait)
             .min()
     }
 
@@ -570,6 +595,9 @@ impl Proxy {
             State::Ready => {
                 (self.target.is_some() && !self.synced)
                     || !self.pending.is_empty()
+                    || self
+                        .config_pending
+                        .is_some_and(|since| since.elapsed() < START_PATIENCE)
                     || self
                         .open
                         .values()
@@ -656,8 +684,16 @@ impl Proxy {
         }
     }
 
-    fn notify(&self, method: &str, params: Value) {
+    pub(super) fn notify(&self, method: &str, params: Value) {
         self.write(&rpc::notification(method, params));
+    }
+
+    pub(super) fn mapped_diagnostics(&self, output: &Path) -> Option<&[Value]> {
+        let doc = self.open.get(output)?;
+        if !doc.answered {
+            return None;
+        }
+        doc.mapped.as_ref().map(|(_, list, _)| list.as_slice())
     }
 
     /// Start the process and send `initialize`. `Err` is a message for the user.
@@ -714,17 +750,50 @@ impl Proxy {
             return;
         };
         let check = &target.check;
-        if target.sync.sourcemap_changed || self.disk_seen.is_empty() {
-            self.notify(
-                "workspace/didChangeWatchedFiles",
-                json!({"changes": [{"uri": text::path_to_uri(&target.sync.sourcemap), "type": 2}]}),
-            );
-        }
         let first = self.disk_seen.is_empty();
         let mut changed_on_disk = Vec::new();
         let mut listed: HashSet<&Path> = HashSet::new();
         for file in &target.sync.files {
             listed.insert(&file.path);
+            if !first {
+                let prev = self.disk_seen.get(&file.path).copied().unwrap_or(0);
+                if prev != file.disk {
+                    let change_type = match (prev, file.disk) {
+                        (0, _) => 1,
+                        (_, 0) => 3,
+                        _ => 2,
+                    };
+                    changed_on_disk
+                        .push(json!({"uri": text::path_to_uri(&file.path), "type": change_type}));
+                }
+            }
+            self.disk_seen.insert(file.path.clone(), file.disk);
+        }
+        let gone_disk: Vec<(PathBuf, u64)> = self
+            .disk_seen
+            .iter()
+            .filter(|(path, _)| !listed.contains(path.as_path()))
+            .map(|(path, disk)| (path.clone(), *disk))
+            .collect();
+        for (path, prev_disk) in gone_disk {
+            self.disk_seen.remove(&path);
+            if !first && prev_disk != 0 {
+                changed_on_disk.push(json!({"uri": text::path_to_uri(&path), "type": 3}));
+            }
+        }
+        if !changed_on_disk.is_empty() {
+            self.notify(
+                "workspace/didChangeWatchedFiles",
+                json!({"changes": changed_on_disk}),
+            );
+        }
+        if target.sync.sourcemap_changed || first {
+            self.notify(
+                "workspace/didChangeWatchedFiles",
+                json!({"changes": [{"uri": text::path_to_uri(&target.sync.sourcemap), "type": 2}]}),
+            );
+        }
+        for file in &target.sync.files {
             let source_open = check
                 .sources
                 .iter()
@@ -790,24 +859,18 @@ impl Proxy {
                         }
                     }
                 }
-                None => {
-                    if self.open.remove(&file.path).is_some() {
-                        trace!(
-                            "luau-lsp lets go of {} (didClose: its .mint file is not open)",
-                            trace::shown(&file.path, Some(&self.root))
-                        );
-                        self.notify(
-                            "textDocument/didClose",
-                            json!({"textDocument": {"uri": text::path_to_uri(&file.path)}}),
-                        );
-                    }
-                    if !first && self.disk_seen.get(&file.path) != Some(&file.disk) {
-                        changed_on_disk
-                            .push(json!({"uri": text::path_to_uri(&file.path), "type": 2}));
-                    }
+                None if self.open.remove(&file.path).is_some() => {
+                    trace!(
+                        "luau-lsp lets go of {} (didClose: its .mint file is not open)",
+                        trace::shown(&file.path, Some(&self.root))
+                    );
+                    self.notify(
+                        "textDocument/didClose",
+                        json!({"textDocument": {"uri": text::path_to_uri(&file.path)}}),
+                    );
                 }
+                None => {}
             }
-            self.disk_seen.insert(file.path.clone(), file.disk);
         }
         let gone: Vec<PathBuf> = self
             .open
@@ -824,12 +887,6 @@ impl Proxy {
             self.notify(
                 "textDocument/didClose",
                 json!({"textDocument": {"uri": text::path_to_uri(&path)}}),
-            );
-        }
-        if !changed_on_disk.is_empty() {
-            self.notify(
-                "workspace/didChangeWatchedFiles",
-                json!({"changes": changed_on_disk}),
             );
         }
         // Said once; the same target may be flushed again (`luau_after_check`).
@@ -993,10 +1050,30 @@ fn map_findings(
     let generated = std::str::from_utf8(check.output(output)?).ok()?;
     let pair = Pair::new(&map, &source.text, generated);
     let shown = mint_core::paths::display_path(output.strip_prefix(&check.out).unwrap_or(output));
+    let file_stem = source
+        .path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("");
     let mut findings = Vec::new();
     for diagnostic in raw {
-        let (code, message) = code_and_message(diagnostic);
+        let (code, raw_message) = code_and_message(diagnostic);
         let (line, column) = generated_position(&pair, &diagnostic["range"]["start"], luau);
+        if let Some(alias) = mint_core::codegen::filtered_alias_unused_artefact(
+            file_stem,
+            generated,
+            line,
+            column,
+            &code,
+            &raw_message,
+        ) {
+            trace!(
+                "filtered translation-artefact diagnostic on {}: {code} for System className alias '{alias}' ({shown}:{line}:{column})",
+                trace::shown(&source.path, Some(&check.out))
+            );
+            continue;
+        }
+        let message = mint_core::codegen::humanize_mint_type_aliases(generated, &raw_message);
         let exact = exact_range(&pair, &diagnostic["range"], luau, editor);
         let mut data = json!({"luau": {"file": shown, "line": line, "column": column}});
         let (range, text) = match exact {
@@ -1161,15 +1238,26 @@ impl Server {
     /// shown while its text is the text they were mapped for; while luau-lsp
     /// is still working on newer text the last ones stay, so that they do
     /// not blink on every pause in typing.
-    fn luau_refresh(&mut self, root: &Path) {
+    pub(super) fn luau_refresh(&mut self, root: &Path) {
         let Some(project) = self.projects.get(root) else {
             return;
         };
+        if self.options.luau_diagnostics == super::server::LuauDiagnostics::BuildOnly {
+            if let Some(project) = self.projects.get_mut(root) {
+                project.luau_findings = BTreeMap::new();
+            }
+            return;
+        }
         let mut findings: BTreeMap<PathBuf, Vec<Value>> = BTreeMap::new();
         for doc in project.luau.open.values() {
             let Some((path, list, mapped_for)) = &doc.mapped else {
                 continue;
             };
+            if self.options.luau_diagnostics == super::server::LuauDiagnostics::OnSave
+                && self.documents.values().any(|d| d.path == *path && d.dirty)
+            {
+                continue;
+            }
             let current = self.source_text(path).map(|text| hash_of(text.as_bytes()));
             if !doc.answered || current == Some(*mapped_for) {
                 findings
@@ -1214,14 +1302,37 @@ impl Server {
             .iter()
             .filter(|diagnostic| diagnostic.severity == mint_core::diagnostics::Severity::Error)
             .collect();
-        let (message, count) = if last.failed {
+        let (message, count, related_errors) = if last.failed {
             let Some(first) = errors.first() else {
                 return Vec::new();
             };
             let first_file = super::convert::file_of(first, root);
+            let related_errors: Vec<Value> = if self.client.related_information {
+                errors
+                    .iter()
+                    .take(5)
+                    .map(|diag| {
+                        let path = super::convert::file_of(diag, root);
+                        let line = diag.span.line.saturating_sub(1);
+                        let col = diag.span.column.saturating_sub(1) as u64;
+                        json!({
+                            "location": {
+                                "uri": text::path_to_uri(&path),
+                                "range": {
+                                    "start": text::position(line, col),
+                                    "end": text::position(line, col),
+                                },
+                            },
+                            "message": format!("[{}] {}", diag.code, diag.message),
+                        })
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             (
                 format!(
-                    "type checking is paused: Mint reports {} in this project (the first is at {}:{}), so there is no generated Luau for luau-lsp to check. Type errors are not shown for this file until the project compiles again.",
+                    "Luau type checking is paused: Mint reports {} in this project (the first is at {}:{}: [{}] {}), so there is no generated Luau for luau-lsp to check. Type errors are not shown for this file until the project compiles again.",
                     if errors.len() == 1 {
                         "1 error".to_owned()
                     } else {
@@ -1231,8 +1342,11 @@ impl Server {
                         first_file.strip_prefix(root).unwrap_or(&first_file)
                     ),
                     first.span.line,
+                    first.code,
+                    first.message,
                 ),
                 errors.len(),
+                related_errors,
             )
         } else if let Some(reason) = &proxy.blocked {
             // The reason as it was shown once, without its "Mint: " prefix.
@@ -1241,6 +1355,7 @@ impl Server {
             (
                 format!("{reason}{stop} Type errors are not shown for this file until then."),
                 0,
+                Vec::new(),
             )
         } else {
             return Vec::new();
@@ -1263,23 +1378,36 @@ impl Server {
             if covered {
                 continue;
             }
-            let first_line = text.lines().next().unwrap_or("");
-            notes.push((
-                document.path.clone(),
-                json!({
-                    "range": text::range(&text, 1, 1, first_line.chars().count(), self.encoding),
-                    "severity": 3,
-                    "code": PAUSED_CODE,
-                    "source": "mint",
-                    "message": message,
-                    "data": {
-                        "certainty": "definite",
-                        "applicability": "none",
-                        "causes": [],
-                        "errors": count,
-                    },
-                }),
-            ));
+            let (anchor_line, anchor_col, anchor_width) = text
+                .lines()
+                .enumerate()
+                .find(|(_, line)| !line.trim().is_empty())
+                .map(|(idx, line)| {
+                    let lead = line.chars().take_while(|c| c.is_whitespace()).count();
+                    let trimmed_len = line.trim_end().chars().count().saturating_sub(lead).max(1);
+                    (idx + 1, lead + 1, trimmed_len)
+                })
+                .unwrap_or_else(|| {
+                    let first_line = text.lines().next().unwrap_or("");
+                    (1, 1, first_line.chars().count())
+                });
+            let mut note = json!({
+                "range": text::range(&text, anchor_line, anchor_col, anchor_width, self.encoding),
+                "severity": 3,
+                "code": PAUSED_CODE,
+                "source": "mint",
+                "message": message,
+                "data": {
+                    "certainty": "definite",
+                    "applicability": "none",
+                    "causes": [],
+                    "errors": count,
+                },
+            });
+            if !related_errors.is_empty() {
+                note["relatedInformation"] = json!(related_errors);
+            }
+            notes.push((document.path.clone(), note));
         }
         notes
     }
@@ -1292,8 +1420,16 @@ impl Server {
         let mut replies = Vec::new();
         let mut failure = None;
         let mut stuck = false;
+        let mut expired_config = false;
         if let Some(project) = self.projects.get_mut(root) {
             let proxy = &mut project.luau;
+            if proxy
+                .config_pending
+                .is_some_and(|at| at + START_PATIENCE <= now)
+            {
+                proxy.config_pending = None;
+                expired_config = true;
+            }
             let late: Vec<i64> = proxy
                 .pending
                 .iter()
@@ -1325,6 +1461,20 @@ impl Server {
         for reply in &replies {
             self.send(reply);
         }
+        if expired_config
+            && self.hint_refresh
+            && !self
+                .projects
+                .values()
+                .any(|p| p.luau.config_pending.is_some())
+        {
+            let refresh_id = self.next_id();
+            self.send(&json!({
+                "jsonrpc": "2.0",
+                "id": refresh_id,
+                "method": "workspace/inlayHint/refresh"
+            }));
+        }
         if stuck {
             self.log(
                 2,
@@ -1346,8 +1496,28 @@ impl Server {
             Event::Message(epoch, value) if epoch == current => match rpc::classify(value) {
                 Message::Request { id, method, params } => {
                     let result = self.luau_request(root, &method, &params);
-                    if let Some(project) = self.projects.get(root) {
+                    let mut refresh_after_config = false;
+                    if let Some(project) = self.projects.get_mut(root) {
                         project.luau.write(&rpc::response(&id, result));
+                        if method == "workspace/configuration"
+                            && project.luau.config_pending.take().is_some()
+                        {
+                            refresh_after_config = !self
+                                .projects
+                                .values()
+                                .any(|p| p.luau.config_pending.is_some());
+                        }
+                    }
+                    if refresh_after_config && self.hint_refresh {
+                        trace!(
+                            "inlay hints: luau-lsp configuration updated; asking editor to refresh (workspace/inlayHint/refresh)"
+                        );
+                        let refresh_id = self.next_id();
+                        self.send(&json!({
+                            "jsonrpc": "2.0",
+                            "id": refresh_id,
+                            "method": "workspace/inlayHint/refresh"
+                        }));
                     }
                 }
                 Message::Notification { method, params } => {
@@ -1373,8 +1543,10 @@ impl Server {
                     .and_then(|project| project.luau.target.as_ref())
                     .map_or(Value::Null, |target| target.sync.settings.clone());
                 // Every kind of hint is off in luau-lsp until it is asked for.
-                if self.options.inlay_hints && settings.is_object() {
-                    settings["inlayHints"] = super::hints::settings();
+                if (self.options.inlay_hints.enabled || self.options.inlay_hints.was_patched())
+                    && settings.is_object()
+                {
+                    settings["inlayHints"] = self.options.inlay_hints.luau_json();
                 }
                 let items = params["items"].as_array().map_or(1, Vec::len);
                 Value::Array(

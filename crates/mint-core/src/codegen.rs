@@ -17,12 +17,332 @@ use std::path::Path;
 mod component;
 mod system;
 pub use component::ComponentImport;
+pub use system::filtered_alias_unused_artefact;
 
 struct Edit {
     start: usize,
     end: usize,
     text: String,
     mapping: Option<Vec<usize>>,
+}
+
+struct EditBuilder {
+    start: usize,
+    cursor: usize,
+    text: String,
+    mapping: Vec<usize>,
+}
+
+impl EditBuilder {
+    fn new(start: usize) -> Self {
+        Self {
+            start,
+            cursor: start,
+            text: String::new(),
+            mapping: Vec::new(),
+        }
+    }
+
+    fn advance_newlines(&mut self, source: &str, target: usize) {
+        let to = target.max(self.cursor);
+        for (rel, b) in source.as_bytes()[self.cursor..to].iter().enumerate() {
+            if *b == b'\n' {
+                self.text.push('\n');
+                self.mapping.push(self.cursor + rel);
+            }
+        }
+        self.cursor = to;
+    }
+
+    fn push_gen(&mut self, at: usize, text: &str) {
+        self.text.push_str(text);
+        self.mapping.extend(std::iter::repeat_n(at, text.len()));
+    }
+
+    fn push_verbatim(&mut self, source: &str, range: std::ops::Range<usize>) {
+        self.advance_newlines(source, range.start);
+        self.text.push_str(&source[range.clone()]);
+        self.mapping.extend(range.clone());
+        self.cursor = range.end;
+    }
+
+    fn push_resolved(&mut self, source: &str, range: std::ops::Range<usize>, resolved: &str) {
+        self.advance_newlines(source, range.start);
+        let raw = &source[range.clone()];
+        let src_lines: Vec<&str> = raw.split('\n').collect();
+        let res_lines: Vec<&str> = resolved.split('\n').collect();
+        let mut src_offset = range.start;
+        for (idx, (s_line, r_line)) in src_lines.iter().zip(&res_lines).enumerate() {
+            if idx > 0 {
+                self.text.push('\n');
+                self.mapping.push(src_offset - 1);
+            }
+            self.text.push_str(r_line);
+            for col_byte in 0..r_line.len() {
+                let mapped = if s_line.is_empty() {
+                    src_offset
+                } else {
+                    src_offset + col_byte.min(s_line.len() - 1)
+                };
+                self.mapping.push(mapped);
+            }
+            src_offset += s_line.len() + 1;
+        }
+        self.cursor = range.end;
+    }
+
+    fn finish(mut self, source: &str, end: usize) -> Edit {
+        self.advance_newlines(source, end);
+        Edit {
+            start: self.start,
+            end,
+            text: self.text,
+            mapping: Some(self.mapping),
+        }
+    }
+}
+
+fn erase_range_edit(source: &str, range: std::ops::Range<usize>) -> Edit {
+    if !source[range.clone()].contains('\n') {
+        Edit {
+            start: range.start,
+            end: range.end,
+            text: String::new(),
+            mapping: None,
+        }
+    } else {
+        EditBuilder::new(range.start).finish(source, range.end)
+    }
+}
+
+fn signal_edit_and_types(
+    source: &str,
+    signal_idx: usize,
+    signal_name: &str,
+    params: &[Parameter],
+    range: Option<&std::ops::Range<usize>>,
+    param_spans: &[crate::skeleton::ParamSpan],
+    optional_for_defaults: bool,
+) -> (Option<Edit>, String) {
+    let default_types = || {
+        params
+            .iter()
+            .map(|p| {
+                if optional_for_defaults {
+                    parameter_type(p)
+                } else {
+                    p.type_name.as_deref().unwrap_or("any").to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let Some(r) = range else {
+        return (None, default_types());
+    };
+    if !source[r.clone()].contains('\n') {
+        return (
+            Some(Edit {
+                start: r.start,
+                end: r.end,
+                text: String::new(),
+                mapping: None,
+            }),
+            default_types(),
+        );
+    }
+    let mut b = EditBuilder::new(r.start);
+    let mut types = Vec::with_capacity(params.len());
+    for (pi, p) in params.iter().enumerate() {
+        if let Some(tr) = param_spans.get(pi).and_then(|ps| ps.type_range.clone()) {
+            let alias = format!("__mint_sig_{signal_idx}_{signal_name}_{pi}");
+            b.advance_newlines(source, tr.start);
+            b.push_gen(tr.start, &format!("type {alias} = "));
+            b.push_verbatim(source, tr);
+            b.push_gen(b.cursor, "; ");
+            if optional_for_defaults
+                && p.default.is_some()
+                && !p.type_name.as_deref().unwrap_or("").ends_with('?')
+            {
+                types.push(format!("{alias}?"));
+            } else {
+                types.push(alias);
+            }
+        } else if optional_for_defaults {
+            types.push(parameter_type(p));
+        } else {
+            types.push(p.type_name.as_deref().unwrap_or("any").to_owned());
+        }
+    }
+    (Some(b.finish(source, r.end)), types.join(", "))
+}
+
+struct MultilineFnEpilogue {
+    params: Vec<Parameter>,
+    returns: Option<String>,
+    pack_alias: Option<(String, bool)>,
+    epilogue_check: Option<String>,
+}
+
+impl MultilineFnEpilogue {
+    fn format_method(&self, method_name: &str, self_ty: Option<&str>) -> String {
+        if let Some((alias, generic_self)) = &self.pack_alias {
+            if *generic_self {
+                let s = self_ty.unwrap_or("any");
+                return format!("{method_name}: {alias}<{s}>");
+            }
+            return format!("{method_name}: {alias}");
+        }
+        let args = param_decl(&self.params);
+        let ret = self.returns.as_deref().unwrap_or("()");
+        if let Some(s) = self_ty {
+            let comma = if args.is_empty() { "" } else { ", " };
+            format!("{method_name}: (self: {s}{comma}{args}) -> {ret}")
+        } else {
+            format!("{method_name}: ({args}) -> {ret}")
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_multiline_fn_header<F>(
+    source: &str,
+    function_index: usize,
+    f: &crate::skeleton::FunctionDecl,
+    effective_params: &[Parameter],
+    fn_target: &str,
+    self_internal_ty: Option<&str>,
+    trailing_stmt: &str,
+    mut resolve_default: F,
+) -> Result<(Edit, MultilineFnEpilogue)>
+where
+    F: FnMut(&str, usize, usize) -> Result<String>,
+{
+    let mut b = EditBuilder::new(f.header.start);
+    let clean_name: String = f
+        .name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    let fn_tag = format!("{function_index}_{clean_name}");
+    let mut sig_params = effective_params.to_vec();
+    let mut schema_params = f.params.clone();
+    let mut defaults = String::new();
+    for (i, p) in f.params.iter().enumerate() {
+        if let Some(tr) = f.param_spans.get(i).and_then(|ps| ps.type_range.clone()) {
+            let alias = format!("__mint_mp_{fn_tag}_{i}");
+            b.advance_newlines(source, tr.start);
+            b.push_gen(tr.start, &format!("type {alias} = "));
+            b.push_verbatim(source, tr);
+            b.push_gen(b.cursor, "; ");
+            sig_params[i].type_name = Some(alias.clone());
+            schema_params[i].type_name = Some(alias);
+        }
+        if let Some(dr) = f.param_spans.get(i).and_then(|ps| ps.default_range.clone()) {
+            let def_line = Span::new(source, dr.start, dr.start).line;
+            let resolved = resolve_default(&source[dr.clone()], dr.start, def_line)?;
+            let def_fn = format!("__mint_md_{fn_tag}_{i}");
+            let mut helper_decls = Vec::new();
+            let mut helper_args = Vec::new();
+            if let Some(self_ty) = self_internal_ty {
+                helper_decls.push(format!("self: {self_ty}"));
+                helper_args.push("self".to_owned());
+            }
+            for (sp, fp) in sig_params[..i].iter().zip(&f.params[..i]) {
+                let pk_ty = sp.type_name.as_deref().unwrap_or("any");
+                helper_decls.push(format!("{}: {pk_ty}", fp.name));
+                helper_args.push(fp.name.clone());
+            }
+            let def_ret = sig_params[i]
+                .type_name
+                .as_deref()
+                .map(|ty| format!(": {ty}"))
+                .unwrap_or_default();
+            b.advance_newlines(source, dr.start);
+            b.push_gen(
+                dr.start,
+                &format!(
+                    "local function {def_fn}({}){def_ret} return ",
+                    helper_decls.join(", ")
+                ),
+            );
+            b.push_resolved(source, dr, &resolved);
+            b.push_gen(b.cursor, " end; ");
+            let arg = argument_name(&sig_params, i);
+            let ty = sig_params[i].type_name.as_deref().unwrap_or("any");
+            defaults.push_str(&format!(
+                " if {arg} == nil then {arg} = {def_fn}({}) end; local {}: {ty} = {arg} :: {ty};",
+                helper_args.join(", "),
+                p.name
+            ));
+        }
+    }
+    let mut fn_ret_annot = String::new();
+    let mut schema_ret = f.returns.clone();
+    let mut pack_alias = None;
+    let mut epilogue_check = None;
+    if let Some(rr) = &f.return_range {
+        let compact_ret = f.returns.as_deref().unwrap_or("()");
+        if crate::skeleton::is_valid_luau_type(compact_ret) {
+            let ret_alias = format!("__mint_mr_{fn_tag}");
+            b.advance_newlines(source, rr.start);
+            b.push_gen(rr.start, &format!("type {ret_alias} = "));
+            b.push_verbatim(source, rr.clone());
+            b.push_gen(rr.end, "; ");
+            fn_ret_annot = format!(": {ret_alias}");
+            schema_ret = Some(ret_alias);
+        } else {
+            let msig_alias = format!("__mint_msig_{fn_tag}");
+            let param_part = param_decl(&schema_params);
+            if let Some(self_ty) = self_internal_ty {
+                let comma = if param_part.is_empty() { "" } else { ", " };
+                b.advance_newlines(source, rr.start);
+                b.push_gen(
+                    rr.start,
+                    &format!("type {msig_alias}<__S> = (self: __S{comma}{param_part}) -> "),
+                );
+                b.push_verbatim(source, rr.clone());
+                b.push_gen(rr.end, "; ");
+                pack_alias = Some((msig_alias.clone(), true));
+                if self_ty != "any" {
+                    epilogue_check = Some(format!(
+                        "local ___chk_{fn_tag}: {msig_alias}<{self_ty}> = {fn_target}\n"
+                    ));
+                }
+            } else {
+                b.advance_newlines(source, rr.start);
+                b.push_gen(rr.start, &format!("type {msig_alias} = ({param_part}) -> "));
+                b.push_verbatim(source, rr.clone());
+                b.push_gen(rr.end, "; ");
+                pack_alias = Some((msig_alias.clone(), false));
+                epilogue_check = Some(format!(
+                    "local ___chk_{fn_tag}: {msig_alias} = {fn_target}\n"
+                ));
+            }
+        }
+    } else if let Some(ret) = &f.returns {
+        fn_ret_annot = format!(": {ret}");
+    }
+    let sig_decl = signature_decl(&sig_params);
+    let full_params = if let Some(self_ty) = self_internal_ty {
+        let comma = if sig_decl.is_empty() { "" } else { ", " };
+        format!("self: {self_ty}{comma}{sig_decl}")
+    } else {
+        sig_decl
+    };
+    let final_line =
+        format!("function {fn_target}({full_params}){fn_ret_annot}{defaults}{trailing_stmt}");
+    b.advance_newlines(source, f.header.end);
+    b.push_gen(f.header.end, &final_line);
+    Ok((
+        b.finish(source, f.header.end),
+        MultilineFnEpilogue {
+            params: schema_params,
+            returns: schema_ret,
+            pack_alias,
+            epilogue_check,
+        },
+    ))
 }
 fn err(
     path: &Path,
@@ -111,26 +431,346 @@ pub(crate) fn infer_type(
     project_classes: &[&str],
     local_type_aliases: &[String],
 ) -> Option<String> {
-    use full_moon::ast::{Call, Expression, FunctionArgs, Suffix, Var};
-    let expression = expression(expr)?;
+    infer_type_with_enums(expr, project_classes, local_type_aliases, &[])
+}
+
+pub(crate) fn infer_type_with_enums(
+    expr: &str,
+    project_classes: &[&str],
+    local_type_aliases: &[String],
+    project_enums: &[(String, Vec<String>)],
+) -> Option<String> {
+    let parsed = expression(expr)?;
+    infer_type_expr(
+        &parsed,
+        project_classes,
+        local_type_aliases,
+        project_enums,
+        0,
+    )
+}
+
+pub(crate) fn infer_type_expr(
+    expression: &full_moon::ast::Expression,
+    project_classes: &[&str],
+    local_type_aliases: &[String],
+    project_enums: &[(String, Vec<String>)],
+    depth: usize,
+) -> Option<String> {
+    use full_moon::ast::{BinOp, Call, Expression, Field, FunctionArgs, Suffix, UnOp, Var};
+    if depth > 8 {
+        return None;
+    }
     match expression {
+        Expression::Parentheses { expression, .. } => infer_type_expr(
+            expression,
+            project_classes,
+            local_type_aliases,
+            project_enums,
+            depth + 1,
+        ),
         Expression::Number(_) => Some("number".into()),
         Expression::String(_) | Expression::InterpolatedString(_) => Some("string".into()),
-        Expression::Symbol(s) if matches!(s.token().to_string().as_str(), "true" | "false") => {
+        Expression::Symbol(s) if matches!(s.token().to_string().trim(), "true" | "false") => {
             Some("boolean".into())
         }
+        Expression::TypeAssertion { type_assertion, .. } => {
+            let raw = type_assertion.cast_to().to_string();
+            let clean = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+            let trimmed = clean.trim();
+            if trimmed.is_empty() || matches!(trimmed, "any" | "unknown") {
+                None
+            } else {
+                Some(trimmed.to_owned())
+            }
+        }
         Expression::UnaryOperator {
-            ref unop,
-            expression: ref inner,
-        } if unop.to_string().trim() == "-" && matches!(**inner, Expression::Number(_)) => {
-            Some("number".into())
+            unop,
+            expression: inner,
+        } => match unop {
+            UnOp::Minus(_) => (infer_type_expr(
+                inner,
+                project_classes,
+                local_type_aliases,
+                project_enums,
+                depth + 1,
+            )
+            .as_deref()
+                == Some("number"))
+            .then(|| "number".into()),
+            UnOp::Not(_) => Some("boolean".into()),
+            UnOp::Hash(_) => {
+                let inner_unwrapped = match inner.as_ref() {
+                    Expression::Parentheses { expression, .. } => expression.as_ref(),
+                    other => other,
+                };
+                if matches!(
+                    inner_unwrapped,
+                    Expression::String(_)
+                        | Expression::InterpolatedString(_)
+                        | Expression::TableConstructor(_)
+                ) {
+                    Some("number".into())
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        },
+        Expression::BinaryOperator { lhs, binop, rhs } => match binop {
+            BinOp::Plus(_)
+            | BinOp::Minus(_)
+            | BinOp::Star(_)
+            | BinOp::Slash(_)
+            | BinOp::DoubleSlash(_)
+            | BinOp::Percent(_)
+            | BinOp::Caret(_) => {
+                let l = infer_type_expr(
+                    lhs,
+                    project_classes,
+                    local_type_aliases,
+                    project_enums,
+                    depth + 1,
+                )?;
+                let r = infer_type_expr(
+                    rhs,
+                    project_classes,
+                    local_type_aliases,
+                    project_enums,
+                    depth + 1,
+                )?;
+                (l == "number" && r == "number").then(|| "number".into())
+            }
+            BinOp::TwoDots(_) => {
+                let l = infer_type_expr(
+                    lhs,
+                    project_classes,
+                    local_type_aliases,
+                    project_enums,
+                    depth + 1,
+                )?;
+                let r = infer_type_expr(
+                    rhs,
+                    project_classes,
+                    local_type_aliases,
+                    project_enums,
+                    depth + 1,
+                )?;
+                (matches!(l.as_str(), "string" | "number")
+                    && matches!(r.as_str(), "string" | "number"))
+                .then(|| "string".into())
+            }
+            BinOp::TwoEqual(_) | BinOp::TildeEqual(_) => Some("boolean".into()),
+            BinOp::LessThan(_)
+            | BinOp::LessThanEqual(_)
+            | BinOp::GreaterThan(_)
+            | BinOp::GreaterThanEqual(_) => {
+                let l = infer_type_expr(
+                    lhs,
+                    project_classes,
+                    local_type_aliases,
+                    project_enums,
+                    depth + 1,
+                )?;
+                let r = infer_type_expr(
+                    rhs,
+                    project_classes,
+                    local_type_aliases,
+                    project_enums,
+                    depth + 1,
+                )?;
+                ((l == "number" && r == "number") || (l == "string" && r == "string"))
+                    .then(|| "boolean".into())
+            }
+            BinOp::And(_) | BinOp::Or(_) => {
+                let l = infer_type_expr(
+                    lhs,
+                    project_classes,
+                    local_type_aliases,
+                    project_enums,
+                    depth + 1,
+                )?;
+                let r = infer_type_expr(
+                    rhs,
+                    project_classes,
+                    local_type_aliases,
+                    project_enums,
+                    depth + 1,
+                )?;
+                (l == r && !l.ends_with('?')).then_some(l)
+            }
+            _ => None,
+        },
+        Expression::IfExpression(if_expr) => {
+            let first = infer_type_expr(
+                if_expr.if_expression(),
+                project_classes,
+                local_type_aliases,
+                project_enums,
+                depth + 1,
+            )?;
+            if let Some(else_ifs) = if_expr.else_if_expressions() {
+                for branch in else_ifs {
+                    let branch_ty = infer_type_expr(
+                        branch.expression(),
+                        project_classes,
+                        local_type_aliases,
+                        project_enums,
+                        depth + 1,
+                    )?;
+                    if branch_ty != first {
+                        return None;
+                    }
+                }
+            }
+            let else_ty = infer_type_expr(
+                if_expr.else_expression(),
+                project_classes,
+                local_type_aliases,
+                project_enums,
+                depth + 1,
+            )?;
+            (else_ty == first).then_some(first)
+        }
+        Expression::TableConstructor(table) => {
+            let fields: Vec<&Field> = table.fields().iter().collect();
+            if fields.is_empty() {
+                return None;
+            }
+            if fields.iter().all(|f| matches!(f, Field::NoKey(_))) {
+                let mut elem_ty: Option<String> = None;
+                for field in &fields {
+                    let Field::NoKey(item) = field else {
+                        return None;
+                    };
+                    let t = infer_type_expr(
+                        item,
+                        project_classes,
+                        local_type_aliases,
+                        project_enums,
+                        depth + 1,
+                    )?;
+                    match &elem_ty {
+                        None => elem_ty = Some(t),
+                        Some(prev) if prev == &t => {}
+                        Some(_) => return None,
+                    }
+                }
+                return elem_ty.map(|t| format!("{{{t}}}"));
+            }
+            fn identifier_entry(field: &Field) -> Option<(String, &Expression)> {
+                match field {
+                    Field::NameKey { key, value, .. } => {
+                        let k = key.token().to_string().trim().to_owned();
+                        crate::config::valid_identifier(&k).then_some((k, value.as_ref()))
+                    }
+                    Field::ExpressionKey { key, value, .. } => {
+                        let Expression::String(tok) = key.as_ref() else {
+                            return None;
+                        };
+                        let raw = tok.token().to_string();
+                        let unquoted = raw
+                            .strip_prefix('"')
+                            .and_then(|s| s.strip_suffix('"'))
+                            .or_else(|| {
+                                raw.strip_prefix('\'').and_then(|s| s.strip_suffix('\''))
+                            })?;
+                        crate::config::valid_identifier(unquoted)
+                            .then(|| (unquoted.to_owned(), value.as_ref()))
+                    }
+                    _ => None,
+                }
+            }
+            if fields.iter().all(|f| identifier_entry(f).is_some()) {
+                let mut entries: Vec<(String, String)> = Vec::with_capacity(fields.len());
+                for field in &fields {
+                    let (k, value) = identifier_entry(field)?;
+                    if entries.iter().any(|(existing, _)| existing == &k) {
+                        return None;
+                    }
+                    let v = infer_type_expr(
+                        value,
+                        project_classes,
+                        local_type_aliases,
+                        project_enums,
+                        depth + 1,
+                    )?;
+                    entries.push((k, v));
+                }
+                entries.sort_by(|a, b| a.0.cmp(&b.0));
+                let inner = entries
+                    .into_iter()
+                    .map(|(k, v)| format!("{k}: {v}"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Some(format!("{{ {inner} }}"));
+            }
+            if fields
+                .iter()
+                .all(|f| matches!(f, Field::ExpressionKey { .. }))
+            {
+                let mut key_ty: Option<String> = None;
+                let mut val_ty: Option<String> = None;
+                for field in &fields {
+                    let Field::ExpressionKey { key, value, .. } = field else {
+                        return None;
+                    };
+                    let k = infer_type_expr(
+                        key,
+                        project_classes,
+                        local_type_aliases,
+                        project_enums,
+                        depth + 1,
+                    )?;
+                    let v = infer_type_expr(
+                        value,
+                        project_classes,
+                        local_type_aliases,
+                        project_enums,
+                        depth + 1,
+                    )?;
+                    match &key_ty {
+                        None => key_ty = Some(k),
+                        Some(prev) if prev == &k => {}
+                        Some(_) => return None,
+                    }
+                    match &val_ty {
+                        None => val_ty = Some(v),
+                        Some(prev) if prev == &v => {}
+                        Some(_) => return None,
+                    }
+                }
+                let k = key_ty?;
+                let v = val_ty?;
+                if k == "number" {
+                    return Some(format!("{{{v}}}"));
+                }
+                if !k.starts_with('{') {
+                    return Some(format!("{{ [{k}]: {v} }}"));
+                }
+                return None;
+            }
+            None
         }
         Expression::Var(Var::Expression(v)) => {
             let suffixes: Vec<_> = v.suffixes().collect();
             if let [dot] = suffixes.as_slice() {
                 let (root, prop) = dot_name(v.prefix(), dot)?;
                 match (root.as_str(), prop.as_str()) {
-                    ("Vector3" | "Vector2", "zero" | "one") | ("CFrame", "identity") => Some(root),
+                    ("Vector3", "zero" | "one" | "xAxis" | "yAxis" | "zAxis")
+                    | ("Vector2", "zero" | "one" | "xAxis" | "yAxis")
+                    | ("CFrame", "identity") => Some(root),
+                    ("math", "huge" | "pi") => Some("number".into()),
+                    _ if project_enums.iter().any(|(enum_name, variants)| {
+                        enum_name == &root && variants.contains(&prop)
+                    }) =>
+                    {
+                        if local_type_aliases.contains(&root) {
+                            Some(format!("{root}.{root}"))
+                        } else {
+                            Some(root)
+                        }
+                    }
                     _ => None,
                 }
             } else {
@@ -142,8 +782,18 @@ pub(crate) fn infer_type(
             if let [dot, Suffix::Call(Call::AnonymousCall(args))] = suffixes.as_slice() {
                 let (root, method) = dot_name(call.prefix(), dot)?;
                 match (root.as_str(), method.as_str()) {
-                    ("Vector3" | "Vector2" | "CFrame" | "UDim2", "new")
-                    | ("Color3", "new" | "fromRGB") => Some(root),
+                    ("Vector3", "new" | "fromNormalId" | "fromAxis")
+                    | ("Vector2" | "UDim" | "NumberRange" | "Rect" | "Region3" | "Ray", "new")
+                    | ("RaycastParams" | "OverlapParams" | "TweenInfo" | "Random", "new")
+                    | ("NumberSequence" | "ColorSequence", "new")
+                    | (
+                        "CFrame",
+                        "new" | "Angles" | "fromEulerAnglesXYZ" | "fromEulerAnglesYXZ"
+                        | "fromAxisAngle" | "fromMatrix" | "lookAt" | "lookAlong",
+                    )
+                    | ("UDim2", "new" | "fromScale" | "fromOffset")
+                    | ("Color3", "new" | "fromRGB" | "fromHSV" | "fromHex")
+                    | ("BrickColor", "new" | "palette" | "random") => Some(root),
                     (class, "new") if project_classes.contains(&class) => {
                         if local_type_aliases.contains(&root) {
                             Some(format!("{root}.{root}"))
@@ -155,7 +805,7 @@ pub(crate) fn infer_type(
                         let FunctionArgs::Parentheses { arguments, .. } = args.as_ref() else {
                             return None;
                         };
-                        if arguments.len() != 1 {
+                        if !(1..=2).contains(&arguments.len()) {
                             return None;
                         }
                         let Expression::String(token) = arguments.iter().next()? else {
@@ -170,6 +820,46 @@ pub(crate) fn infer_type(
                             })?;
                         instance_class_exists(class).then(|| class.to_owned())
                     }
+                    ("table", "create") => {
+                        let FunctionArgs::Parentheses { arguments, .. } = args.as_ref() else {
+                            return None;
+                        };
+                        if arguments.len() != 2 {
+                            return None;
+                        }
+                        let mut iter = arguments.iter();
+                        let _count = iter.next()?;
+                        let fill = iter.next()?;
+                        let elem = infer_type_expr(
+                            fill,
+                            project_classes,
+                            local_type_aliases,
+                            project_enums,
+                            depth + 1,
+                        )?;
+                        Some(format!("{{{elem}}}"))
+                    }
+                    (
+                        "math",
+                        "abs" | "acos" | "asin" | "atan" | "atan2" | "ceil" | "clamp" | "cos"
+                        | "cosh" | "deg" | "exp" | "floor" | "fmod" | "ldexp" | "log" | "log10"
+                        | "max" | "min" | "noise" | "pow" | "rad" | "random" | "round" | "sign"
+                        | "sin" | "sinh" | "sqrt" | "tan" | "tanh",
+                    ) => Some("number".into()),
+                    (
+                        "string",
+                        "char" | "format" | "lower" | "rep" | "reverse" | "sub" | "upper",
+                    ) => Some("string".into()),
+                    ("string", "len") => Some("number".into()),
+                    _ => None,
+                }
+            } else if let [Suffix::Call(Call::AnonymousCall(args))] = suffixes.as_slice()
+                && let full_moon::ast::Prefix::Name(tok) = call.prefix()
+                && matches!(args.as_ref(), FunctionArgs::Parentheses { arguments, .. } if !arguments.is_empty())
+            {
+                match tok.token().to_string().trim() {
+                    "tostring" => Some("string".into()),
+                    "tonumber" => Some("number?".into()),
                     _ => None,
                 }
             } else {
@@ -180,6 +870,9 @@ pub(crate) fn infer_type(
     }
 }
 fn inline_default(expr: &str) -> bool {
+    if expr.contains('\n') {
+        return false;
+    }
     use full_moon::ast::{Call, Expression, FunctionArgs, Suffix, Var};
     let Some(value) = expression(expr) else {
         return false;
@@ -429,8 +1122,13 @@ fn resolve_expression(
                 errors
                     .into_iter()
                     .map(|d| {
-                        let column = d.location.column.saturating_sub("return ".len()).max(1);
-                        let span = lowered.original_span(source, base, 1, column);
+                        let rel_line = d.location.line.saturating_sub(line).max(1);
+                        let column = if rel_line == 1 {
+                            d.location.column.saturating_sub("return ".len()).max(1)
+                        } else {
+                            d.location.column.max(1)
+                        };
+                        let span = lowered.original_span(source, base, rel_line, column);
                         Diagnostic::error(
                             d.code,
                             path,
@@ -1032,6 +1730,8 @@ pub fn compile_project(
     }
 
     let name = &schema.name;
+    let exported_type = schema.class_name.as_deref().unwrap_or(name);
+    let alias = schema.class_name.as_deref().filter(|alias| *alias != name);
     if !crate::config::valid_identifier(name) {
         return Err(err(
             path,
@@ -1312,6 +2012,7 @@ pub fn compile_project(
             "remove override or extend a class with this method",
         ));
     }
+    let mut function_errors = Diagnostics::default();
     for (field, metadata) in class
         .fields
         .iter()
@@ -1319,7 +2020,7 @@ pub fn compile_project(
         .filter(|(_, f)| f.ready)
     {
         if metadata.is_static || field.initializer.is_none() {
-            return Err(err(
+            function_errors.extend(err(
                 path,
                 source,
                 Span::new(source, field.range.start, field.range.end),
@@ -1366,7 +2067,7 @@ pub fn compile_project(
                         reference.location.line.saturating_sub(init.line).max(1),
                         reference.location.column,
                     );
-                    return Err(err(
+                    function_errors.extend(err(
                         path,
                         source,
                         span,
@@ -1387,7 +2088,7 @@ pub fn compile_project(
                 && triple[1].text == "."
                 && ready_names.iter().any(|name| name == triple[2].text)
             {
-                return Err(err(
+                function_errors.extend(err(
                     path,
                     source,
                     Span::new(
@@ -1410,7 +2111,7 @@ pub fn compile_project(
                 .iter()
                 .any(|f| matches!(f.name.as_str(), "_ready" | "_destroy")))
     {
-        return Err(err(
+        function_errors.extend(err(
             path,
             source,
             Span::new(source, 0, 0),
@@ -1435,7 +2136,7 @@ pub fn compile_project(
                 .as_ref()
                 .is_some_and(|runtime| runtime.enums.iter().any(|(name, _)| name == ty.trim()))
         }) {
-            return Err(err(
+            function_errors.extend(err(
                 path,
                 source,
                 Span::line(source, field.line),
@@ -1445,33 +2146,34 @@ pub fn compile_project(
             ));
         }
     }
-    if let Some(field) = class.fields.iter().find(|field| {
-        matches!(
-            field.name.as_str(),
-            "new"
-                | "is"
-                | "cast"
-                | "Destroy"
-                | "HasTag"
-                | "AddTag"
-                | "RemoveTag"
-                | "maid"
-                | "__fields"
-                | "__ownedFields"
-                | "__implements"
-                | "__methods"
-                | "__parent"
-                | "__index"
-                | "__pool"
-                | "__mintGeneration"
-                | "__mintReadyThread"
-                | "__mintPluginDestroying"
-                | "__plugin_init"
-                | "__plugin_ready"
-                | "__plugin_destroy"
-        )
+    for field in class.fields.iter().filter(|field| {
+        !field.synthetic
+            && matches!(
+                field.name.as_str(),
+                "new"
+                    | "is"
+                    | "cast"
+                    | "Destroy"
+                    | "HasTag"
+                    | "AddTag"
+                    | "RemoveTag"
+                    | "maid"
+                    | "__fields"
+                    | "__ownedFields"
+                    | "__implements"
+                    | "__methods"
+                    | "__parent"
+                    | "__index"
+                    | "__pool"
+                    | "__mintGeneration"
+                    | "__mintReadyThread"
+                    | "__mintPluginDestroying"
+                    | "__plugin_init"
+                    | "__plugin_ready"
+                    | "__plugin_destroy"
+            )
     }) {
-        return Err(err(
+        function_errors.extend(err(
             path,
             source,
             Span::new(source, field.range.start, field.range.end),
@@ -1482,14 +2184,24 @@ pub fn compile_project(
     }
     let mut project_classes: Vec<&str> = imports.iter().map(|import| import.name).collect();
     project_classes.push(name);
+    let project_enums = runtime.as_ref().map_or(&[][..], |rt| rt.enums);
     let local_type_aliases = file_type_aliases(&class, source);
     let mut types = Vec::new();
     for (field, decl) in schema.fields.iter().zip(&class.fields) {
-        let ty = field.type_name.clone().or_else(|| {
-            decl.initializer
-                .as_deref()
-                .and_then(|value| infer_type(value, &project_classes, &local_type_aliases))
-        });
+        let ty = field
+            .type_name
+            .clone()
+            .or_else(|| field.inferred_type.clone())
+            .or_else(|| {
+                decl.initializer.as_deref().and_then(|value| {
+                    infer_type_with_enums(
+                        value,
+                        &project_classes,
+                        &local_type_aliases,
+                        project_enums,
+                    )
+                })
+            });
         let ty = ty.or_else(|| {
             schema
                 .owned_fields
@@ -1497,27 +2209,26 @@ pub fn compile_project(
                 .any(|owned| owned.name == field.name && owned.delegates.is_empty())
                 .then(|| "any".to_owned())
         });
-        let Some(ty) = ty else {
-            return Err(err(
-                path,
-                source,
-                Span::new(source, decl.range.start, decl.range.end),
-                "MINT0401",
-                format!("cannot infer type of '{}'", field.name),
-                "write an explicit type annotation",
-            ));
+        let ty = match ty {
+            Some(ty) => ty,
+            None => {
+                function_errors.extend(err(
+                    path,
+                    source,
+                    Span::new(source, decl.range.start, decl.range.end),
+                    "MINT0401",
+                    format!("cannot infer type of '{}'", field.name),
+                    "write an explicit type annotation",
+                ));
+                "any".to_owned()
+            }
         };
         types.push(ty);
     }
     let mut edits: Vec<Edit> = class
         .annotation_ranges
         .iter()
-        .map(|range| Edit {
-            start: range.start,
-            end: range.end,
-            text: String::new(),
-            mapping: None,
-        })
+        .map(|range| erase_range_edit(source, range.clone()))
         .collect();
     let header_tokens = tokenize(path, source)?;
     let mut services = class.header.services.clone();
@@ -1600,13 +2311,27 @@ pub fn compile_project(
         }
         offset += line.len();
     }
-    for range in class.signal_ranges.iter().flatten() {
-        edits.push(Edit {
-            start: range.start,
-            end: range.end,
-            text: String::new(),
-            mapping: None,
-        });
+    let mut signal_type_strings = Vec::with_capacity(schema.signals.len());
+    for (sig_idx, signal) in schema.signals.iter().enumerate() {
+        let range = class.signal_ranges.get(sig_idx).and_then(|r| r.as_ref());
+        let pspans = class
+            .signal_param_spans
+            .get(sig_idx)
+            .map(|v| v.as_slice())
+            .unwrap_or(&[]);
+        let (edit, types_str) = signal_edit_and_types(
+            source,
+            sig_idx,
+            &signal.name,
+            &signal.params,
+            range,
+            pspans,
+            false,
+        );
+        if let Some(edit) = edit {
+            edits.push(edit);
+        }
+        signal_type_strings.push(types_str);
     }
     let mut field_names = schema
         .fields
@@ -1715,7 +2440,7 @@ pub fn compile_project(
                 &[],
                 first_line.saturating_sub(1),
             ) {
-                return Err(Diagnostics(
+                function_errors.extend(Diagnostics(
                     errors
                         .into_iter()
                         .map(|d| {
@@ -1791,12 +2516,12 @@ pub fn compile_project(
         .filter(|m| matches!(m.kind, MethodKind::Private))
         .map(|m| m.name.clone())
         .collect::<Vec<_>>();
-    if let Some(method) = class
+    for method in class
         .functions
         .iter()
-        .find(|f| matches!(f.kind, MethodKind::Private) && file_locals.contains(&f.name))
+        .filter(|f| matches!(f.kind, MethodKind::Private) && file_locals.contains(&f.name))
     {
-        return Err(err(
+        function_errors.extend(err(
             path,
             source,
             Span::new(source, method.header.start, method.header.end),
@@ -1864,7 +2589,7 @@ pub fn compile_project(
         static_context: true,
         check_unknown: true,
     };
-    for ((field, metadata), ty) in class.fields.iter().zip(&schema.fields).zip(&types) {
+    for ((field, metadata), ty) in class.fields.iter().zip(&schema.fields).zip(&mut types) {
         if field.synthetic {
             continue;
         }
@@ -1881,58 +2606,178 @@ pub fn compile_project(
         if uses_mint_name {
             scoped_locals.push("Mint".into());
         }
+        if let Some(alias) = alias {
+            scoped_locals.push(alias.to_owned());
+        }
         let field_context = ResolveContext {
             file_locals: &scoped_locals,
             ..static_context
         };
-        let text = if metadata.ready {
-            let value = field
-                .initializer
-                .as_deref()
-                .invariant("ready initializer validated");
-            let range = &source[field.range.clone()];
-            let base = field.range.start + range.rfind(value).unwrap_or(0);
-            let context = ResolveContext {
-                static_context: false,
-                ..field_context
-            };
-            let resolved = resolve_expression(path, source, base, metadata.line, value, &context)?;
-            format!(
-                "local function __ready_{}(self: {name}Internal) return {resolved} end",
-                field.name
-            )
-        } else if metadata.is_static {
-            let expression = if let Some(value) = field.initializer.as_deref() {
+        if !source[field.range.clone()].contains('\n') {
+            let text = if metadata.ready && field.initializer.is_some() {
+                let value = field
+                    .initializer
+                    .as_deref()
+                    .invariant("ready initializer validated");
                 let range = &source[field.range.clone()];
                 let base = field.range.start + range.rfind(value).unwrap_or(0);
-                resolve_expression(path, source, base, metadata.line, value, &field_context)?
-            } else {
-                "nil".to_owned()
-            };
-            format!("{name}.{} = {expression}", field.name)
-        } else {
-            field
-                .initializer
-                .as_deref()
-                .filter(|expr| !inline_default(expr))
-                .map(|expr| {
-                    if class.header.pooled {
-                        format!(
-                            "local function __def_{}(): {} return {} end",
-                            field.name, ty, expr
-                        )
-                    } else {
-                        format!("local function __def_{}() return {} end", field.name, expr)
+                let context = ResolveContext {
+                    static_context: false,
+                    ..field_context
+                };
+                let resolved =
+                    match resolve_expression(path, source, base, metadata.line, value, &context) {
+                        Ok(r) => r,
+                        Err(e) => {
+                            function_errors.extend(e);
+                            "nil".to_owned()
+                        }
+                    };
+                format!(
+                    "local function __ready_{}(self: {name}Internal) return {resolved} end",
+                    field.name
+                )
+            } else if metadata.is_static {
+                let expression = if let Some(value) = field.initializer.as_deref() {
+                    let range = &source[field.range.clone()];
+                    let base = field.range.start + range.rfind(value).unwrap_or(0);
+                    match resolve_expression(
+                        path,
+                        source,
+                        base,
+                        metadata.line,
+                        value,
+                        &field_context,
+                    ) {
+                        Ok(r) => r,
+                        Err(e) => {
+                            function_errors.extend(e);
+                            "nil".to_owned()
+                        }
                     }
-                })
-                .unwrap_or_default()
-        };
-        edits.push(Edit {
-            start: field.range.start,
-            end: field.range.end,
-            text,
-            mapping: None,
-        });
+                } else {
+                    "nil".to_owned()
+                };
+                format!("{name}.{} = {expression}", field.name)
+            } else {
+                field
+                    .initializer
+                    .as_deref()
+                    .filter(|expr| !inline_default(expr))
+                    .map(|expr| {
+                        if class.header.pooled {
+                            format!(
+                                "local function __def_{}(): {} return {} end",
+                                field.name, ty, expr
+                            )
+                        } else {
+                            format!("local function __def_{}() return {} end", field.name, expr)
+                        }
+                    })
+                    .unwrap_or_default()
+            };
+            edits.push(Edit {
+                start: field.range.start,
+                end: field.range.end,
+                text,
+                mapping: None,
+            });
+        } else {
+            let mut b = EditBuilder::new(field.range.start);
+            let mut has_type_alias = false;
+            if let Some(tr) = &field.type_range {
+                let alias = format!("__mint_fty_{}", field.name);
+                b.advance_newlines(source, tr.start);
+                b.push_gen(tr.start, &format!("type {alias} = "));
+                b.push_verbatim(source, tr.clone());
+                b.push_gen(tr.end, "; ");
+                *ty = alias;
+                has_type_alias = true;
+            }
+            if metadata.ready {
+                if let Some(ir) = field.init_range.clone() {
+                    let init_line = Span::new(source, ir.start, ir.start).line;
+                    let context = ResolveContext {
+                        static_context: false,
+                        ..field_context
+                    };
+                    let resolved = match resolve_expression(
+                        path,
+                        source,
+                        ir.start,
+                        init_line,
+                        &source[ir.clone()],
+                        &context,
+                    ) {
+                        Ok(r) => r,
+                        Err(e) => {
+                            function_errors.extend(e);
+                            "nil".to_owned()
+                        }
+                    };
+                    let ret_annot = if has_type_alias {
+                        format!(": {ty}")
+                    } else {
+                        String::new()
+                    };
+                    b.advance_newlines(source, ir.start);
+                    b.push_gen(
+                        ir.start,
+                        &format!(
+                            "local function __ready_{}(self: {name}Internal){ret_annot} return ",
+                            field.name
+                        ),
+                    );
+                    b.push_resolved(source, ir.clone(), &resolved);
+                    b.push_gen(ir.end, " end");
+                }
+            } else if metadata.is_static {
+                if let Some(ir) = field.init_range.clone() {
+                    let init_line = Span::new(source, ir.start, ir.start).line;
+                    let resolved = match resolve_expression(
+                        path,
+                        source,
+                        ir.start,
+                        init_line,
+                        &source[ir.clone()],
+                        &field_context,
+                    ) {
+                        Ok(r) => r,
+                        Err(e) => {
+                            function_errors.extend(e);
+                            "nil".to_owned()
+                        }
+                    };
+                    b.advance_newlines(source, ir.start);
+                    if has_type_alias {
+                        let vname = format!("___sdef_{}", field.name);
+                        b.push_gen(ir.start, &format!("local {vname}: {ty} = "));
+                        b.push_resolved(source, ir.clone(), &resolved);
+                        b.push_gen(ir.end, &format!("; {name}.{} = {vname}", field.name));
+                    } else {
+                        b.push_gen(ir.start, &format!("{name}.{} = ", field.name));
+                        b.push_resolved(source, ir, &resolved);
+                    }
+                } else {
+                    b.advance_newlines(source, field.range.end);
+                    b.push_gen(field.range.end, &format!("{name}.{} = nil", field.name));
+                }
+            } else if let Some(ir) = field.init_range.clone() {
+                let ret_annot = if has_type_alias || class.header.pooled {
+                    format!(": {ty}")
+                } else {
+                    String::new()
+                };
+                b.advance_newlines(source, ir.start);
+                b.push_gen(
+                    ir.start,
+                    &format!("local function __def_{}(){ret_annot} return ", field.name),
+                );
+                b.push_verbatim(source, ir.clone());
+                b.push_gen(ir.end, " end");
+            }
+            edits.push(b.finish(source, field.range.end));
+        }
     }
     let mut reactive_fields: Vec<String> = schema
         .fields
@@ -1965,11 +2810,13 @@ pub fn compile_project(
     let mut handler_connections: Vec<String> = Vec::new();
     let mut scheduled_handlers: Vec<(String, String)> = Vec::new();
     let mut phase_handlers: Vec<(String, String)> = Vec::new();
+    let mut fn_epilogues: std::collections::BTreeMap<String, MultilineFnEpilogue> =
+        std::collections::BTreeMap::new();
+    let mut epilogue_checks = String::new();
     // Each function is compiled by itself: an error in one says nothing
     // about the next, so all of them are reported (Round 7.1 M3). Nothing is
-    // generated when any function failed.
-    let mut function_errors = Diagnostics::default();
-    for f in &class.functions {
+    // generated when any field or function failed.
+    for (function_index, f) in class.functions.iter().enumerate() {
         let outcome: Result<()> = (|| {
             if matches!(
                 f.name.as_str(),
@@ -2203,6 +3050,9 @@ pub fn compile_project(
             if uses_mint_name {
                 scoped_locals.push("Mint".into());
             }
+            if let Some(alias) = alias {
+                scoped_locals.push(alias.to_owned());
+            }
             let context = ResolveContext {
                 fields: &field_names,
                 methods: &public_methods,
@@ -2288,7 +3138,8 @@ pub fn compile_project(
                     } else {
                         let base =
                             f.header.start + source[f.header.clone()].find(&f.name).unwrap_or(0);
-                        resolve_expression(path, source, base, f.line, &f.name, &context)?
+                        let target_line = Span::new(source, base, base).line;
+                        resolve_expression(path, source, base, target_line, &f.name, &context)?
                     };
                     let reactive = reactive_fields
                         .iter()
@@ -2626,65 +3477,119 @@ pub fn compile_project(
                 text: body_text,
                 mapping: Some(body_map),
             });
-            let params = signature_decl(&effective_params);
-            let comma = if params.is_empty() { "" } else { ", " };
-            let ret = f
-                .returns
-                .as_ref()
-                .map(|s| format!(": {s}"))
-                .unwrap_or_default();
-            let mut defaults = String::new();
-            let mut search_offset = 0;
-            for (i, p) in f.params.iter().enumerate() {
-                if let Some(value) = &p.default {
-                    let header = &source[f.header.clone()];
-                    let found = header[search_offset..]
-                        .find(value)
-                        .map(|n| n + search_offset)
-                        .unwrap_or(0);
-                    search_offset = found + value.len();
-                    let base = f.header.start + found;
-                    let resolved = resolve_expression(path, source, base, f.line, value, &context)?;
-                    let arg = argument_name(&f.params, i);
-                    let ty = p.type_name.as_deref().unwrap_or("any");
-                    defaults.push_str(&format!(
-                    " if {arg} == nil then {arg} = {resolved} end; local {}: {ty} = {arg} :: {ty}",
-                    p.name
-                ));
-                }
-            }
-            let mut signature = if let Some(method) = handler_name {
-                if crate::schedule::event_kind(&f.name) == Some(crate::schedule::EventKind::Phase) {
-                    format!("function {name}.{method}({params}){ret}{defaults}")
-                } else {
-                    format!(
-                        "function {name}.{method}(self: {name}Internal{comma}{params}){ret}{defaults}"
-                    )
-                }
+            let destroy_tail = if runtime.is_some() && !f.handler && f.name == "_destroy" {
+                format!(
+                    " if rawget(self :: any, \"__destroying\") and (getmetatable(self :: any) :: any)._destroy ~= {name}._destroy then rawset(self :: any, \"__parentDestroyCalled\", true) end;"
+                )
             } else {
-                match f.kind {
-                    MethodKind::Private => format!(
-                        "function {}(self: {name}Internal{comma}{params}){ret}{defaults}",
-                        f.name
-                    ),
-                    MethodKind::Static => {
-                        format!("function {name}.{}({params}){ret}{defaults}", f.name)
-                    }
-                    MethodKind::Public | MethodKind::Override => format!(
-                        "function {name}.{}(self: {name}Internal{comma}{params}){ret}{defaults}",
-                        f.name
-                    ),
-                }
+                String::new()
             };
-            if runtime.is_some() && !f.handler && f.name == "_destroy" {
-                signature.push_str(&format!(" if rawget(self :: any, \"__destroying\") and (getmetatable(self :: any) :: any)._destroy ~= {name}._destroy then rawset(self :: any, \"__parentDestroyCalled\", true) end;"));
+            if !source[f.header.clone()].contains('\n') {
+                let params = signature_decl(&effective_params);
+                let comma = if params.is_empty() { "" } else { ", " };
+                let ret = f
+                    .returns
+                    .as_ref()
+                    .map(|s| format!(": {s}"))
+                    .unwrap_or_default();
+                let mut defaults = String::new();
+                let mut search_offset = 0;
+                for (i, p) in f.params.iter().enumerate() {
+                    if let Some(value) = &p.default {
+                        let (raw_val, base, def_line) = if let Some(dr) =
+                            f.param_spans.get(i).and_then(|ps| ps.default_range.clone())
+                        {
+                            (
+                                &source[dr.clone()],
+                                dr.start,
+                                Span::new(source, dr.start, dr.start).line,
+                            )
+                        } else {
+                            let header = &source[f.header.clone()];
+                            let found = header[search_offset..]
+                                .find(value)
+                                .map(|n| n + search_offset)
+                                .unwrap_or(0);
+                            search_offset = found + value.len();
+                            (value.as_str(), f.header.start + found, f.line)
+                        };
+                        let resolved =
+                            resolve_expression(path, source, base, def_line, raw_val, &context)?;
+                        let arg = argument_name(&f.params, i);
+                        let ty = p.type_name.as_deref().unwrap_or("any");
+                        defaults.push_str(&format!(
+                        " if {arg} == nil then {arg} = {resolved} end; local {}: {ty} = {arg} :: {ty}",
+                        p.name
+                    ));
+                    }
+                }
+                let mut signature = if let Some(method) = handler_name {
+                    if crate::schedule::event_kind(&f.name)
+                        == Some(crate::schedule::EventKind::Phase)
+                    {
+                        format!("function {name}.{method}({params}){ret}{defaults}")
+                    } else {
+                        format!(
+                            "function {name}.{method}(self: {name}Internal{comma}{params}){ret}{defaults}"
+                        )
+                    }
+                } else {
+                    match f.kind {
+                        MethodKind::Private => format!(
+                            "function {}(self: {name}Internal{comma}{params}){ret}{defaults}",
+                            f.name
+                        ),
+                        MethodKind::Static => {
+                            format!("function {name}.{}({params}){ret}{defaults}", f.name)
+                        }
+                        MethodKind::Public | MethodKind::Override => format!(
+                            "function {name}.{}(self: {name}Internal{comma}{params}){ret}{defaults}",
+                            f.name
+                        ),
+                    }
+                };
+                signature.push_str(&destroy_tail);
+                edits.push(Edit {
+                    start: f.header.start,
+                    end: f.header.end,
+                    text: signature,
+                    mapping: None,
+                });
+            } else {
+                let internal_ty = format!("{name}Internal");
+                let (fn_target, takes_self) = if let Some(method) = handler_name {
+                    let is_phase = crate::schedule::event_kind(&f.name)
+                        == Some(crate::schedule::EventKind::Phase);
+                    (format!("{name}.{method}"), !is_phase)
+                } else {
+                    match f.kind {
+                        MethodKind::Private => (f.name.clone(), true),
+                        MethodKind::Static => (format!("{name}.{}", f.name), false),
+                        MethodKind::Public | MethodKind::Override => {
+                            (format!("{name}.{}", f.name), true)
+                        }
+                    }
+                };
+                let (edit, fn_epi) = build_multiline_fn_header(
+                    source,
+                    function_index,
+                    f,
+                    &effective_params,
+                    &fn_target,
+                    takes_self.then_some(internal_ty.as_str()),
+                    &destroy_tail,
+                    |raw, base, def_line| {
+                        resolve_expression(path, source, base, def_line, raw, &context)
+                    },
+                )?;
+                edits.push(edit);
+                if !f.handler {
+                    if let Some(chk) = &fn_epi.epilogue_check {
+                        epilogue_checks.push_str(chk);
+                    }
+                    fn_epilogues.insert(f.name.clone(), fn_epi);
+                }
             }
-            edits.push(Edit {
-                start: f.header.start,
-                end: f.header.end,
-                text: signature,
-                mapping: None,
-            });
             Ok(())
         })();
         if let Err(errors) = outcome {
@@ -2972,8 +3877,11 @@ pub fn compile_project(
                 .collect::<String>()
         })
         .unwrap_or_default();
+    let alias_prologue = alias
+        .map(|alias| format!("local {alias} = {name}; local _ = {alias}; "))
+        .unwrap_or_default();
     let prologue = format!(
-        "{service_prologue}{pool_prologue}{builtin_prologue}{import_prologue}{component_prologue}{interface_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{replication_prologue}{binding_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {parent_copy}{runtime_class}{replication_class}{forwards}"
+        "{service_prologue}{pool_prologue}{builtin_prologue}{import_prologue}{component_prologue}{interface_prologue}{parent_prologue}{runtime_prologue}{maid_prologue}{signal_prologue}{replication_prologue}{binding_prologue}{schedule_prologue}{scheduler_prologue}{mint_prologue}local {name} = {{}} :: any; {name}.__index = {name}; {alias_prologue}{parent_copy}{runtime_class}{replication_class}{forwards}"
     );
     let prologue = if out[insert..].starts_with('\n') || out[insert..].starts_with("\r\n") {
         prologue.trim_end()
@@ -3051,25 +3959,23 @@ pub fn compile_project(
             public.push_str(", ");
         }
         public.push_str(&format!(
-            "Destroy: (self: {name}) -> (), HasTag: (self: {name}, tag: string) -> boolean"
+            "Destroy: (self: {exported_type}) -> (), HasTag: (self: {exported_type}, tag: string) -> boolean"
         ));
     }
     if dynamic_tags && !parent_dynamic_tags {
         if !public.is_empty() {
             public.push_str(", ");
         }
-        public.push_str(&format!("AddTag: (self: {name}, tag: string) -> (), RemoveTag: (self: {name}, tag: string) -> ()"));
+        public.push_str(&format!("AddTag: (self: {exported_type}, tag: string) -> (), RemoveTag: (self: {exported_type}, tag: string) -> ()"));
     }
-    for signal in &schema.signals {
+    for (sig_idx, signal) in schema.signals.iter().enumerate() {
         if !public.is_empty() {
             public.push_str(", ");
         }
-        let types = signal
-            .params
-            .iter()
-            .map(|param| param.type_name.as_deref().unwrap_or("any"))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let types = signal_type_strings
+            .get(sig_idx)
+            .map(String::as_str)
+            .unwrap_or("");
         public.push_str(&format!("{}: __mint_Signal.Signal<{types}>", signal.name));
     }
     for m in schema
@@ -3080,13 +3986,17 @@ pub fn compile_project(
         if !public.is_empty() {
             public.push_str(", ");
         }
-        let args = param_decl(&m.params);
-        let comma = if args.is_empty() { "" } else { ", " };
-        public.push_str(&format!(
-            "{}: (self: {name}{comma}{args}) -> {}",
-            m.name,
-            m.returns.as_deref().unwrap_or("()")
-        ));
+        if let Some(epi) = fn_epilogues.get(&m.name) {
+            public.push_str(&epi.format_method(&m.name, Some(exported_type)));
+        } else {
+            let args = param_decl(&m.params);
+            let comma = if args.is_empty() { "" } else { ", " };
+            public.push_str(&format!(
+                "{}: (self: {exported_type}{comma}{args}) -> {}",
+                m.name,
+                m.returns.as_deref().unwrap_or("()")
+            ));
+        }
     }
     let mut private = properties(&schema.fields, &types, true, false);
     if runtime
@@ -3146,7 +4056,10 @@ pub fn compile_project(
                 .collect::<String>()
         })
         .unwrap_or_default();
-    out.push_str(&format!("-- [mint] generated\nexport type {name} = {parent_intersection}{component_intersection}{interface_intersection}{{ {public} }}\ntype {name}Internal = {name} & {{ {private} }}\n"));
+    let file_stem_alias = alias
+        .map(|_| format!("export type {name} = {exported_type}\n"))
+        .unwrap_or_default();
+    out.push_str(&format!("-- [mint] generated\nexport type {exported_type} = {parent_intersection}{component_intersection}{interface_intersection}{{ {public} }}\n{file_stem_alias}type {name}Internal = {exported_type} & {{ {private} }}\n"));
     if runtime.as_ref().is_some_and(|runtime| runtime.debug) {
         out.push_str(&format!("-- [mint:debug]\n{name}.__debug = true\n"));
         // Timer and Input tracing are per-build, not per-class: enable them from
@@ -3161,16 +4074,19 @@ pub fn compile_project(
             }
         }
     }
-    let init = class
-        .functions
-        .iter()
-        .find(|f| f.name == "_init")
-        .or_else(|| {
-            parent
-                .as_ref()
-                .and_then(|p| p.class.functions.iter().find(|f| f.name == "_init"))
-        });
-    let params = init.map(|f| f.params.as_slice()).unwrap_or(&[]);
+    let own_init = class.functions.iter().find(|f| f.name == "_init");
+    let init = own_init.or_else(|| {
+        parent
+            .as_ref()
+            .and_then(|p| p.class.functions.iter().find(|f| f.name == "_init"))
+    });
+    let params = if own_init.is_some()
+        && let Some(epi) = fn_epilogues.get("_init")
+    {
+        epi.params.as_slice()
+    } else {
+        init.map(|f| f.params.as_slice()).unwrap_or(&[])
+    };
     let binding_target = schema.annotation_args.get("bind").map(|name| name.trim());
     let decl = if let Some(target) = binding_target {
         format!("__mint_target: {target}")
@@ -3196,6 +4112,9 @@ pub fn compile_project(
     {
         ready_thread_name.push('_');
     }
+    let field_uses_inline = |f: &crate::skeleton::FieldDecl, expr: &str| {
+        (f.synthetic || !source[f.range.clone()].contains('\n')) && inline_default(expr)
+    };
     let mut values = class
         .fields
         .iter()
@@ -3212,7 +4131,7 @@ pub fn compile_project(
             } else {
                 f.initializer.as_deref().unwrap_or("nil")
             };
-            let value = if inline_default(expr) {
+            let value = if field_uses_inline(f, expr) {
                 expr.to_owned()
             } else {
                 format!("__def_{}()", f.name)
@@ -3429,7 +4348,7 @@ pub fn compile_project(
                 } else {
                     f.initializer.as_deref().unwrap_or("nil")
                 };
-                let value = if inline_default(expr) {
+                let value = if field_uses_inline(f, expr) {
                     expr.to_owned()
                 } else {
                     format!("__def_{}()", f.name)
@@ -3477,7 +4396,7 @@ pub fn compile_project(
                 } else {
                     field.initializer.as_deref().unwrap_or("nil")
                 };
-                let value = if inline_default(expr) {
+                let value = if field_uses_inline(field, expr) {
                     expr.to_owned()
                 } else {
                     format!("__def_{}()", field.name)
@@ -3501,7 +4420,7 @@ pub fn compile_project(
         initialization
     };
     out.push_str(&format!(
-        "function {name}.new({decl}): {name}\n{initialization}"
+        "function {name}.new({decl}): {exported_type}\n{initialization}"
     ));
     if binding_target.is_some() {
         // The `;` matters: the next generated statement may start with `(`
@@ -3668,19 +4587,25 @@ pub fn compile_project(
         }
     }
     out.push_str("    return self\nend\n");
-    out.push_str(&format!("function {name}.is(obj: any): boolean\n    if type(obj) ~= \"table\" then return false end\n    local mt = getmetatable(obj) :: any\n    return mt == {name} or (type(mt) == \"table\" and mt.__parent == {name})\nend\nfunction {name}.cast(obj: any): {name}?\n    if {name}.is(obj) then return obj :: {name} end\n    return nil\nend\n"));
+    out.push_str(&format!("function {name}.is(obj: any): boolean\n    if type(obj) ~= \"table\" then return false end\n    local mt = getmetatable(obj) :: any\n    return mt == {name} or (type(mt) == \"table\" and mt.__parent == {name})\nend\nfunction {name}.cast(obj: any): {exported_type}?\n    if {name}.is(obj) then return obj :: {exported_type} end\n    return nil\nend\n"));
     let mut class_members = vec![
-        format!("new: ({decl}) -> {name}"),
+        format!("new: ({decl}) -> {exported_type}"),
         "is: (obj: any) -> boolean".into(),
-        format!("cast: (obj: any) -> {name}?"),
+        format!("cast: (obj: any) -> {exported_type}?"),
     ];
     if runtime.is_some() {
-        class_members.push(format!("Destroy: (self: {name}) -> ()"));
-        class_members.push(format!("HasTag: (self: {name}, tag: string) -> boolean"));
+        class_members.push(format!("Destroy: (self: {exported_type}) -> ()"));
+        class_members.push(format!(
+            "HasTag: (self: {exported_type}, tag: string) -> boolean"
+        ));
     }
     if dynamic_tags {
-        class_members.push(format!("AddTag: (self: {name}, tag: string) -> ()"));
-        class_members.push(format!("RemoveTag: (self: {name}, tag: string) -> ()"));
+        class_members.push(format!(
+            "AddTag: (self: {exported_type}, tag: string) -> ()"
+        ));
+        class_members.push(format!(
+            "RemoveTag: (self: {exported_type}, tag: string) -> ()"
+        ));
     }
     for (field, ty) in schema
         .fields
@@ -3698,7 +4623,7 @@ pub fn compile_project(
             let args = param_decl(&method.params);
             let comma = if args.is_empty() { "" } else { ", " };
             class_members.push(format!(
-                "{}: (self: {name}{comma}{args}) -> {}",
+                "{}: (self: {exported_type}{comma}{args}) -> {}",
                 method.name,
                 method.returns.as_deref().unwrap_or("()")
             ));
@@ -3722,25 +4647,33 @@ pub fn compile_project(
         .iter()
         .filter(|m| matches!(m.kind, MethodKind::Public | MethodKind::Override))
     {
-        let args = param_decl(&method.params);
-        let comma = if args.is_empty() { "" } else { ", " };
-        class_members.push(format!(
-            "{}: (self: {name}{comma}{args}) -> {}",
-            method.name,
-            method.returns.as_deref().unwrap_or("()")
-        ));
+        if let Some(epi) = fn_epilogues.get(&method.name) {
+            class_members.push(epi.format_method(&method.name, Some(exported_type)));
+        } else {
+            let args = param_decl(&method.params);
+            let comma = if args.is_empty() { "" } else { ", " };
+            class_members.push(format!(
+                "{}: (self: {exported_type}{comma}{args}) -> {}",
+                method.name,
+                method.returns.as_deref().unwrap_or("()")
+            ));
+        }
     }
     for method in schema
         .methods
         .iter()
         .filter(|m| matches!(m.kind, MethodKind::Static))
     {
-        class_members.push(format!(
-            "{}: ({}) -> {}",
-            method.name,
-            param_decl(&method.params),
-            method.returns.as_deref().unwrap_or("()")
-        ));
+        if let Some(epi) = fn_epilogues.get(&method.name) {
+            class_members.push(epi.format_method(&method.name, None));
+        } else {
+            class_members.push(format!(
+                "{}: ({}) -> {}",
+                method.name,
+                param_decl(&method.params),
+                method.returns.as_deref().unwrap_or("()")
+            ));
+        }
     }
     for snippet in &epilogue_hooks {
         out.push_str(snippet);
@@ -3757,11 +4690,144 @@ pub fn compile_project(
             "__mint_Binding.register({name}, {target}, \"{name}\")\n"
         ));
     }
+    if !epilogue_checks.is_empty() {
+        out.push_str(&epilogue_checks);
+    }
     out.push_str(&format!(
         "type {name}Class = {{ {} }}\nreturn {name} :: {name}Class\n",
         class_members.join(", ")
     ));
     Ok((out, class, mapping))
+}
+
+/// Rewrite synthetic `type __mint_* = <rhs>;` aliases in a `luau-lsp` diagnostic
+/// message back to the author's compact Luau type so internal codegen names
+/// (`__mint_fty_*`, `__mint_sty_*`, `__mint_mp_*`, `__mint_mr_*`, `__mint_sig_*`,
+/// etc.) never leak into `mint check` or `mint lsp` diagnostics.
+pub fn humanize_mint_type_aliases(generated: &str, message: &str) -> String {
+    if !message.contains("__mint_") {
+        return message.to_owned();
+    }
+    let aliases = collect_mint_type_aliases(generated);
+    if aliases.is_empty() {
+        return message.to_owned();
+    }
+    replace_whole_word_aliases(message, &aliases)
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn collect_mint_type_aliases(generated: &str) -> std::collections::BTreeMap<String, String> {
+    let mut map = std::collections::BTreeMap::new();
+    let bytes = generated.as_bytes();
+    let needle = b"type __mint_";
+    let mut search = 0usize;
+    while search + needle.len() <= bytes.len() {
+        let Some(rel) = generated[search..].find("type __mint_") else {
+            break;
+        };
+        let pos = search + rel;
+        search = pos + needle.len();
+        if pos > 0 && is_ident_byte(bytes[pos - 1]) {
+            continue;
+        }
+        let name_start = pos + 5; // skip `"type "`
+        let mut cur = name_start;
+        while cur < bytes.len() && is_ident_byte(bytes[cur]) {
+            cur += 1;
+        }
+        let alias = &generated[name_start..cur];
+        while cur < bytes.len() && bytes[cur].is_ascii_whitespace() {
+            cur += 1;
+        }
+        if cur >= bytes.len() || bytes[cur] != b'=' {
+            continue;
+        }
+        cur += 1;
+        while cur < bytes.len() && bytes[cur].is_ascii_whitespace() {
+            cur += 1;
+        }
+        let rhs_start = cur;
+        let mut depth = 0i32;
+        let mut quote: Option<u8> = None;
+        while cur < bytes.len() {
+            let b = bytes[cur];
+            match quote {
+                Some(_) if b == b'\\' => {
+                    cur += 2;
+                    continue;
+                }
+                Some(q) if b == q => quote = None,
+                Some(_) => {}
+                None => match b {
+                    b'"' | b'\'' | b'`' => quote = Some(b),
+                    b'(' | b'{' | b'[' | b'<' => depth += 1,
+                    b')' | b'}' | b']' => depth = (depth - 1).max(0),
+                    b'>' if cur == 0 || bytes[cur - 1] != b'-' => depth = (depth - 1).max(0),
+                    b';' if depth == 0 => break,
+                    _ => {}
+                },
+            }
+            cur += 1;
+        }
+        if cur < bytes.len() && bytes[cur] == b';' {
+            let compact = generated[rhs_start..cur]
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !compact.is_empty() {
+                map.insert(alias.to_owned(), compact);
+            }
+        }
+    }
+    // Resolve nested `__mint_*` references inside composite aliases (up to 4 passes).
+    for _ in 0..4 {
+        let snapshot = map.clone();
+        let mut changed = false;
+        for val in map.values_mut() {
+            if val.contains("__mint_") {
+                let next = replace_whole_word_aliases(val, &snapshot);
+                if next != *val {
+                    *val = next;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    map
+}
+
+fn replace_whole_word_aliases(
+    input: &str,
+    aliases: &std::collections::BTreeMap<String, String>,
+) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut last = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"__mint_") && (i == 0 || !is_ident_byte(bytes[i - 1])) {
+            let start = i;
+            while i < bytes.len() && is_ident_byte(bytes[i]) {
+                i += 1;
+            }
+            let ident = &input[start..i];
+            if let Some(replacement) = aliases.get(ident) {
+                out.push_str(&input[last..start]);
+                out.push_str(replacement);
+                last = i;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out.push_str(&input[last..]);
+    out
 }
 
 #[cfg(test)]
@@ -4181,5 +5247,63 @@ mod tests {
                 .contains("local RunService = game:GetService(\"RunService\");")
         );
         assert!(full_moon::parse(&out).is_ok());
+    }
+    #[test]
+    fn infer_type_with_enums_handles_tables_enums_and_conservative_limits() {
+        let classes = ["Enemy"];
+        let aliases = ["Score".to_owned()];
+        let enums = [("Mode".to_owned(), vec!["Idle".to_owned(), "Run".to_owned()])];
+
+        let check = |expr: &str| infer_type_with_enums(expr, &classes, &aliases, &enums);
+        assert_eq!(check("{ 1, 2, 3 }").as_deref(), Some("{number}"));
+        assert_eq!(check("{ { 1 }, { 2 } }").as_deref(), Some("{{number}}"));
+        assert_eq!(
+            check("{ b = 2, a = 1 }").as_deref(),
+            Some("{ a: number, b: number }")
+        );
+        assert_eq!(
+            check("{ [\"y\"] = \"b\", [\"x\"] = \"a\" }").as_deref(),
+            Some("{ x: string, y: string }")
+        );
+        assert_eq!(
+            check("{ [\"x-y\"] = 1, [\"a b\"] = 2 }").as_deref(),
+            Some("{ [string]: number }")
+        );
+        assert_eq!(check("{ [1] = \"ok\" }").as_deref(), Some("{string}"));
+        assert_eq!(
+            check("{ pos = { x = 0, y = 1 }, tags = { \"a\" } }").as_deref(),
+            Some("{ pos: { x: number, y: number }, tags: {string} }")
+        );
+        assert_eq!(check("Mode.Idle").as_deref(), Some("Mode"));
+        assert_eq!(check("Mode.Missing"), None);
+        assert_eq!(check("1 + 2 * 3").as_deref(), Some("number"));
+        assert_eq!(check("\"a\" .. \"b\"").as_deref(), Some("string"));
+        assert_eq!(check("1 < 2").as_deref(), Some("boolean"));
+        assert_eq!(check("not flag").as_deref(), Some("boolean"));
+        assert_eq!(check("#\"hello\"").as_deref(), Some("number"));
+        assert_eq!(check("#{ 1, 2 }").as_deref(), Some("number"));
+        assert_eq!(check("#items"), None);
+        assert_eq!(check("if ready then 1 else 2").as_deref(), Some("number"));
+        assert_eq!(
+            check("table.create(4, false)").as_deref(),
+            Some("{boolean}")
+        );
+        assert_eq!(check("math.clamp(x, 0, 1)").as_deref(), Some("number"));
+        assert_eq!(check("tostring(42)").as_deref(), Some("string"));
+        assert_eq!(check("tonumber(\"42\")").as_deref(), Some("number?"));
+
+        // Conservative boundaries: never guess on empty, nil, mixed, frozen, or >8 depth.
+        for ambiguous in [
+            "{}",
+            "nil",
+            "{ 1, \"a\" }",
+            "{ a = 1, 2 }",
+            "{ [\"x\"] = 1, [\"x\"] = 2 }",
+            "table.freeze({ a = 1 })",
+            "if ready then 1 else \"no\"",
+            "{{{{{{{{{ 1 }}}}}}}}}",
+        ] {
+            assert_eq!(check(ambiguous), None, "expected None for {ambiguous}");
+        }
     }
 }

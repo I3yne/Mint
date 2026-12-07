@@ -115,10 +115,11 @@ const FILES: [(&str, &str); 22] = [
 
 /// What the new line starts with. A `\n` inside puts an annotation on a
 /// line of its own above the cursor's line.
-const BEGINNINGS: [&str; 39] = [
+const BEGINNINGS: [&str; 49] = [
     "",
     "    ",
     "    local zz9 = ",
+    "    local zz9: ",
     "    print(",
     "    if ",
     "    local zz9 = 1 + ",
@@ -135,6 +136,15 @@ const BEGINNINGS: [&str; 39] = [
     "service RunService, ",
     "package ",
     "package Zz9, ",
+    "export ",
+    "type Zz9 = ",
+    "export type Zz9 = ",
+    "var zz9: ",
+    "func Zz9(p: ",
+    "func Zz9(): ",
+    "@replicated var zz9: ",
+    "@remote\nstatic func Zz9(player: ",
+    "@remote\nstatic func Zz9(player: Player, arg: ",
     "private ",
     "static ",
     "reactive ",
@@ -356,6 +366,8 @@ fn finish(
             "for" => head.push_str(" zz9 = 1, 2 do\nend"),
             "while" => head.push_str(" false do\nend"),
             "repeat" => head.push_str("\nuntil true"),
+            "type" => head.push_str(" Zz9 = number"),
+            "export" | "delegates" => return follow(head, &first),
             other => return Err(format!("the test does not know how to finish `{other}`")),
         },
         // The alias is mapped in this project's mint-packages.json, so the
@@ -370,6 +382,10 @@ fn finish(
                 .first()
                 .ok_or("after `@bind(` no class is offered")?;
             head.push_str(&format!("{})", target.insert));
+        }
+        ItemKind::ClassAnnotation if item.label == "component" => {
+            head.push_str("(\"Tag\")");
+            allowed.insert("MINT0120");
         }
         ItemKind::ClassAnnotation => {}
         ItemKind::MemberAnnotation => return follow(head, &declare),
@@ -388,7 +404,8 @@ fn finish(
         | ItemKind::Service
         | ItemKind::Field
         | ItemKind::Enum
-        | ItemKind::Struct => {}
+        | ItemKind::Struct
+        | ItemKind::Type => {}
     }
     Ok(allowed)
 }
@@ -446,6 +463,25 @@ fn body_use(beginning: &str) -> Option<(&'static str, &'static str, &'static str
     }
 }
 
+/// For a beginning that ends at a type annotation position: how the line is
+/// closed after the type, and whether offered types can be combined into one
+/// flat `{ t0: T0, ... }` table type.
+fn type_use(beginning: &str, in_interface: bool) -> Option<(&'static str, bool, bool)> {
+    match beginning {
+        "    local zz9: " => Some((" = (nil :: any)", true, false)),
+        "type Zz9 = " | "export type Zz9 = " | "var zz9: " => Some(("", true, false)),
+        "func Zz9(p: " if in_interface => Some((")", true, true)),
+        "func Zz9(): " if in_interface => Some(("", true, true)),
+        "func Zz9(p: " => Some((")\nend", true, false)),
+        "func Zz9(): " => Some(("\n    return (nil :: any)\nend", true, false)),
+        "@replicated var zz9: " => Some(("", false, false)),
+        "@remote\nstatic func Zz9(player: " | "@remote\nstatic func Zz9(player: Player, arg: " => {
+            Some((")\nend", false, false))
+        }
+        _ => None,
+    }
+}
+
 /// What one worker found.
 #[derive(Default)]
 struct Tally {
@@ -486,6 +522,7 @@ fn sweep(part: usize, parts: usize) -> Tally {
         } else {
             text.trim_end_matches('\n').split('\n').collect()
         };
+        let mut roblox_checked_for_beginning: BTreeSet<String> = BTreeSet::new();
         for at in 0..=lines.len() {
             for beginning in &beginnings {
                 let mut head = lines[..at]
@@ -518,7 +555,9 @@ fn sweep(part: usize, parts: usize) -> Tally {
                 // of the test only where a statement may start: directly
                 // under `match` or `return` the line was wrong before any
                 // name was accepted.
-                if !beginning.trim().is_empty() && body_use(beginning).is_some() {
+                if !beginning.trim().is_empty()
+                    && (body_use(beginning).is_some() || beginning == "    local zz9: ")
+                {
                     let before = format!("{}    ", &head[..head.len() - beginning.len()]);
                     let statement = ask(&project, name, &before, &tail).is_some_and(|answer| {
                         answer.items.iter().any(|item| item.label == "local")
@@ -537,11 +576,95 @@ fn sweep(part: usize, parts: usize) -> Tally {
                     head.rsplit('\n').next().unwrap().chars().count() + 1,
                     "no word is typed, so the items start at the cursor"
                 );
+                let in_interface = text.trim_start().starts_with("interface ");
+                if let Some((close, allow_table, allow_missing_impl)) =
+                    type_use(beginning, in_interface)
+                {
+                    let mut type_allowed = BTreeSet::new();
+                    if allow_missing_impl {
+                        type_allowed.insert("MINT1314");
+                    }
+                    if allow_table {
+                        let include_roblox = roblox_checked_for_beginning.insert(beginning.clone());
+                        let candidates: Vec<&Item> = answer
+                            .items
+                            .iter()
+                            .filter(|item| include_roblox || item.detail != "Roblox type")
+                            .collect();
+                        let fields = candidates
+                            .iter()
+                            .enumerate()
+                            .map(|(idx, item)| format!("t{idx}: {}", item.insert))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        compiled += 1;
+                        match compile(
+                            &mut project,
+                            name,
+                            &format!("{head}{{ {fields} }}{close}{tail}"),
+                            &type_allowed,
+                        ) {
+                            Ok(()) => {
+                                for item in &candidates {
+                                    *accepted.entry(item.label.clone()).or_default() += 1;
+                                    *by_kind.entry(format!("{:?}", item.kind)).or_default() += 1;
+                                }
+                            }
+                            Err(_) => {
+                                for item in &candidates {
+                                    compiled += 1;
+                                    match compile(
+                                        &mut project,
+                                        name,
+                                        &format!("{head}{}{close}{tail}", item.insert),
+                                        &type_allowed,
+                                    ) {
+                                        Ok(()) => {
+                                            *accepted.entry(item.label.clone()).or_default() += 1;
+                                            *by_kind
+                                                .entry(format!("{:?}", item.kind))
+                                                .or_default() += 1;
+                                        }
+                                        Err(error) => failures.push(format!(
+                                            "{name} line {}: `{}` + `{}`: {error}",
+                                            at + 1,
+                                            beginning.replace('\n', "\\n"),
+                                            item.label
+                                        )),
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        for item in &answer.items {
+                            compiled += 1;
+                            match compile(
+                                &mut project,
+                                name,
+                                &format!("{head}{}{close}{tail}", item.insert),
+                                &type_allowed,
+                            ) {
+                                Ok(()) => {
+                                    *accepted.entry(item.label.clone()).or_default() += 1;
+                                    *by_kind.entry(format!("{:?}", item.kind)).or_default() += 1;
+                                }
+                                Err(error) => failures.push(format!(
+                                    "{name} line {}: `{}` + `{}`: {error}",
+                                    at + 1,
+                                    beginning.replace('\n', "\\n"),
+                                    item.label
+                                )),
+                            }
+                        }
+                    }
+                    continue;
+                }
                 // 344 services: one compile with all of them on the line.
-                if answer
-                    .items
-                    .first()
-                    .is_some_and(|item| item.kind == ItemKind::Service)
+                if beginning.starts_with("service ")
+                    && answer
+                        .items
+                        .first()
+                        .is_some_and(|item| item.kind == ItemKind::Service)
                 {
                     let all = answer
                         .items
@@ -738,6 +861,10 @@ fn every_offered_item_compiles_where_it_is_offered() {
         "struct",
         "interface",
         "local",
+        "type",
+        "export",
+        "number",
+        "Vector3",
         "if",
         "for",
         "while",
@@ -786,6 +913,7 @@ fn every_offered_item_compiles_where_it_is_offered() {
         "Method",
         "Service",
         "Package",
+        "Type",
         // As names in a function body.
         "Field in a body",
         "Method in a body",

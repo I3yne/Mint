@@ -960,13 +960,27 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
                     (output, offsets)
                 } else if class.header.kind == crate::parser::FileKind::Interface {
                     let interface = crate::interface_file::parse(path, source)?;
-                    let output = crate::interface_file::emit(
-                        &interface,
-                        signal_require.as_deref(),
-                        &imports,
-                    )?;
-                    let offsets = vec![interface.span.start; output.len()];
-                    (output, offsets)
+                    let has_multiline = source[interface.header_range.clone()].contains('\n')
+                        || interface
+                            .members
+                            .iter()
+                            .any(|m| source[m.decl_range.clone()].contains('\n'));
+                    if has_multiline {
+                        crate::interface_file::emit_preserving_lines(
+                            source,
+                            &interface,
+                            signal_require.as_deref(),
+                            &imports,
+                        )?
+                    } else {
+                        let output = crate::interface_file::emit(
+                            &interface,
+                            signal_require.as_deref(),
+                            &imports,
+                        )?;
+                        let offsets = vec![interface.span.start; output.len()];
+                        (output, offsets)
+                    }
                 } else {
                     crate::data_file::emit_with_imports(
                         path,

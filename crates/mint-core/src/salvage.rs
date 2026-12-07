@@ -216,11 +216,61 @@ fn is_header(line: &str) -> bool {
             | "tags"
             | "pooled"
             | "service"
+            | "package"
             | "dynamic"
             | "tracked"
             | "enum"
             | "struct"
-    ) || (first.starts_with('@') && strip_annotations(line).0.is_empty())
+            | "interface"
+            | "use"
+            | "implements"
+            | "import"
+    ) || first == "@"
+        || (first.starts_with('@')
+            && (strip_annotations(line).0.is_empty() || !looks_like_member_start(line)))
+}
+
+fn bracket_delta(line: &str) -> i32 {
+    let mut delta = 0i32;
+    let mut quote: Option<u8> = None;
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i];
+        match quote {
+            Some(_) if c == b'\\' => i += 1,
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None => match c {
+                b'"' | b'\'' | b'`' => quote = Some(c),
+                b'(' | b'{' | b'[' => delta += 1,
+                b')' | b'}' | b']' => delta -= 1,
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    delta
+}
+
+fn looks_like_member_start(trimmed: &str) -> bool {
+    let (after_ann, _) = strip_annotations(trimmed);
+    let first = after_ann.split_whitespace().next().unwrap_or("");
+    matches!(
+        first,
+        "var"
+            | "const"
+            | "func"
+            | "signal"
+            | "on"
+            | "private"
+            | "static"
+            | "override"
+            | "reactive"
+            | "requires"
+            | "has"
+            | "end"
+    )
 }
 
 /// Index members without validating them: member order is free, and any line
@@ -236,23 +286,93 @@ pub fn parse_schema(source: &str, file: &str, default_side: Side) -> ClassSchema
     // Nesting of Luau blocks inside a member body, so their `end`s are not
     // mistaken for the end of the member itself.
     let mut depth = 0i32;
-    for (index, raw) in source.lines().enumerate() {
+    let mut prev_continues = false;
+    let raw_lines: Vec<&str> = source.lines().collect();
+    let mut index = 0usize;
+    while index < raw_lines.len() {
         let number = index + 1;
-        let line = match raw.find("--") {
+        let raw = raw_lines[index];
+        index += 1;
+        let stripped = match raw.find("--") {
             Some(at) => &raw[..at],
             None => raw,
         }
         .trim();
-        if line.is_empty() {
+        if stripped.is_empty() {
             continue;
         }
         if depth > 0 {
-            depth += block_delta(line);
+            depth += block_delta_after(stripped, prev_continues);
+            prev_continues = line_continues_expr(stripped);
             if depth <= 0 {
                 depth = 0;
             }
             continue;
         }
+        let mut joined = stripped.to_owned();
+        let mut open_brackets = bracket_delta(stripped);
+        if looks_like_member_start(stripped)
+            || stripped.starts_with('@')
+            || (headers_open && is_header(stripped))
+        {
+            while open_brackets > 0 && index < raw_lines.len() {
+                let next_raw = raw_lines[index];
+                let next_stripped = match next_raw.find("--") {
+                    Some(at) => &next_raw[..at],
+                    None => next_raw,
+                }
+                .trim();
+                let unindented = !next_raw.starts_with(' ') && !next_raw.starts_with('\t');
+                if unindented
+                    && (looks_like_member_start(next_stripped)
+                        || (headers_open && is_header(next_stripped)))
+                {
+                    break;
+                }
+                index += 1;
+                if !next_stripped.is_empty() {
+                    joined.push(' ');
+                    joined.push_str(next_stripped);
+                    open_brackets += bracket_delta(next_stripped);
+                }
+            }
+            // If `func Name(...)` closed its `)` on a continuation line and `: ReturnType`
+            // continues across lines (`|` / `{` / `(`), absorb open return-type brackets too.
+            if joined.ends_with(':') && index < raw_lines.len() {
+                let next_raw = raw_lines[index];
+                let next_stripped = match next_raw.find("--") {
+                    Some(at) => &next_raw[..at],
+                    None => next_raw,
+                }
+                .trim();
+                if !next_stripped.is_empty() && !looks_like_member_start(next_stripped) {
+                    index += 1;
+                    joined.push(' ');
+                    joined.push_str(next_stripped);
+                    open_brackets += bracket_delta(next_stripped);
+                    while open_brackets > 0 && index < raw_lines.len() {
+                        let cont_raw = raw_lines[index];
+                        let cont_stripped = match cont_raw.find("--") {
+                            Some(at) => &cont_raw[..at],
+                            None => cont_raw,
+                        }
+                        .trim();
+                        if (!cont_raw.starts_with(' ') && !cont_raw.starts_with('\t'))
+                            && looks_like_member_start(cont_stripped)
+                        {
+                            break;
+                        }
+                        index += 1;
+                        if !cont_stripped.is_empty() {
+                            joined.push(' ');
+                            joined.push_str(cont_stripped);
+                            open_brackets += bracket_delta(cont_stripped);
+                        }
+                    }
+                }
+            }
+        }
+        let line = joined.as_str();
         if headers_open && is_header(line) {
             let mut words = line.split_whitespace();
             let key = words.next().unwrap_or("");
@@ -261,6 +381,13 @@ pub fn parse_schema(source: &str, file: &str, default_side: Side) -> ClassSchema
                 "className" | "name" if valid_identifier(value) => {
                     schema.class_name = Some(value.to_owned());
                     schema.name = value.to_owned();
+                }
+                "enum" | "struct" | "interface" if valid_identifier(value) => {
+                    schema.class_name = Some(value.to_owned());
+                    schema.name = value.to_owned();
+                    schema.file_kind = Some(key.to_owned());
+                    schema.parent.clear();
+                    headers_open = false;
                 }
                 "extends" if !value.is_empty() => schema.parent = value.to_owned(),
                 "tags" => {
@@ -278,6 +405,72 @@ pub fn parse_schema(source: &str, file: &str, default_side: Side) -> ClassSchema
             continue;
         }
         headers_open = false;
+        match schema.file_kind.as_deref() {
+            Some("enum") => {
+                if line == "end" {
+                    break;
+                }
+                let variant = line.trim_end_matches(',').trim();
+                if variant != "end"
+                    && valid_identifier(variant)
+                    && !schema.fields.iter().any(|known| known.name == variant)
+                {
+                    schema.fields.push(Field {
+                        name: variant.to_owned(),
+                        type_name: None,
+                        private: false,
+                        is_static: true,
+                        reactive: false,
+                        ready: false,
+                        annotations: vec![],
+                        annotation_args: Default::default(),
+                        line: number,
+                        replication_index: None,
+                        inferred_type: None,
+                    });
+                }
+                continue;
+            }
+            Some("struct") => {
+                if line == "end" {
+                    break;
+                }
+                if let Some(parsed) = field(line, line, number)
+                    && parsed.name != "end"
+                    && line[parsed.name.len()..].trim_start().starts_with(':')
+                    && !schema.fields.iter().any(|known| known.name == parsed.name)
+                {
+                    schema.fields.push(parsed);
+                }
+                continue;
+            }
+            Some("interface") => {
+                if line == "end" {
+                    break;
+                }
+                if let Some(at) = keyword_at(line, "signal") {
+                    if let Some((name, params)) = head(&format!("signal{}", &line[at..]), "signal")
+                    {
+                        schema.signals.push(Signal {
+                            name,
+                            params,
+                            line: number,
+                        });
+                    }
+                    continue;
+                }
+                if let Some(at) = keyword_at(line, "func") {
+                    if let Some(method) = method(&line[at..], line, number)
+                        && !schema.methods.iter().any(|known| known.name == method.name)
+                    {
+                        schema.methods.push(method);
+                    }
+                    continue;
+                }
+                continue;
+            }
+            _ => {}
+        }
         if let Some(at) = keyword_at(line, "var").or_else(|| keyword_at(line, "const")) {
             let at = if keyword_at(line, "var").is_some() {
                 at
@@ -289,7 +482,8 @@ pub fn parse_schema(source: &str, file: &str, default_side: Side) -> ClassSchema
             {
                 schema.fields.push(field);
             }
-            depth = (depth + block_delta(line)).max(0);
+            depth = (depth + block_delta_after(line, prev_continues)).max(0);
+            prev_continues = line_continues_expr(line);
             continue;
         }
         if let Some(at) = keyword_at(line, "signal") {
@@ -300,7 +494,8 @@ pub fn parse_schema(source: &str, file: &str, default_side: Side) -> ClassSchema
                     line: number,
                 });
             }
-            depth = (depth + block_delta(line)).max(0);
+            depth = (depth + block_delta_after(line, prev_continues)).max(0);
+            prev_continues = line_continues_expr(line);
             continue;
         }
         if let Some(at) = keyword_at(line, "func") {
@@ -309,7 +504,8 @@ pub fn parse_schema(source: &str, file: &str, default_side: Side) -> ClassSchema
             {
                 schema.methods.push(method);
             }
-            depth = (depth + block_delta(line)).max(0);
+            depth = (depth + block_delta_after(line, prev_continues)).max(0);
+            prev_continues = line_continues_expr(line);
             continue;
         }
         if let Some(at) = keyword_at(line, "on") {
@@ -321,10 +517,12 @@ pub fn parse_schema(source: &str, file: &str, default_side: Side) -> ClassSchema
                     line: number,
                 });
             }
-            depth = (depth + block_delta(line)).max(0);
+            depth = (depth + block_delta_after(line, prev_continues)).max(0);
+            prev_continues = line_continues_expr(line);
             continue;
         }
-        depth = (depth + block_delta(line)).max(0);
+        depth = (depth + block_delta_after(line, prev_continues)).max(0);
+        prev_continues = line_continues_expr(line);
     }
     schema
 }
@@ -371,7 +569,7 @@ pub(crate) fn strip_annotations(line: &str) -> (&str, Vec<String>) {
 
 /// Whether the line opens a member with a body: `func` or `on` after
 /// nothing but annotations and modifiers.
-fn opens_member(line: &str) -> bool {
+pub(crate) fn opens_member(line: &str) -> bool {
     let (rest, _) = strip_annotations(line);
     for word in rest.split_whitespace() {
         match word {
@@ -414,28 +612,67 @@ fn code_words(line: &str) -> Vec<&str> {
     words
 }
 
+pub(crate) fn line_continues_expr(line: &str) -> bool {
+    let trimmed = line.trim_end();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.ends_with([
+        '=', ':', '(', '[', ',', '+', '-', '*', '/', '^', '%', '|', '&',
+    ]) && !trimmed.ends_with("==")
+        && !trimmed.ends_with("~=")
+        && !trimmed.ends_with("<=")
+        && !trimmed.ends_with(">=")
+    {
+        return true;
+    }
+    if trimmed.ends_with("..") || trimmed.ends_with("->") {
+        return true;
+    }
+    let last_word = code_words(trimmed).last().copied().unwrap_or("");
+    matches!(last_word, "return" | "and" | "or" | "not" | "elseif")
+}
+
 /// How many blocks the line opens, minus how many it closes. Words are
 /// counted whole and outside strings, so `doubled` is not a `do`. An `if`
 /// opens a block only as a statement: `local x = if a then b else c` has no
 /// `end`. A `match` statement (the first word of its line, followed by the
 /// value) has an `end` of its own; `string.match(...)` and a variable named
 /// `match` do not.
-pub(crate) fn block_delta(line: &str) -> i32 {
+#[cfg(test)]
+fn block_delta(line: &str) -> i32 {
+    block_delta_after(line, false)
+}
+
+pub(crate) fn block_delta_after(line: &str, prev_continues: bool) -> i32 {
     let mut delta = 0;
     let mut previous = "";
     let trimmed = line.trim_start();
-    if trimmed.strip_prefix("match").is_some_and(|rest| {
-        rest.starts_with([' ', '\t']) && !rest.trim_start().starts_with(['=', ',', '.', ':', '('])
-    }) {
+    if !prev_continues
+        && trimmed.strip_prefix("match").is_some_and(|rest| {
+            rest.starts_with([' ', '\t'])
+                && !rest.trim_start().starts_with(['=', ',', '.', ':', '('])
+        })
+    {
         delta += 1;
     }
-    for word in code_words(line) {
+    let words = code_words(line);
+    // Single-line `if cond then a else b` (with an expression after `else` and no `end`)
+    // is a Luau `if` expression, not a statement block.
+    let inline_if_expr = words.first() == Some(&"if")
+        && words.contains(&"then")
+        && !words.contains(&"end")
+        && words
+            .iter()
+            .rposition(|w| *w == "else")
+            .is_some_and(|pos| pos + 1 < words.len());
+    for word in words {
         match word {
             "function" | "do" | "repeat" => delta += 1,
             "if" if matches!(
                 previous,
                 "" | "then" | "else" | "do" | "repeat" | "end" | ";"
-            ) =>
+            ) && !(previous.is_empty() && (prev_continues || inline_if_expr)) =>
             {
                 delta += 1
             }

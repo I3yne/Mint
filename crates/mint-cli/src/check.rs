@@ -248,13 +248,18 @@ pub(crate) fn luau_fix(code: &str, message: &str) -> Option<String> {
     None
 }
 
+enum ParsedAnalyzer {
+    Diagnostic(Value),
+    FilteredArtefact,
+}
+
 fn parse_analyzer(
     line: &str,
     root: &Path,
     out: &Path,
     cache: &Path,
     failed: bool,
-) -> Option<Value> {
+) -> Option<ParsedAnalyzer> {
     let (location, description) = line.split_once(": ")?;
     let (file, range) = location.rsplit_once(':')?;
     let (start, end) = range.split_once('-').unwrap_or((range, ""));
@@ -285,6 +290,26 @@ fn parse_analyzer(
     };
     let path = root.join(file);
     let path = mint_core::paths::canonical(&path).unwrap_or(path);
+    let full_code = format!("Luau.{code}");
+    let gen_text = if full_code == "Luau.LocalUnused" || message.contains("__mint_") {
+        fs::read_to_string(&path).ok()
+    } else {
+        None
+    };
+    if full_code == "Luau.LocalUnused"
+        && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+        && let Some(gen_text) = gen_text.as_deref()
+        && mint_core::codegen::filtered_alias_unused_artefact(
+            stem, gen_text, line, column, &full_code, message,
+        )
+        .is_some()
+    {
+        return Some(ParsedAnalyzer::FilteredArtefact);
+    }
+    let message = match gen_text.as_deref() {
+        Some(gen_text) => mint_core::codegen::humanize_mint_type_aliases(gen_text, message),
+        None => message.to_owned(),
+    };
     let mut source = path.clone();
     let mut source_line = line;
     let mut source_column = column;
@@ -303,7 +328,7 @@ fn parse_analyzer(
             source_column = mapped_column;
         }
     }
-    let code = format!("Luau.{code}");
+    let code = full_code;
     let mut diagnostic = json!({"code": code, "severity": if failed && matches!(code.as_str(), "Luau.TypeError" | "Luau.SyntaxError" | "Luau.ParseError") { "error" } else { "warning" },
         "message": message, "file": mint_core::paths::display_path(&source), "line": source_line,
         "column": source_column, "end_column": source_column + if generated { 1 } else { width },
@@ -320,7 +345,7 @@ fn parse_analyzer(
     } else {
         diagnostic["certainty"] = json!("definite");
         diagnostic["causes"] = json!([]);
-        match luau_fix(&code, message) {
+        match luau_fix(&code, &message) {
             Some(fix) => {
                 diagnostic["fix"] = json!(fix);
                 diagnostic["applicability"] = json!("maybe_incorrect");
@@ -328,7 +353,7 @@ fn parse_analyzer(
             None => diagnostic["applicability"] = json!("none"),
         }
     }
-    Some(diagnostic)
+    Some(ParsedAnalyzer::Diagnostic(diagnostic))
 }
 
 /// One JSON diagnostic as the renderer's input. The source line is read from
@@ -472,7 +497,11 @@ pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), St
         .arg(&config.project)
         .current_dir(&root)
         .output()
-        .map_err(|e| format!("cannot run rojo sourcemap: {e}"))?;
+        .map_err(|e| {
+            format!(
+                "cannot run rojo sourcemap: {e}\nhint: install `rojo` and put it on PATH; run `mint setup` for installation steps"
+            )
+        })?;
     if !rojo.status.success() {
         return Err(format!(
             "rojo sourcemap failed: {}",
@@ -527,16 +556,29 @@ pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), St
                 .is_some_and(|extension| extension == "luau")
         }))
         .output()
-        .map_err(|e| format!("cannot run {}: {e}", analyzer.display()))?;
+        .map_err(|e| {
+            format!(
+                "cannot run {}: {e}\nhint: install `luau-lsp` or set `analyzer` in mint.config; run `mint setup` for installation steps",
+                analyzer.display()
+            )
+        })?;
     let out = root.join(&config.out);
     let cache = root.join(&config.cache);
     let mut parsed = 0;
+    let mut filtered_artefacts = 0;
     let mut analyzer_diagnostics = Vec::new();
     for stream in [&result.stdout, &result.stderr] {
         for line in String::from_utf8_lossy(stream).lines() {
-            if let Some(d) = parse_analyzer(line, &root, &out, &cache, !result.status.success()) {
-                analyzer_diagnostics.push(d);
-                parsed += 1;
+            match parse_analyzer(line, &root, &out, &cache, !result.status.success()) {
+                Some(ParsedAnalyzer::Diagnostic(d)) => {
+                    analyzer_diagnostics.push(d);
+                    parsed += 1;
+                }
+                Some(ParsedAnalyzer::FilteredArtefact) => {
+                    filtered_artefacts += 1;
+                    parsed += 1;
+                }
+                None => {}
             }
         }
     }
@@ -565,7 +607,7 @@ pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), St
                 String::from_utf8_lossy(&result.stderr)
             ));
         }
-        if other_errors != 0 || known.is_empty() {
+        if other_errors != 0 || (known.is_empty() && filtered_artefacts == 0) {
             return Err(String::new());
         }
     }

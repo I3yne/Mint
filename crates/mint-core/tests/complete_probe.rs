@@ -476,9 +476,10 @@ fn where_no_name_is_used_nothing_is_probed() {
             "`{typed}` is probed"
         );
     }
-    // Outside a function body.
+    // Outside a function body: header clauses, type annotations, and bare
+    // member starts are not probed; declaration initializers ARE probed (Round 15D).
     for (after, typed) in [
-        ("var hp: number = 100", "var size: number = position.|"),
+        ("var hp: number = 100", "var size: Vect|"),
         ("className Hero", "extends En|"),
         ("end", "|"),
     ] {
@@ -487,6 +488,13 @@ fn where_no_name_is_used_nothing_is_probed() {
             "`{typed}` after `{after}` is probed"
         );
     }
+    assert!(
+        matches!(
+            stage.ask("var hp: number = 100", "var size: number = Enemy.|"),
+            Outcome::Found { .. }
+        ),
+        "declaration initializer `var size: number = Enemy.|` should be probed"
+    );
     // A buffer that holds the marker already.
     let text = HERO.replace(
         "    hp = left\n",
@@ -601,10 +609,15 @@ fn where_no_bracket_is_open_at_the_cursor_no_call_is_probed() {
             "`{typed}`"
         );
     }
-    // Outside a function body.
+    // Outside a function body: closed call or header is not probed; open call in
+    // a declaration initializer IS probed for signatureHelp (Round 15D).
+    assert!(matches!(
+        stage.ask_in_call("var hp: number = 100", "var low: number = math.max(1)|"),
+        Outcome::NotProbed
+    ));
     assert!(matches!(
         stage.ask_in_call("var hp: number = 100", "var low: number = math.max(1, |"),
-        Outcome::NotProbed
+        Outcome::Found { .. }
     ));
     // Completion still does not look into numbers and strings.
     for typed in ["    Heal(12|)", "    print(\"so|me\")"] {

@@ -86,7 +86,7 @@ fn plain_string_argument(args: &ast::FunctionArgs) -> Option<String> {
     }
     None
 }
-fn service_literal(method: &ast::MethodCall) -> Option<String> {
+fn service_literal_token(method: &ast::MethodCall) -> Option<(String, &TokenReference)> {
     if method.name().token().to_string() != "GetService" {
         return None;
     }
@@ -103,10 +103,13 @@ fn service_literal(method: &ast::MethodCall) -> Option<String> {
     if let full_moon::tokenizer::TokenType::StringLiteral { literal, .. } =
         token.token().token_type()
     {
-        Some(literal.to_string())
+        Some((literal.to_string(), token))
     } else {
         None
     }
+}
+fn service_literal(method: &ast::MethodCall) -> Option<String> {
+    service_literal_token(method).map(|(s, _)| s)
 }
 #[derive(Default)]
 struct ResolverCollector {
@@ -116,6 +119,8 @@ struct ResolverCollector {
     references: Vec<NameReference>,
     direct_calls: BTreeMap<usize, Option<CallInfo>>,
     service_calls: Vec<(String, NameReference)>,
+    service_literals: Vec<(String, NameReference, SourceLocation, usize)>,
+    member_accesses: BTreeMap<usize, (NameReference, String, SourceLocation, bool)>,
     event_references: Vec<(String, NameReference)>,
     self_method_calls: Vec<(String, NameReference)>,
     tag_calls: Vec<(String, String, String, NameReference)>,
@@ -174,6 +179,27 @@ impl ResolverCollector {
                 location: location_of(token),
             },
         ));
+    }
+    fn inspect_member(&mut self, token: &TokenReference, suffixes: &[&ast::Suffix]) {
+        let (member_tok, is_colon) = match suffixes.first() {
+            Some(ast::Suffix::Index(ast::Index::Dot { name, .. })) => (name, false),
+            Some(ast::Suffix::Call(ast::Call::MethodCall(method))) => (method.name(), true),
+            _ => return,
+        };
+        let member_start = member_tok.token().start_position().bytes();
+        self.member_accesses.insert(
+            member_start,
+            (
+                NameReference {
+                    name: token.token().to_string(),
+                    start: token.token().start_position().bytes(),
+                    location: location_of(token),
+                },
+                member_tok.token().to_string(),
+                location_of(member_tok),
+                is_colon,
+            ),
+        );
     }
     fn add_binding(
         &mut self,
@@ -413,6 +439,7 @@ impl Visitor for ResolverCollector {
             let start = token.token().start_position().bytes();
             let suffixes: Vec<_> = call.suffixes().collect();
             self.inspect_event(token, &suffixes);
+            self.inspect_member(token, &suffixes);
             if token.token().to_string() == "self"
                 && let Some(ast::Suffix::Call(ast::Call::MethodCall(method))) = suffixes.first()
             {
@@ -479,15 +506,19 @@ impl Visitor for ResolverCollector {
             }
             if token.token().to_string() == "game"
                 && let Some(ast::Suffix::Call(ast::Call::MethodCall(method))) = suffixes.first()
-                && let Some(service) = service_literal(method)
+                && let Some((service, lit_tok)) = service_literal_token(method)
             {
-                self.service_calls.push((
+                let game_ref = NameReference {
+                    name: "game".into(),
+                    start,
+                    location: location_of(token),
+                };
+                self.service_calls.push((service.clone(), game_ref.clone()));
+                self.service_literals.push((
                     service,
-                    NameReference {
-                        name: "game".into(),
-                        start,
-                        location: location_of(token),
-                    },
+                    game_ref,
+                    location_of(lit_tok),
+                    lit_tok.token().to_string().len(),
                 ));
             }
             if let Some(ast::Suffix::Call(ast::Call::AnonymousCall(args))) = suffixes.first() {
@@ -521,6 +552,7 @@ impl Visitor for ResolverCollector {
                     self.add_reference(token);
                     let suffixes = expression.suffixes().collect::<Vec<_>>();
                     self.inspect_event(token, &suffixes);
+                    self.inspect_member(token, &suffixes);
                     if let Some(ast::Suffix::Call(ast::Call::AnonymousCall(args))) =
                         suffixes.first()
                     {
@@ -1073,6 +1105,55 @@ pub fn self_method_calls(
     );
     Ok(calls)
 }
+#[derive(Clone, Debug)]
+pub struct FreeMemberAccess {
+    pub receiver: String,
+    pub member: String,
+    pub member_location: SourceLocation,
+    pub is_colon: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct DirectServiceLiteral {
+    pub name: String,
+    pub literal_location: SourceLocation,
+    pub literal_len: usize,
+}
+
+pub fn free_member_and_service_accesses(
+    body: &str,
+    params: &[ParamSpec],
+    method_line: usize,
+) -> Result<(Vec<FreeMemberAccess>, Vec<DirectServiceLiteral>), Vec<ResolveDiagnostic>> {
+    let collector = collect_references(body, params, method_line, false)?;
+    let accesses = collector
+        .member_accesses
+        .into_values()
+        .filter(|(receiver, _, _, _)| is_free(&collector.bindings, receiver))
+        .map(
+            |(receiver, member, member_location, is_colon)| FreeMemberAccess {
+                receiver: receiver.name,
+                member,
+                member_location,
+                is_colon,
+            },
+        )
+        .collect();
+    let services = collector
+        .service_literals
+        .into_iter()
+        .filter(|(_, game_ref, _, _)| is_free(&collector.bindings, game_ref))
+        .map(
+            |(name, _, literal_location, literal_len)| DirectServiceLiteral {
+                name,
+                literal_location,
+                literal_len,
+            },
+        )
+        .collect();
+    Ok((accesses, services))
+}
+
 pub fn direct_service_references(
     body: &str,
     params: &[ParamSpec],

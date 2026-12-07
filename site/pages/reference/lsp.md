@@ -10,7 +10,7 @@ editLink: false
 
 `mint lsp` is a Language Server Protocol server for `.mint` files. It speaks LSP over standard input and output, so any editor with a language client can start it. Its settings come from the `initializationOptions` of the editor's `initialize` request.
 
-This page lists the 8 options the server reads, from its source (`Options` in `crates/mint-cli/src/lsp/server.rs`). Unknown keys and values of the wrong type are ignored: an editor configuration written for a newer server must not stop this one.
+This page lists the 9 options the server reads, from its source (`Options` in `crates/mint-cli/src/lsp/server.rs`). Unknown keys and values of the wrong type are ignored: an editor configuration written for a newer server must not stop this one.
 
 | Option | Type | Default | Meaning |
 |---|---|---|---|
@@ -18,8 +18,9 @@ This page lists the 8 options the server reads, from its source (`Options` in `c
 | `onChange` {#onChange} | string | not set | Show `compile` and `post-compile` lints for unsaved text too. The only value with an effect is `"all"`. Without it those lints appear after a save. |
 | `buildOnSave` {#buildOnSave} | boolean | `false` | Run `mint build` (write `out/`) after a save that compiles.  |
 | `luauLsp` {#luauLsp} | boolean | `true` | Start luau-lsp for type checking, hover and go-to-definition. With `false`, the server reports Mint's own diagnostics only. |
-| `bodyCompletion` {#bodyCompletion} | boolean | `true` | Ask a second luau-lsp for completion inside function bodies.  |
-| `inlayHints` {#inlayHints} | boolean | `true` | Answer inlay hint requests with luau-lsp's hints. With `false`, the capability is not announced. |
+| `luauDiagnostics` {#luauDiagnostics} | string | `"on-save"` | Deliver luau-lsp diagnostics on save, live, or only in CLI builds. Values: `"on-save"` (withhold `luau-lsp` diagnostics on unsaved edits until save), `"live"` (show them as you type), or `"build-only"` (report them only in `mint check` and `mint build`). An invalid value logs a warning and falls back to `"on-save"`. |
+| `bodyCompletion` {#bodyCompletion} | boolean | `true` | Ask a second luau-lsp for completion and signature help in expressions and declaration initializers.  |
+| `inlayHints` {#inlayHints} | boolean or object | `true` | Answer inlay hint requests with Mint declaration hints and luau-lsp body hints. Accepts `true`, `false`, or an object (`enabled`, `variableTypes`, `fieldTypes`, `parameterNames`, `parameterTypes`, `functionReturnTypes`, `typeHintMaxLength`). With `false` (or `{"enabled": false}`), the capability is not announced. |
 | `rojo` {#rojo} | string | `"rojo"` | The Rojo program, for `rojo sourcemap`. A name on `PATH` or a path. |
 | `trace` {#trace} | string | not set | Where to write the trace: a file path, or `stderr`. Lines are appended to the file; with `stderr` each line starts with `mint lsp trace:`. |
 
@@ -31,6 +32,7 @@ All options at their defaults (the ones that have a default value):
     "debounceMs": 150,
     "buildOnSave": false,
     "luauLsp": true,
+    "luauDiagnostics": "on-save",
     "bodyCompletion": true,
     "inlayHints": true,
     "rojo": "rojo"
