@@ -53,13 +53,13 @@ Every issue reported from real editing in Zed (`docs/ROUND15_FINDINGS.md`, Obser
 
 1. **Incremental cross-file compilation (`D136`):** On 1,000 classes, `mint` itself spends `1.7 s` per check re-running whole-project discovery and `emit_classes` (`docs/LSP.md#limits`). Making Mint's cross-file index incremental is prerequisite to live large-project editing regardless of whether `luau-lsp` stays or goes, and would also cut the 1–3 speculative compiles inside body completion.
 2. **First-run `out/` requirement for `luau-lsp` features:** Hover, inlay hints, body `.` / `:` completion, and `--!strict` type checking still require `mint build` to have created `out/` at least once plus `luau-lsp` and `rojo` on `PATH`.
-3. **Richer completion & navigation outside bodies:** Compound type expressions (`{ field: ... }`, `(T) -> U`, generic `<T>` arguments), field default initializers (`var a: number = `), members inside `enum`/`struct`/`interface` declarations, hover on declaration-line types, and workspace `references` / `rename` / formatting / code actions remain unimplemented.
+3. **Richer completion & navigation outside bodies:** Compound type expressions (`{ field: ... }`, `(T) -> U`), declaration-initializer completion (`var`, `const`, `local`, `has`, `func` defaults, `struct` defaults), and `struct`/`interface` member completion were subsequently implemented in Rounds 15B and 15D (`D212`, `D218`); generic `<T>` parameter-list completion, hover on rewritten declaration-line types, and workspace `references` / `rename` / formatting / code actions remain unimplemented.
 4. **Targeted Mint-native check extensions (within Option (b), not Option (c)):** Cheap high-certainty checks such as literal member-type mismatches on Mint fields with explicit scalar annotations or invalid `@bind` / `has` wiring could be added incrementally without building a full Luau solver, if real usage shows demand.
 
 ---
 
 ## 5. What Is Still Unknown / Unmeasured Here
 
-- **Live Zed interactive verification (`R15-01`–`R15-08`):** Headless tests exercise the exact `mint lsp` binary, `luau-lsp 1.70.1`, `rojo 7.7.0`, and `lune 0.11.1` over JSON-RPC, but cannot run the Zed GUI (`Zed 1.30+`) to verify popup suppression with Zed's external Luau extension installed (`R15-06`), save-triggered diagnostic UX (`R15-03`), or Zed's client-side completion menu triggers (`R15-07`).
+- **Live Zed interactive verification (`R15-01`–`R15-08`, `R15B-01`–`R15B-05`, `R15C-01`–`R15C-04`, `R15D-01`–`R15D-13`):** Subsequently verified by the owner on Linux in live Zed (`docs/PROGRESS.md`, "Round 15D owner verification": all items passed, with `R15D-12` `const`/`phase` keyword highlighting accepted as plain text until `tree-sitter-cli@0.25.10` grammar regeneration).
 - **Large-project body completion:** Latency and dual-`luau-lsp` resident memory when triggering `.` / `:` body completion on a 1,000-class project were not measured (`docs/PROGRESS.md`, Round 8).
 - **Windows live-editor behavior:** Automated Rust suites run on `windows-latest` in CI (with fake `luau-lsp`), whereas live editing on Windows with real `luau-lsp.exe`, `rojo.exe`, and Zed remains unmeasured.

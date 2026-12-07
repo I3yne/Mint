@@ -818,4 +818,6 @@ Reinstall `mint` (`cargo install --path crates/mint-cli --locked`), rebuild the 
   1. Run `PATH="" ~/.cargo/bin/mint check` in a built project (or set `"rojo": "/nonexistent/rojo"` temporarily): confirm the error names `rojo` and directs you to `mint setup`.
   - **Status:** Verified (`round15d_red::r15d_step5_missing_rojo_mentions_mint_setup_in_cli_and_lsp`).
 
+**Owner verification summary (Rounds 15, 15B, 15C, and 15D):** After `cargo install` of `arena/2610c88b-mint` and rebuilding the Zed dev extension on the owner's machine, the full gate (`scripts/check-all.sh`) and Zed checks `R15-01`–`R15-08`, `R15B-01`–`R15B-05`, `R15C-01`–`R15C-04`, and `R15D-01`–`R15D-13` all passed, with one accepted observation on `R15D-12` (`const` and `phase` highlight in plain text colour until `tree-sitter-cli@0.25.10` grammar regeneration; see `docs/PROGRESS.md`, "Round 15D owner verification").
+
 
