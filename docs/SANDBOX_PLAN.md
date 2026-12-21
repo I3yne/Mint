@@ -168,6 +168,29 @@ what was not seen in an editor.
 
 ### 4.0 Done since (sandbox round 2)
 
+- **Internal Rojo sourcemap parity:** `rojo_sourcemap.rs` now matches `rojo 7.7.1` on
+  JSONC comments/trailing commas, all `init` script kinds and class priority,
+  `init.meta.json`, script/directory `.meta.json`, `.model.json`, nested project
+  trees with `$path`, duplicate children, missing service paths, empty roots
+  (`null`), and project extras. Parity probe: 43 edge cases, 0 diffs; unit tests:
+  14 passed, 1 ignored (the real-rojo example test).
+- **Stale generated outputs:** `Preparer::prepare` in `lsp/luau.rs` removes generated
+  modules/manifest files that a new check no longer produces (from this session's
+  seen outputs plus `.mint/manifest.json`), leaves other files in `out/` alone,
+  never touches anything outside `out/`, and blocks type checking with an error
+  if a stale file cannot be removed. Covered by a new `lsp_luau` test.
+- **Optional Rojo outside the compiler:** `mint doctor` and `mint setup` now treat
+  `rojo` as optional (only `luau-lsp` is required); a missing `rojo` is a note,
+  not a failure, while a present version outside the tolerance window is still
+  reported. `mint setup` text, golden JSON, `setup_cli` tests, and
+  `site/data/reference.json` updated to match; a new test covers setup passing
+  without Rojo.
+- **Zed grammar recovery:** optional field values/names and the external
+  `_member_name` scanner token let the outline recover after an unclosed string,
+  a missing type, or a lone `var` / `func` / `signal` / `on`. `grammar.js`,
+  `scanner.c`, `grammar.json`, `node-types.json`, and `parser.c` regenerated;
+  `zed_check.py` passes all 19 non-rev checks before the commit/rev bump.
+
 - **Zed**: `interface` members now stay at the left margin in `config.toml`
   and `indents.scm` (matching `docs/LANGUAGE.md` and all interface files);
   `zed_check.py` indents/manifest checks updated. `docs/ZED.md` prerequisites

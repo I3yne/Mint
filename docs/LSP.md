@@ -88,7 +88,7 @@ Type checking needs three things:
 
 1. **luau-lsp.** The server runs the program named by `analyzer` in `mint.config`, or `luau-lsp` from `PATH` if there is none. It is started as `luau-lsp lsp`.
 2. **Roblox type definitions.** `definitions` in `mint.config` names the definitions file. It is passed as `--definitions=@roblox=<file>`.
-3. **Generated modules in the output folder.** luau-lsp finds the module behind each `require` through a Rojo sourcemap. By default (`"rojo": "internal"`) Mint builds that sourcemap itself from the project file and the generated files on disk, so no `rojo` program is needed; setting `rojo` to a program name or path runs that program instead. After a check that compiles, Mint writes any generated module that is not in the output folder yet (and never touches one that is there), so no prior `mint build` is needed; a new class works the same way.
+3. **Generated modules in the output folder.** luau-lsp finds the module behind each `require` through a Rojo sourcemap. By default (`"rojo": "internal"`) Mint builds that sourcemap itself from the project file and the generated files on disk, so no `rojo` program is needed; setting `rojo` to a program name or path runs that program instead. After a check that compiles, Mint writes any generated module that is not in the output folder yet, so no prior `mint build` is needed; a new class works the same way. It also removes generated modules the check no longer produces, using the files this server session wrote and the `outputs` list in `<cache>/manifest.json` from the last build; other files in `out/` are not touched. If a stale file cannot be removed, type checking is paused with that error.
 
 ```
 # mint.config

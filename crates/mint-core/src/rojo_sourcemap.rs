@@ -4,14 +4,15 @@
 //! output so that `luau-lsp` can resolve `require` paths from it: the same
 //! `name`/`className`/`filePaths`/`children` nodes, `$path` directory and
 //! file mappings, `init` scripts, `.server`/`.client` script classes,
-//! `emitLegacyScripts`, nested project files, and the script-only filter.
+//! `emitLegacyScripts`, nested project files, JSONC project files, models,
+//! meta files, and the script-only filter.
 //!
 //! Rojo itself is MPL-2.0. This module is an independent implementation
 //! written for Mint after observing Rojo's output; no Rojo source code is
 //! copied. See `THIRD_PARTY_NOTICES.md`.
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -87,6 +88,110 @@ fn project_name(project: &Value, path: &Path) -> Result<String, String> {
     Err(format!("the Rojo project name cannot be read from {file}"))
 }
 
+/// Parse JSONC (comments and trailing commas), as Rojo does for project,
+/// model and meta files.
+fn parse_jsonc(text: &str) -> Result<Value, serde_json::Error> {
+    let without_comments = strip_comments(text);
+    let clean = strip_trailing_commas(&without_comments);
+    serde_json::from_str(&clean)
+}
+
+fn strip_comments(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    let mut in_string = false;
+    while i < bytes.len() {
+        let byte = bytes[i];
+        if in_string {
+            out.push(byte);
+            if byte == b'\\' && i + 1 < bytes.len() {
+                out.push(bytes[i + 1]);
+                i += 2;
+                continue;
+            }
+            if byte == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if byte == b'"' {
+            in_string = true;
+            out.push(b'"');
+            i += 1;
+            continue;
+        }
+        if byte == b'/' && i + 1 < bytes.len() {
+            if bytes[i + 1] == b'/' {
+                i += 2;
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                out.push(b' ');
+                continue;
+            }
+            if bytes[i + 1] == b'*' {
+                i += 2;
+                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                    if bytes[i] == b'\n' {
+                        out.push(b'\n');
+                    }
+                    i += 1;
+                }
+                i = (i + 2).min(bytes.len());
+                out.push(b' ');
+                continue;
+            }
+        }
+        out.push(byte);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_default()
+}
+
+fn strip_trailing_commas(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    let mut in_string = false;
+    while i < bytes.len() {
+        let byte = bytes[i];
+        if in_string {
+            out.push(byte);
+            if byte == b'\\' && i + 1 < bytes.len() {
+                out.push(bytes[i + 1]);
+                i += 2;
+                continue;
+            }
+            if byte == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if byte == b'"' {
+            in_string = true;
+            out.push(b'"');
+            i += 1;
+            continue;
+        }
+        if byte == b',' {
+            let mut j = i + 1;
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < bytes.len() && matches!(bytes[j], b'}' | b']') {
+                i += 1;
+                continue;
+            }
+        }
+        out.push(byte);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_default()
+}
+
 /// Serialize a path relative to `base` with `/` separators, as Rojo does.
 fn relative_path(base: &Path, path: &Path) -> String {
     let base_parts: Vec<Component> = base.components().collect();
@@ -106,6 +211,64 @@ fn relative_path(base: &Path, path: &Path) -> String {
         out.push(part.as_os_str());
     }
     out.to_string_lossy().replace('\\', "/")
+}
+
+/// The fixed priority order Rojo uses for init scripts in one folder.
+fn init_info(file_name: &str) -> Option<(u8, &'static str)> {
+    match file_name {
+        "init.lua" => Some((0, "ModuleScript")),
+        "init.luau" => Some((1, "ModuleScript")),
+        "init.server.lua" => Some((2, "Script")),
+        "init.server.luau" => Some((3, "Script")),
+        "init.client.lua" => Some((4, "LocalScript")),
+        "init.client.luau" => Some((5, "LocalScript")),
+        "init.plugin.lua" => Some((6, "Script")),
+        "init.plugin.luau" => Some((7, "Script")),
+        _ => None,
+    }
+}
+
+/// The meta file Rojo reads for a script file: `A.server.luau` reads
+/// `A.meta.json`; `data.json` reads `data.meta.json`.
+fn meta_path_for_file(path: &Path) -> Option<PathBuf> {
+    let file_name = path.file_name()?.to_str()?;
+    let stem = if let Some(base) = file_name
+        .strip_suffix(".luau")
+        .or_else(|| file_name.strip_suffix(".lua"))
+    {
+        base.strip_suffix(".server")
+            .or_else(|| base.strip_suffix(".client"))
+            .or_else(|| base.strip_suffix(".plugin"))
+            .unwrap_or(base)
+    } else if let Some(stem) = file_name.strip_suffix(".json") {
+        stem
+    } else {
+        return None;
+    };
+    Some(path.with_file_name(format!("{stem}.meta.json")))
+}
+
+fn meta_class_name(meta_path: &Path) -> Result<Option<String>, String> {
+    if !meta_path.is_file() {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(meta_path).map_err(|error| {
+        format!(
+            "File contained malformed .meta.json data: {}: {error}",
+            meta_path.display()
+        )
+    })?;
+    let json = parse_jsonc(&text).map_err(|error| {
+        format!(
+            "File contained malformed .meta.json data: {}: {error}",
+            meta_path.display()
+        )
+    })?;
+    Ok(json
+        .get("className")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned))
 }
 
 struct Build<'a> {
@@ -159,6 +322,20 @@ impl Build<'_> {
         }
     }
 
+    fn override_file_error(
+        name: &str,
+        project_class: &str,
+        filesystem_class: &str,
+        project_path: &Path,
+        file_path: &Path,
+    ) -> String {
+        format!(
+            "ClassName for Instance \"{name}\" was specified in both the project file (as \"{project_class}\") and from the filesystem (as \"{filesystem_class}\"). If $className and $path are both set, $path must refer to a Folder. Project path: {} Filesystem path: {}",
+            project_path.display(),
+            file_path.display()
+        )
+    }
+
     fn project_node(
         &mut self,
         name: &str,
@@ -173,17 +350,46 @@ impl Build<'_> {
         let path_value = node.get("$path").and_then(Value::as_str);
 
         if let Some(path_text) = path_value {
-            let resolved = self.canonical(&base_dir.join(path_text))?;
-            let metadata = std::fs::metadata(&resolved).map_err(|error| error.to_string())?;
+            let resolved = base_dir.join(path_text);
+            let metadata = match std::fs::metadata(&resolved) {
+                Ok(metadata) => Some(metadata),
+                Err(error) => {
+                    // A missing `$path` on a node whose class can be inferred
+                    // (a service, or an explicit `$className`) is ignored by
+                    // Rojo; the node still exists with its project children.
+                    if let Some(class) = class_override
+                        .map(str::to_owned)
+                        .or_else(|| Self::infer_class_name(name, parent_class))
+                    {
+                        let children =
+                            self.project_children(node, base_dir, Some(class.as_str()))?;
+                        if !is_script_class(&class) && children.is_empty() {
+                            return Ok(None);
+                        }
+                        return Ok(Some(SourcemapNode {
+                            name: name.to_owned(),
+                            class_name: class,
+                            file_paths: Vec::new(),
+                            children,
+                        }));
+                    }
+                    return Err(self.canonical(&resolved).err().map_or_else(
+                        || format!("cannot read Rojo path {}: {error}", resolved.display()),
+                        |message| message,
+                    ));
+                }
+            };
+            let metadata = metadata.expect("metadata present");
+            let resolved = self.canonical(&resolved)?;
             if metadata.is_dir() {
-                let mut dir = self.dir_node(name, &resolved, None, BTreeMap::new())?;
+                let mut dir = self.dir_node(name, &resolved)?;
                 if let Some(dir) = &mut dir {
                     if let Some(project_class) = class_override {
                         if dir.class_name == "Folder" {
                             dir.class_name = project_class.to_owned();
-                        } else if dir.class_name != project_class {
+                        } else {
                             return Err(format!(
-                                "className for instance \"{name}\" was set in the project file ({project_class}) and by the filesystem ({}); if $className and $path are both set, $path must refer to a Folder",
+                                "ClassName for Instance \"{name}\" was specified in both the project file (as \"{project_class}\") and by the filesystem (as \"{}\"); if $className and $path are both set, $path must refer to a Folder",
                                 dir.class_name
                             ));
                         }
@@ -192,22 +398,25 @@ impl Build<'_> {
                     {
                         dir.class_name = inferred;
                     }
-                }
-                let extra = self.project_children(
-                    node,
-                    base_dir,
-                    dir.as_ref().map(|d| d.class_name.as_str()),
-                )?;
-                if let Some(dir) = &mut dir {
-                    let mut children: BTreeMap<String, SourcemapNode> = dir
-                        .children
-                        .drain(..)
-                        .map(|child| (child.name.clone(), child))
-                        .collect();
-                    for (key, child) in extra {
-                        children.insert(key, child);
+                    let extra = self.project_children(
+                        node,
+                        base_dir,
+                        Some(dir.class_name.clone().as_str()),
+                    )?;
+                    dir.children.extend(extra);
+                } else if let Some(project_class) = class_override {
+                    // The directory has no script descendants on disk, but
+                    // project children can still make it appear.
+                    let children = self.project_children(node, base_dir, Some(project_class))?;
+                    if !is_script_class(project_class) && children.is_empty() {
+                        return Ok(None);
                     }
-                    dir.children = children.into_values().collect();
+                    return Ok(Some(SourcemapNode {
+                        name: name.to_owned(),
+                        class_name: project_class.to_owned(),
+                        file_paths: Vec::new(),
+                        children,
+                    }));
                 }
                 return Ok(dir);
             }
@@ -219,11 +428,10 @@ impl Build<'_> {
             let extra = self.project_children(
                 node,
                 base_dir,
-                file.as_ref().map(|f| f.class_name.as_str()),
+                file.as_ref().map(|f| f.class_name.clone()).as_deref(),
             )?;
             if let Some(file) = &mut file {
-                file.children.extend(extra.into_values());
-                file.children.sort_by(|a, b| a.name.cmp(&b.name));
+                file.children.extend(extra);
             }
             return Ok(file);
         }
@@ -239,9 +447,7 @@ impl Build<'_> {
                 ));
             }
         };
-        let extra = self.project_children(node, base_dir, Some(class_name.as_str()))?;
-        let mut children: Vec<SourcemapNode> = extra.into_values().collect();
-        children.sort_by(|a, b| a.name.cmp(&b.name));
+        let children = self.project_children(node, base_dir, Some(class_name.as_str()))?;
         if !is_script_class(&class_name) && children.is_empty() {
             return Ok(None);
         }
@@ -258,8 +464,8 @@ impl Build<'_> {
         node: &serde_json::Map<String, Value>,
         base_dir: &Path,
         parent_class: Option<&str>,
-    ) -> Result<BTreeMap<String, SourcemapNode>, String> {
-        let mut children = BTreeMap::new();
+    ) -> Result<Vec<SourcemapNode>, String> {
+        let mut children = Vec::new();
         for (key, value) in node {
             if key.starts_with('$') {
                 continue;
@@ -268,7 +474,7 @@ impl Build<'_> {
                 format!("invalid Rojo project: instance `{key}` is not an object")
             })?;
             if let Some(child) = self.project_node(key, object, base_dir, parent_class)? {
-                children.insert(key.clone(), child);
+                children.push(child);
             }
         }
         Ok(children)
@@ -279,7 +485,7 @@ impl Build<'_> {
         name: &str,
         project_path: &Path,
         class_override: Option<&str>,
-        extra: BTreeMap<String, SourcemapNode>,
+        extra: Vec<SourcemapNode>,
     ) -> Result<Option<SourcemapNode>, String> {
         if self.stack.contains(&project_path.to_path_buf()) {
             return Err(format!(
@@ -293,7 +499,7 @@ impl Build<'_> {
                 project_path.display()
             )
         })?;
-        let json: Value = serde_json::from_str(&text).map_err(|error| {
+        let json = parse_jsonc(&text).map_err(|error| {
             format!(
                 "invalid Rojo project JSON in {}: {error}",
                 project_path.display()
@@ -319,34 +525,54 @@ impl Build<'_> {
             .get("emitLegacyScripts")
             .and_then(Value::as_bool)
             .unwrap_or(self.legacy_scripts);
-        let class_name = class_override
-            .map(str::to_owned)
-            .or_else(|| {
-                tree.get("$className")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
-            .unwrap_or_else(|| "Folder".to_owned());
-        self.stack.push(project_path.to_path_buf());
         let previous_legacy = self.legacy_scripts;
         self.legacy_scripts = legacy;
-        let result = self.project_children(tree, &nested_dir, Some(class_name.as_str()));
+        self.stack.push(project_path.to_path_buf());
+        let tree_class = tree
+            .get("$className")
+            .and_then(Value::as_str)
+            .filter(|class| !class.is_empty())
+            .map(str::to_owned);
+        let result = if tree.contains_key("$path") {
+            let mut node = tree.clone();
+            let combined = class_override
+                .map(str::to_owned)
+                .or_else(|| tree_class.clone());
+            if let Some(class) = combined {
+                node.insert("$className".to_owned(), Value::String(class));
+            }
+            let built = self.project_node(name, &node, &nested_dir, None);
+            built.map(|option| {
+                option.map(|mut node| {
+                    node.file_paths
+                        .push(relative_path(self.out_base, project_path));
+                    node.children.extend(extra.clone());
+                    node
+                })
+            })
+        } else {
+            let class_name = class_override
+                .map(str::to_owned)
+                .or(tree_class)
+                .unwrap_or_else(|| "Folder".to_owned());
+            self.project_children(tree, &nested_dir, Some(class_name.as_str()))
+                .map(|mut children| {
+                    children.extend(extra.clone());
+                    if !is_script_class(&class_name) && children.is_empty() {
+                        None
+                    } else {
+                        Some(SourcemapNode {
+                            name: name.to_owned(),
+                            class_name,
+                            file_paths: vec![relative_path(self.out_base, project_path)],
+                            children,
+                        })
+                    }
+                })
+        };
         self.legacy_scripts = previous_legacy;
         self.stack.pop();
-        let mut children = result?;
-        for (key, child) in extra {
-            children.insert(key, child);
-        }
-        let children: Vec<SourcemapNode> = children.into_values().collect();
-        if !is_script_class(&class_name) && children.is_empty() {
-            return Ok(None);
-        }
-        Ok(Some(SourcemapNode {
-            name: name.to_owned(),
-            class_name,
-            file_paths: vec![relative_path(self.out_base, project_path)],
-            children,
-        }))
+        result
     }
 
     fn file_node(
@@ -359,6 +585,9 @@ impl Build<'_> {
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or_else(|| format!("invalid file name in Rojo path {}", path.display()))?;
+        if file_name.ends_with(".model.json") {
+            return self.model_node(name, path, class_override);
+        }
         let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
         let class_from_extension = if matches!(extension, "lua" | "luau") {
             let stem = file_name
@@ -367,7 +596,7 @@ impl Build<'_> {
                 .unwrap_or(file_name);
             let (_, class) = self.script_class(stem);
             Some(class)
-        } else if extension == "json" && !file_name.ends_with(".model.json") {
+        } else if extension == "json" {
             Some("ModuleScript")
         } else {
             None
@@ -375,32 +604,147 @@ impl Build<'_> {
         let Some(default_class) = class_from_extension else {
             return Ok(None);
         };
-        let class_name = class_override.unwrap_or(default_class).to_owned();
-        let mut file_paths = vec![relative_path(self.out_base, path)];
-        if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
-            let meta = path.with_file_name(format!("{stem}.meta.json"));
-            if meta.is_file() {
-                file_paths.push(relative_path(self.out_base, &meta));
-            }
+        if let Some(project_class) = class_override {
+            return Err(Self::override_file_error(
+                name,
+                project_class,
+                default_class,
+                Path::new(""),
+                path,
+            ));
         }
-        if !is_script_class(&class_name) {
-            return Ok(None);
+        let mut file_paths = vec![relative_path(self.out_base, path)];
+        if let Some(meta) = meta_path_for_file(path)
+            && meta.is_file()
+        {
+            meta_class_name(&meta)?;
+            file_paths.push(relative_path(self.out_base, &meta));
         }
         Ok(Some(SourcemapNode {
             name: name.to_owned(),
-            class_name,
+            class_name: default_class.to_owned(),
             file_paths,
             children: Vec::new(),
         }))
     }
 
-    fn dir_node(
+    fn model_node(
         &mut self,
         name: &str,
-        dir: &Path,
+        path: &Path,
         class_override: Option<&str>,
-        extra: BTreeMap<String, SourcemapNode>,
     ) -> Result<Option<SourcemapNode>, String> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("cannot read Rojo model {}: {error}", path.display()))?;
+        let json = parse_jsonc(&text).map_err(|error| {
+            format!(
+                "File is not a valid JSON model: {}: {error}",
+                path.display()
+            )
+        })?;
+        let object = json.as_object().ok_or_else(|| {
+            format!(
+                "File is not a valid JSON model: {}: expected an object",
+                path.display()
+            )
+        })?;
+        let class_name = object
+            .get("className")
+            .and_then(Value::as_str)
+            .filter(|class| !class.is_empty())
+            .ok_or_else(|| {
+                format!(
+                    "File is not a valid JSON model: {}: missing field `className`",
+                    path.display()
+                )
+            })?;
+        if let Some(project_class) = class_override {
+            return Err(Self::override_file_error(
+                name,
+                project_class,
+                class_name,
+                Path::new(""),
+                path,
+            ));
+        }
+        let mut children = Vec::new();
+        if let Some(list) = object.get("children").and_then(Value::as_array) {
+            for child in list {
+                let child = child
+                    .as_object()
+                    .ok_or_else(|| format!("invalid child in Rojo model {}", path.display()))?;
+                let child_name = child
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| format!("missing child name in model {}", path.display()))?;
+                let child_class =
+                    child
+                        .get("className")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| {
+                            format!("missing child className in model {}", path.display())
+                        })?;
+                let grandchildren = self.model_children(child, path)?;
+                if !is_script_class(child_class) && grandchildren.is_empty() {
+                    continue;
+                }
+                children.push(SourcemapNode {
+                    name: child_name.to_owned(),
+                    class_name: child_class.to_owned(),
+                    file_paths: Vec::new(),
+                    children: grandchildren,
+                });
+            }
+        }
+        if !is_script_class(class_name) && children.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(SourcemapNode {
+            name: name.to_owned(),
+            class_name: class_name.to_owned(),
+            file_paths: vec![relative_path(self.out_base, path)],
+            children,
+        }))
+    }
+
+    fn model_children(
+        &mut self,
+        object: &serde_json::Map<String, Value>,
+        model_path: &Path,
+    ) -> Result<Vec<SourcemapNode>, String> {
+        let mut children = Vec::new();
+        let Some(list) = object.get("children").and_then(Value::as_array) else {
+            return Ok(children);
+        };
+        for child in list {
+            let child = child
+                .as_object()
+                .ok_or_else(|| format!("invalid child in Rojo model {}", model_path.display()))?;
+            let child_name = child
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("missing child name in model {}", model_path.display()))?;
+            let child_class = child
+                .get("className")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    format!("missing child className in model {}", model_path.display())
+                })?;
+            let grandchildren = self.model_children(child, model_path)?;
+            if !is_script_class(child_class) && grandchildren.is_empty() {
+                continue;
+            }
+            children.push(SourcemapNode {
+                name: child_name.to_owned(),
+                class_name: child_class.to_owned(),
+                file_paths: Vec::new(),
+                children: grandchildren,
+            });
+        }
+        Ok(children)
+    }
+
+    fn dir_node(&mut self, name: &str, dir: &Path) -> Result<Option<SourcemapNode>, String> {
         let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
             .map_err(|error| format!("cannot read Rojo path {}: {error}", dir.display()))?
             .filter_map(|entry| entry.ok().map(|entry| entry.path()))
@@ -419,19 +763,17 @@ impl Build<'_> {
             a.cmp(&b)
         });
 
-        let mut init: Option<(PathBuf, &'static str)> = None;
-        let mut children: BTreeMap<String, SourcemapNode> = BTreeMap::new();
+        let mut init_files: Vec<(u8, PathBuf, &'static str)> = Vec::new();
+        let mut children: Vec<SourcemapNode> = Vec::new();
         for path in entries {
             let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
-            if let Some(class) = init_class(file_name) {
-                if init.is_none() {
-                    init = Some((path, class));
-                }
+            if file_name == ".gitkeep" || file_name.ends_with(".meta.json") {
                 continue;
             }
-            if file_name == ".gitkeep" || file_name.ends_with(".meta.json") {
+            if let Some((priority, class)) = init_info(file_name) {
+                init_files.push((priority, path, class));
                 continue;
             }
             let metadata = match std::fs::metadata(&path) {
@@ -439,7 +781,7 @@ impl Build<'_> {
                 Err(_) => continue,
             };
             let child = if metadata.is_dir() {
-                self.dir_node(file_name, &path, None, BTreeMap::new())?
+                self.dir_node(file_name, &path)?
             } else if metadata.is_file() {
                 if let Some(base) = file_name
                     .strip_suffix(".luau")
@@ -447,6 +789,8 @@ impl Build<'_> {
                 {
                     let (instance_name, _) = self.script_class(base);
                     self.file_node(instance_name, &path, None)?
+                } else if let Some(stem) = file_name.strip_suffix(".model.json") {
+                    self.file_node(stem, &path, None)?
                 } else if let Some(stem) = file_name.strip_suffix(".json") {
                     self.file_node(stem, &path, None)?
                 } else {
@@ -455,35 +799,55 @@ impl Build<'_> {
             } else {
                 None
             };
-            if let Some(child) = child
-                && children.insert(child.name.clone(), child).is_some()
-            {
-                return Err(format!(
-                    "duplicate instance name \"{}\" in {}",
-                    file_name,
-                    dir.display()
-                ));
+            if let Some(child) = child {
+                children.push(child);
             }
         }
-        for (key, child) in extra {
-            children.insert(key, child);
-        }
+        init_files.sort_by_key(|(priority, _, _)| *priority);
 
-        let (class_name, file_paths) = if let Some((init_path, mut class)) = init {
-            if class == "LocalScript" && !self.legacy_scripts {
-                class = "Script";
+        let init_meta = dir.join("init.meta.json");
+        let meta_class = meta_class_name(&init_meta).map_err(|error| {
+            error.replace("malformed .meta.json data", "malformed init.meta.json data")
+        })?;
+        let (class_name, file_paths) = if let Some((_, _, first_class)) = init_files.first() {
+            if meta_class.is_some() {
+                return Err(
+                    "className in init.meta.json can only be specified if the affected directory would turn into a Folder instance."
+                        .to_owned(),
+                );
             }
-            let mut paths = vec![relative_path(self.out_base, &init_path)];
-            let meta = dir.join("init.meta.json");
-            if meta.is_file() {
-                paths.push(relative_path(self.out_base, &meta));
+            let has_base = init_files.iter().any(|(priority, _, _)| *priority <= 1);
+            let has_server_or_plugin = init_files
+                .iter()
+                .any(|(priority, _, _)| *priority == 2 || *priority == 3 || *priority >= 6);
+            let class = if has_base {
+                "ModuleScript"
+            } else if has_server_or_plugin {
+                "Script"
+            } else if self.legacy_scripts {
+                "LocalScript"
+            } else {
+                "Script"
+            };
+            let _ = first_class;
+            let mut paths: Vec<String> = init_files
+                .iter()
+                .map(|(_, path, _)| relative_path(self.out_base, path))
+                .collect();
+            if init_meta.is_file() {
+                paths.push(relative_path(self.out_base, &init_meta));
             }
-            (class_override.unwrap_or(class).to_owned(), paths)
+            (class.to_owned(), paths)
         } else {
-            (class_override.unwrap_or("Folder").to_owned(), Vec::new())
+            let class = meta_class.unwrap_or_else(|| "Folder".to_owned());
+            let mut paths = Vec::new();
+            if init_meta.is_file() {
+                paths.push(relative_path(self.out_base, &init_meta));
+            }
+            (class, paths)
         };
-        let children: Vec<SourcemapNode> = children.into_values().collect();
-        if !is_script_class(&class_name) && children.is_empty() && file_paths.is_empty() {
+
+        if !is_script_class(&class_name) && children.is_empty() {
             return Ok(None);
         }
         Ok(Some(SourcemapNode {
@@ -492,16 +856,6 @@ impl Build<'_> {
             file_paths,
             children,
         }))
-    }
-}
-
-fn init_class(file_name: &str) -> Option<&'static str> {
-    match file_name {
-        "init.luau" | "init.lua" => Some("ModuleScript"),
-        "init.server.luau" | "init.server.lua" => Some("Script"),
-        "init.client.luau" | "init.client.lua" => Some("LocalScript"),
-        "init.plugin.luau" | "init.plugin.lua" => Some("Script"),
-        _ => None,
     }
 }
 
@@ -522,8 +876,7 @@ pub fn generate(project_file: &Path) -> Result<SourcemapNode, String> {
             project_path.display()
         )
     })?;
-    let json: Value = serde_json::from_str(&text)
-        .map_err(|error| format!("invalid Rojo project JSON: {error}"))?;
+    let json = parse_jsonc(&text).map_err(|error| format!("invalid Rojo project JSON: {error}"))?;
     let object = json
         .as_object()
         .ok_or_else(|| "invalid Rojo project: expected a JSON object".to_owned())?;
@@ -547,8 +900,7 @@ pub fn generate(project_file: &Path) -> Result<SourcemapNode, String> {
         legacy_scripts,
         stack: vec![project_path.clone()],
     };
-    let children_map = build.project_children(tree, &dir, Some(class_name.as_str()))?;
-    let children: Vec<SourcemapNode> = children_map.into_values().collect();
+    let children = build.project_children(tree, &dir, Some(class_name.as_str()))?;
     Ok(SourcemapNode {
         name,
         class_name,
@@ -557,9 +909,13 @@ pub fn generate(project_file: &Path) -> Result<SourcemapNode, String> {
     })
 }
 
-/// Build the sourcemap and serialize it the way Rojo writes it (compact JSON).
+/// Build the sourcemap and serialize it the way Rojo writes it (compact JSON;
+/// `null` when the project has no scripts).
 pub fn generate_json(project_file: &Path) -> Result<String, String> {
     let node = generate(project_file)?;
+    if !is_script_class(&node.class_name) && node.children.is_empty() {
+        return Ok("null".to_owned());
+    }
     serde_json::to_string(&node).map_err(|error| format!("cannot serialize sourcemap: {error}"))
 }
 
@@ -683,8 +1039,10 @@ mod tests {
             r#"{"name":"Legacy","emitLegacyScripts":false,"tree":{"$className":"DataModel","ServerScriptService":{"$path":"out"}}}"#,
         );
         write(&root.0, "out/Main.client.luau", "print(1)\n");
+        write(&root.0, "out/init.client.luau", "print(1)\n");
         let map = generate(&root.0.join("default.project.json")).unwrap();
         let server = &map.children[0];
+        assert_eq!(server.class_name, "Script");
         let main = &server.children[0];
         assert_eq!(main.class_name, "Script");
         assert_eq!(main.file_paths, vec!["out/Main.client.luau"]);
@@ -731,6 +1089,229 @@ mod tests {
     }
 
     #[test]
+    fn jsonc_projects_and_trailing_commas_are_accepted() {
+        let root = temp_project();
+        write(
+            &root.0,
+            "default.project.jsonc",
+            r#"// comment
+            {
+              "name": "http://example.test/*not a comment*/",
+              "tree": {
+                /* block */
+                "$className": "DataModel",
+                "ReplicatedStorage": { "$path": "out" },
+              },
+            }"#,
+        );
+        write(&root.0, "out/A.luau", "return {}\n");
+        let map = generate(&root.0.join("default.project.jsonc")).unwrap();
+        assert_eq!(map.name, "http://example.test/*not a comment*/");
+        assert_eq!(map.children[0].children[0].file_paths, vec!["out/A.luau"]);
+    }
+
+    #[test]
+    fn all_init_scripts_are_listed_in_rojo_order() {
+        let root = temp_project();
+        write(
+            &root.0,
+            "default.project.json",
+            r#"{"name":"P","tree":{"$className":"DataModel","ReplicatedStorage":{"$path":"out"}}}"#,
+        );
+        write(&root.0, "out/init.lua", "return {}\n");
+        write(&root.0, "out/init.luau", "return {}\n");
+        write(&root.0, "out/init.server.lua", "print(1)\n");
+        write(&root.0, "out/init.server.luau", "print(1)\n");
+        write(&root.0, "out/init.client.lua", "print(1)\n");
+        write(&root.0, "out/init.client.luau", "print(1)\n");
+        write(&root.0, "out/init.meta.json", r#"{"properties":{}}"#);
+        let map = generate(&root.0.join("default.project.json")).unwrap();
+        let node = &map.children[0];
+        assert_eq!(node.class_name, "ModuleScript");
+        assert_eq!(
+            node.file_paths,
+            vec![
+                "out/init.lua",
+                "out/init.luau",
+                "out/init.server.lua",
+                "out/init.server.luau",
+                "out/init.client.lua",
+                "out/init.client.luau",
+                "out/init.meta.json"
+            ]
+        );
+        let root2 = temp_project();
+        write(
+            &root2.0,
+            "default.project.json",
+            r#"{"name":"P","tree":{"$className":"DataModel","ReplicatedStorage":{"$path":"out"}}}"#,
+        );
+        write(&root2.0, "out/init.server.luau", "print(1)\n");
+        write(&root2.0, "out/init.client.luau", "print(1)\n");
+        let map = generate(&root2.0.join("default.project.json")).unwrap();
+        let node = &map.children[0];
+        assert_eq!(node.class_name, "Script");
+        assert_eq!(
+            node.file_paths,
+            vec!["out/init.server.luau", "out/init.client.luau"]
+        );
+    }
+
+    #[test]
+    fn init_meta_class_is_applied_or_rejected_like_rojo() {
+        let root = temp_project();
+        write(
+            &root.0,
+            "default.project.json",
+            r#"{"name":"P","tree":{"$className":"DataModel","ReplicatedStorage":{"$path":"out"}}}"#,
+        );
+        write(&root.0, "out/init.luau", "return {}\n");
+        write(&root.0, "out/init.meta.json", r#"{"className":"Script"}"#);
+        let error = generate(&root.0.join("default.project.json")).unwrap_err();
+        assert!(error.contains("className in init.meta.json"), "{error}");
+        let root2 = temp_project();
+        write(
+            &root2.0,
+            "default.project.json",
+            r#"{"name":"P","tree":{"$className":"DataModel","ReplicatedStorage":{"$path":"out"}}}"#,
+        );
+        write(&root2.0, "out/init.meta.json", r#"{"className":"Script"}"#);
+        write(&root2.0, "out/A.luau", "return {}\n");
+        let map = generate(&root2.0.join("default.project.json")).unwrap();
+        let node = &map.children[0];
+        assert_eq!(node.class_name, "Script");
+        assert_eq!(node.file_paths, vec!["out/init.meta.json"]);
+    }
+
+    #[test]
+    fn script_meta_files_use_the_instance_stem_and_are_validated() {
+        let root = temp_project();
+        write(
+            &root.0,
+            "default.project.json",
+            r#"{"name":"P","tree":{"$className":"DataModel","ReplicatedStorage":{"$path":"out"}}}"#,
+        );
+        write(&root.0, "out/A.server.luau", "print(1)\n");
+        write(&root.0, "out/A.meta.json", r#"{"properties":{}}"#);
+        let map = generate(&root.0.join("default.project.json")).unwrap();
+        assert_eq!(
+            map.children[0].children[0].file_paths,
+            vec!["out/A.server.luau", "out/A.meta.json"]
+        );
+        write(&root.0, "out/A.meta.json", "{bad");
+        assert!(generate(&root.0.join("default.project.json")).is_err());
+    }
+
+    #[test]
+    fn a_file_path_with_a_class_override_is_an_error() {
+        let root = temp_project();
+        write(
+            &root.0,
+            "default.project.json",
+            r#"{"name":"P","tree":{"$className":"DataModel","ReplicatedStorage":{"A":{"$path":"out/A.luau","$className":"ModuleScript"}}}}"#,
+        );
+        write(&root.0, "out/A.luau", "return {}\n");
+        let error = generate(&root.0.join("default.project.json")).unwrap_err();
+        assert!(error.contains("specified in both"), "{error}");
+    }
+
+    #[test]
+    fn duplicate_names_and_project_extras_follow_rojo_order() {
+        let root = temp_project();
+        write(
+            &root.0,
+            "default.project.json",
+            r#"{"name":"P","tree":{"$className":"DataModel","ReplicatedStorage":{"$path":"out","B":{"$className":"Script"},"A":{"$className":"Script"}}}}"#,
+        );
+        write(&root.0, "out/A-b.luau", "return {}\n");
+        write(&root.0, "out/A.luau", "return {}\n");
+        write(&root.0, "out/C.luau", "return {}\n");
+        let map = generate(&root.0.join("default.project.json")).unwrap();
+        let children = &map.children[0].children;
+        let names: Vec<&str> = children.iter().map(|node| node.name.as_str()).collect();
+        assert_eq!(names, vec!["A-b", "A", "C", "A", "B"]);
+    }
+
+    #[test]
+    fn models_keep_only_script_subtrees() {
+        let root = temp_project();
+        write(
+            &root.0,
+            "default.project.json",
+            r#"{"name":"P","tree":{"$className":"DataModel","ReplicatedStorage":{"$path":"out"}}}"#,
+        );
+        write(
+            &root.0,
+            "out/M.model.json",
+            r#"{"className":"Model","children":[{"name":"Part","className":"Part","properties":{},"children":[]},{"name":"F","className":"Folder","properties":{},"children":[{"name":"S","className":"LocalScript","properties":{},"children":[]}]}]}"#,
+        );
+        let map = generate(&root.0.join("default.project.json")).unwrap();
+        let model = &map.children[0].children[0];
+        assert_eq!(model.name, "M");
+        assert_eq!(model.class_name, "Model");
+        assert_eq!(model.file_paths, vec!["out/M.model.json"]);
+        assert_eq!(model.children.len(), 1);
+        assert_eq!(model.children[0].name, "F");
+        assert_eq!(model.children[0].children[0].name, "S");
+    }
+
+    #[test]
+    fn an_empty_project_serializes_to_null() {
+        let root = temp_project();
+        write(
+            &root.0,
+            "default.project.json",
+            r#"{"name":"P","tree":{"$className":"DataModel","ReplicatedStorage":{"$path":"out"}}}"#,
+        );
+        write(&root.0, "out/note.txt", "not a script\n");
+        assert_eq!(
+            generate_json(&root.0.join("default.project.json")).unwrap(),
+            "null"
+        );
+    }
+
+    #[test]
+    fn a_service_with_a_missing_path_falls_back_to_its_inferred_class() {
+        let root = temp_project();
+        write(
+            &root.0,
+            "default.project.json",
+            r#"{"name":"P","tree":{"$className":"DataModel","ReplicatedStorage":{"$path":"missing","Child":{"$className":"Script"}}}}"#,
+        );
+        let map = generate(&root.0.join("default.project.json")).unwrap();
+        let service = &map.children[0];
+        assert_eq!(service.class_name, "ReplicatedStorage");
+        assert_eq!(service.children[0].name, "Child");
+    }
+
+    #[test]
+    fn nested_project_tree_path_maps_a_directory_or_file() {
+        let root = temp_project();
+        write(
+            &root.0,
+            "default.project.json",
+            r#"{"name":"P","tree":{"$className":"DataModel","ReplicatedStorage":{"N":{"$path":"sub/n.project.json"}}}}"#,
+        );
+        write(
+            &root.0,
+            "sub/n.project.json",
+            r#"{"tree":{"$path":"data","Extra":{"$className":"Folder","S":{"$className":"Script"}}}}"#,
+        );
+        write(&root.0, "sub/data/init.luau", "return {}\n");
+        write(&root.0, "sub/data/B.luau", "return {}\n");
+        let map = generate(&root.0.join("default.project.json")).unwrap();
+        let node = &map.children[0].children[0];
+        assert_eq!(node.name, "N");
+        assert_eq!(node.class_name, "ModuleScript");
+        assert_eq!(
+            node.file_paths,
+            vec!["sub/data/init.luau", "sub/n.project.json"]
+        );
+        let names: Vec<&str> = node.children.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, vec!["B", "Extra"]);
+    }
+
+    #[test]
     #[ignore = "compares with the installed rojo on built examples"]
     fn matches_rojo_sourcemap_on_built_examples() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
@@ -741,7 +1322,7 @@ mod tests {
             if !project.is_file() || !root.join(example).join("out").is_dir() {
                 continue;
             }
-            let ours = serde_json::to_value(generate(&project).unwrap()).unwrap();
+            let ours: Value = serde_json::from_str(&generate_json(&project).unwrap()).unwrap();
             let output = std::process::Command::new("rojo")
                 .args(["sourcemap", project.to_str().unwrap()])
                 .output()

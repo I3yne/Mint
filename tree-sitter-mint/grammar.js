@@ -56,6 +56,7 @@ module.exports = grammar({
     $._double_quote_content,
     $._single_quote_content,
     $._interpolated_content,
+    $._member_name,
     $._error_sentinel,
   ],
 
@@ -163,15 +164,15 @@ module.exports = grammar({
         optional($._annotations),
         repeat($._modifier),
         'var',
-        field('name', $.identifier),
+        optional(field('name', alias($._member_name, $.identifier))),
         optional(
           choice(
             seq(
               ':',
               field('type', $.type),
-              optional(seq('=', field('value', $.expression))),
+              optional(seq('=', optional(field('value', $.expression)))),
             ),
-            seq(choice(':=', '='), field('value', $.expression)),
+            seq(choice(':=', '='), optional(field('value', $.expression))),
           ),
         ),
       ),
@@ -181,7 +182,7 @@ module.exports = grammar({
       seq(
         optional($._annotations),
         'has',
-        field('name', $.identifier),
+        field('name', alias($._member_name, $.identifier)),
         ':=',
         field('value', $.expression),
         optional(seq('delegates', commaSep1(field('method', $.identifier)))),
@@ -193,7 +194,7 @@ module.exports = grammar({
         optional($._annotations),
         'requires',
         choice(
-          seq('var', field('name', $.identifier), ':', field('type', $.type)),
+          seq('var', field('name', alias($._member_name, $.identifier)), ':', field('type', $.type)),
           $._method_signature,
         ),
       ),
@@ -202,14 +203,14 @@ module.exports = grammar({
       seq(
         optional($._annotations),
         'signal',
-        field('name', $.identifier),
+        field('name', alias($._member_name, $.identifier)),
         field('parameters', $.parameters),
       ),
 
     _method_signature: ($) =>
       seq(
         'func',
-        field('name', $.identifier),
+        field('name', alias($._member_name, $.identifier)),
         field('parameters', $.parameters),
         optional(seq(':', field('returns', $._return_type))),
       ),
@@ -238,7 +239,7 @@ module.exports = grammar({
         optional(field('body', $.block)),
         'end',
       ),
-    _event: ($) => choice($.identifier, $.event_member, $.event_call),
+    _event: ($) => choice(alias($._member_name, $.identifier), $.event_member, $.event_call),
     event_member: ($) =>
       seq(field('source', $._event), '.', field('name', $.identifier)),
     event_call: ($) =>
@@ -250,11 +251,11 @@ module.exports = grammar({
       ),
 
     enum_declaration: ($) =>
-      seq('enum', field('name', $.identifier), repeat($.enum_member), 'end'),
+      seq('enum', field('name', alias($._member_name, $.identifier)), repeat($.enum_member), 'end'),
     enum_member: ($) => field('name', $.identifier),
 
     struct_declaration: ($) =>
-      seq('struct', field('name', $.identifier), repeat($.struct_field), 'end'),
+      seq('struct', field('name', alias($._member_name, $.identifier)), repeat($.struct_field), 'end'),
     struct_field: ($) =>
       seq(
         field('name', $.identifier),
@@ -266,7 +267,7 @@ module.exports = grammar({
     interface_declaration: ($) =>
       seq(
         'interface',
-        field('name', $.identifier),
+        field('name', alias($._member_name, $.identifier)),
         repeat(choice($.method_signature, $.signal_declaration)),
         'end',
       ),

@@ -13,6 +13,7 @@ enum TokenType {
     DOUBLE_QUOTE_CONTENT,
     SINGLE_QUOTE_CONTENT,
     INTERPOLATED_CONTENT,
+    MEMBER_NAME,
     ERROR_SENTINEL,
 };
 
@@ -47,6 +48,85 @@ static bool scan_content(TSLexer *lexer, int32_t quote, bool interpolated) {
         any = true;
     }
     return any;
+}
+
+// True when `word` (length `length`) is a word that starts a Mint member
+// declaration and so must not be read as the name of the previous one.
+static bool is_member_keyword(const char *word, int length) {
+    static const char *const words[] = {
+        "func", "var", "signal", "on", "has", "requires",
+        "enum", "struct", "interface",
+    };
+    for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+        int j = 0;
+        while (j < length && words[i][j] && words[i][j] == word[j]) {
+            j++;
+        }
+        if (j == length && words[i][j] == '\0') {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool is_luau_keyword(const char *word, int length) {
+    static const char *const words[] = {
+        "and", "break", "do", "else", "elseif", "end", "false", "for",
+        "function", "if", "in", "local", "nil", "not", "or", "repeat",
+        "return", "then", "true", "until", "while",
+    };
+    for (unsigned i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+        int j = 0;
+        while (j < length && words[i][j] && words[i][j] == word[j]) {
+            j++;
+        }
+        if (j == length && words[i][j] == '\0') {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A member declaration's name. A word that starts a new declaration (or a
+// Luau keyword such as `end`) at the start of a new line is not accepted, so
+// an unfinished `var` or `func` recovers at the next line instead of taking
+// its keyword as a name. The same words on the same line stay ordinary
+// member names (`func on()`).
+static bool scan_member_name(TSLexer *lexer) {
+    bool new_line = false;
+    while (is_space(lexer->lookahead)) {
+        if (lexer->lookahead == '\n' || lexer->lookahead == '\r') {
+            new_line = true;
+        }
+        lexer->advance(lexer, true);
+    }
+    int32_t c = lexer->lookahead;
+    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_')) {
+        return false;
+    }
+    bool at_start = new_line || lexer->get_column(lexer) == 0;
+    char word[16];
+    int length = 0;
+    bool overflow = false;
+    while (true) {
+        c = lexer->lookahead;
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+              (c >= '0' && c <= '9') || c == '_')) {
+            break;
+        }
+        if (length < (int)sizeof(word) - 1) {
+            word[length++] = (char)c;
+        } else {
+            overflow = true;
+        }
+        lexer->advance(lexer, false);
+    }
+    if (!overflow && at_start &&
+        (is_member_keyword(word, length) || is_luau_keyword(word, length))) {
+        return false;
+    }
+    lexer->mark_end(lexer);
+    return true;
 }
 
 // Consume `[`, any number of `=`, `[`. Returns the number of `=`, or -1.
@@ -109,6 +189,11 @@ bool tree_sitter_mint_external_scanner_scan(void *payload, TSLexer *lexer, const
             lexer->result_symbol = INTERPOLATED_CONTENT;
             return scan_content(lexer, '`', true);
         }
+    }
+
+    if (valid_symbols[MEMBER_NAME] && scan_member_name(lexer)) {
+        lexer->result_symbol = MEMBER_NAME;
+        return true;
     }
 
     while (is_space(lexer->lookahead)) {

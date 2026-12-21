@@ -517,7 +517,8 @@ pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), St
                 String::from_utf8_lossy(&out.stderr)
             ));
         }
-        String::from_utf8(out.stdout).map_err(|e| format!("rojo sourcemap output is not UTF-8: {e}"))?
+        String::from_utf8(out.stdout)
+            .map_err(|e| format!("rojo sourcemap output is not UTF-8: {e}"))?
     };
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -531,7 +532,8 @@ pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), St
         .create_new(true)
         .open(&temp.0)
         .map_err(|e| e.to_string())?;
-    file.write_all(sourcemap.as_bytes()).map_err(|e| e.to_string())?;
+    file.write_all(sourcemap.as_bytes())
+        .map_err(|e| e.to_string())?;
     drop(file);
     // `typeStrict = true`: a base `.luaurc` for luau-lsp, next to the sourcemap
     // and removed with it. Mint only hands the setting over (D123, D161).

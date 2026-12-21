@@ -95,6 +95,7 @@ pub fn run(root: &Path) -> Result<(), String> {
         .find(|tool| tool.name == "rojo")
         .map(crate::tools::detect);
     for detection in luau_lsp.into_iter().chain(rojo) {
+        let optional = detection.spec.name == "rojo";
         let pin = detection.spec.pinned.unwrap_or("");
         let display_path = detection
             .path
@@ -113,11 +114,23 @@ pub fn run(root: &Path) -> Result<(), String> {
                     ));
                 }
             }
+            crate::tools::Status::Unusable(reason) if optional => {
+                println!(
+                    "{}: --version failed: {reason} (optional; Rojo is needed for `rojo build` and Studio sync)",
+                    detection.spec.name
+                );
+            }
             crate::tools::Status::Unusable(reason) => {
                 errors.push(format!(
                     "{} --version failed: {reason}",
                     detection.spec.name
                 ));
+            }
+            crate::tools::Status::Missing if optional => {
+                println!(
+                    "{}: not found (optional; Mint builds the Rojo sourcemap itself; Rojo is needed for `rojo build` and Studio sync)",
+                    detection.spec.name
+                );
             }
             crate::tools::Status::Missing => {
                 errors.push(format!(

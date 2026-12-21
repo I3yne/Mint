@@ -8,7 +8,7 @@ editLink: false
 
 # mint.config
 
-`mint.config` is a text file in the project directory: `key = value` lines, comma-separated lists, `--` comments. `mint init` writes it with every key at its default. This page lists the 35 keys of that default file (`data/default.config`), checked against the keys the parser accepts. An unknown key or an invalid value is [`MINT0001`](./errors#MINT0001).
+`mint.config` is a text file in the project directory: `key = value` lines, comma-separated lists, `--` comments. `mint init` writes it with every key at its default. This page lists the 36 keys of that default file (`data/default.config`), checked against the keys the parser accepts. An unknown key or an invalid value is [`MINT0001`](./errors#MINT0001).
 
 Lint levels are also set here, with `lint.<name> = <level>` lines; see [Lints](./lints).
 
@@ -43,6 +43,7 @@ Lint levels are also set here, with `lint.<name> = <level>` lines; see [Lints](.
 | Key | Default | What it does |
 |---|---|---|
 | `analyzer` {#analyzer} | `tools/luau-lsp` | The luau-lsp program `mint check` and `mint lsp` run: a name on `PATH` or a path relative to the project. |
+| `rojo` {#rojo} | `internal` | How `mint check` builds the Rojo sourcemap: `internal` (the default) builds it inside Mint from the project file and the generated files on disk, with no `rojo` program needed. Any other value is the `rojo` program name or path to run `rojo sourcemap`; the program must be found on `PATH` unless a path is given. `mint lsp` has its own `rojo` option with the same default. |
 | `analyzerFlags` {#analyzerFlags} | *(empty)* | Luau flags passed on to `luau-lsp analyze`, comma-separated, for example `LuauSolverV2=true` for the new type solver. |
 | `typeStrict` {#typeStrict} | `false` | With `true`, luau-lsp checks every file that has no mode comment of its own in strict mode. It changes what is reported and no generated code. A build of such a project writes `out/.luaurc` (strict) when that file is missing, and never changes one that exists. `mint init` writes `true` into a new project. |
 | `definitions` {#definitions} | `spikes/analyze/globalTypes.d.luau` | The Roblox type definitions file given to luau-lsp. `mint init` copies one into the project. |
@@ -104,6 +105,7 @@ startupWarnSeconds = 10
 shutdownTimeout = 25       -- total shutdown budget; Roblox permits about 30s
 -- tooling
 analyzer = tools/luau-lsp
+rojo = internal                 -- internal builds the sourcemap in Mint; or the rojo program name or path
 analyzerFlags =                -- Luau flags forwarded to luau-lsp analyze, for example LuauSolverV2=true
 typeStrict = false             -- true: luau-lsp checks every file without its own mode comment in strict mode
 definitions = spikes/analyze/globalTypes.d.luau

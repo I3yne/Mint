@@ -20,7 +20,7 @@ mint setup
 
 - `found`: the tool is on `PATH` and `--version` exited `0`. The report prints the version it saw and the path it used.
 - `missing`: the tool is not on `PATH`. **This does not prove it is not installed** — mint setup only looks on `PATH`. A program installed in `/opt/tools/bin` is missing to it until that directory is on `PATH` (or, for the luau-lsp used by `mint check`, until `analyzer` in `mint.config` names it).
-- `unusable`: the tool is on `PATH` but `--version` failed or timed out. A missing or unusable **required** tool is a finding (exit `1`); a missing optional tool only means some feature will not work.
+- `unusable`: the tool is on `PATH` but `--version` failed or timed out. A missing or unusable **required** tool is a finding (exit `1`); a missing or unusable optional tool only means some feature will not work (and does not fail the command).
 - A version that differs from `mint doctor`'s pin is printed next to the found version, never as an error: `mint setup` says what is, `mint doctor` enforces the pin.
 - The luau-lsp that `mint check` and `mint lsp` run is the one named in `mint.config`'s `analyzer` key (a bare word looks it up on `PATH`; a path names it directly). This page reports what is on `PATH`, which is what `mint setup` checks.
 
@@ -36,17 +36,17 @@ A run, in order: (1) the tool table is read — silent, nothing to see; (2) ever
   wally: UNUSABLE — `wally --version` failed: <reason> — needed by: (nothing; installing Roblox packages; Mint never runs it)
 ```
 
-## The required tools (2)
+## The required tools (1)
 
 | Tool | Needed by | Pinned by `mint doctor` |
 |---|---|---|
 | `luau-lsp` | check, lsp, doctor | `1.70.1` |
-| `rojo` | check, lsp, doctor | `7.7.1` |
 
-## The optional tools (5)
+## The optional tools (6)
 
 | Tool | Needed by | Pinned by `mint doctor` |
 |---|---|---|
+| `rojo` | rojo build / Studio sync; check and lsp only when `rojo` is set to the program | `7.7.1` |
 | `rustc` | (nothing; building Mint from source only) | — |
 | `cargo` | (nothing; building Mint or cargo-installing tools) | — |
 | `rokit` | (nothing; installs and pins the tools above) | — |
@@ -86,7 +86,7 @@ source: github.com/JohnnyMorganz/luau-lsp (README, building section; fetched 202
 
 ### `rojo`
 
-Needed by: check, lsp, doctor; `mint doctor` pins `7.7.1`.
+Needed by: rojo build / Studio sync; check and lsp only when `rojo` is set to the program; `mint doctor` pins `7.7.1`.
 
 **Rokit (the Rojo docs list this route first)** (needs `rokit` to be found first)
 
@@ -231,7 +231,7 @@ source: lune-org.github.io/docs/getting-started/1-installation (fetched 2026-12-
 
 ## Tools in a non-standard place {#tools-in-a-non-standard-place}
 
-Mint finds tools in exactly these places, and nowhere else: the luau-lsp for `mint check` and `mint lsp` is read from `mint.config`'s `analyzer` key (a path, or a bare word looked up on `PATH`, or a path relative to the project root — `mint init` writes `luau-lsp`); the `rojo` used by `mint lsp` is the server option `rojo` (default: `rojo`) set by the editor (for example a `rojo` server option in the editor configuration); the `rojo` used by `mint check`, everything else `mint doctor` checks, and every tool in the required and optional tables above are found on `PATH` only. If a tool lives somewhere else, either point at it through the overrides above, or put its directory on `PATH` — there is no other override, and `mint setup` does not add one. The lines to add a directory to `PATH`, for each common shell (open a new shell afterwards):
+Mint finds tools in exactly these places, and nowhere else: the luau-lsp for `mint check` and `mint lsp` is read from `mint.config`'s `analyzer` key (a path, or a bare word looked up on `PATH`, or a path relative to the project root — `mint init` writes `luau-lsp`); `rojo` is optional: `mint check` reads the `rojo` key in `mint.config` and `mint lsp` the server option `rojo` (both default to `internal`, which builds the sourcemap inside Mint; a program name is looked up on `PATH`, a path names the program directly); everything else `mint doctor` checks, and every tool in the required and optional tables above, is found on `PATH` only. If a tool lives somewhere else, either point at it through the overrides above, or put its directory on `PATH` — there is no other override, and `mint setup` does not add one. The lines to add a directory to `PATH`, for each common shell (open a new shell afterwards):
 
 ```sh
 # bash (~/.bashrc):     export PATH="$HOME/tools/bin:$PATH"
@@ -244,7 +244,7 @@ The `bash` line is the standard POSIX form; the bash manual was not fetched from
 
 ## The pins and the Rojo tolerance {#the-pins-and-the-rojo-tolerance}
 
-`mint doctor` compares the versions it finds against the pins `mint setup` reports. luau-lsp must match exactly (`1.70.1` today). Rojo is tolerated within the same major and a second number within three of the pin — `7.4.x` through `7.10.x` against the `7.7.1` pin satisfy it, and the patch number does not matter; anything else is a finding. Other tools are never version-checked. A project that needs a different luau-lsp can name its binary in `analyzer`; nothing else changes.
+`mint doctor` compares the versions it finds against the pins `mint setup` reports. luau-lsp must match exactly (`1.70.1` today). Rojo is tolerated within the same major and a second number within three of the pin — `7.4.x` through `7.10.x` against the `7.7.1` pin satisfy it, and the patch number does not matter; a present Rojo version outside that window is a finding. A missing Rojo is not a finding: `mint check` and `mint lsp` build the sourcemap in Mint by default; Rojo is needed for `rojo build` and Studio sync and when `rojo` is set to the program. Other tools are never version-checked. A project that needs a different luau-lsp can name its binary in `analyzer`; nothing else changes.
 
 ## The JSON output (for editors) {#the-json-output}
 
@@ -253,13 +253,13 @@ For editors and other programs, `--message-format json` prints a versioned JSON 
 ```json
 {
   "optional": {
-    "found": 0,
-    "total": 5
+    "found": 1,
+    "total": 6
   },
   "os": "linux",
   "required": {
-    "found": 2,
-    "total": 2
+    "found": 1,
+    "total": 1
   },
   "tools": [
     {
@@ -278,15 +278,13 @@ For editors and other programs, `--message-format json` prints a versioned JSON 
     },
     {
       "commands": [
-        "check",
-        "lsp",
-        "doctor"
+        "rojo build / Studio sync; check and lsp only when `rojo` is set to the program"
       ],
       "detail": null,
       "name": "rojo",
       "path": "/opt/tools/rojo",
       "pinned": "7.7.1",
-      "required": true,
+      "required": false,
       "status": "found",
       "version": "Rojo 7.7.1"
     },

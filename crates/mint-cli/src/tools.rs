@@ -105,8 +105,10 @@ pub(crate) const TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         name: "rojo",
-        required: true,
-        commands: &["check", "lsp", "doctor"],
+        required: false,
+        commands: &[
+            "rojo build / Studio sync; check and lsp only when `rojo` is set to the program",
+        ],
         pinned: Some("7.7.1"),
         install: &[
             InstallOption {

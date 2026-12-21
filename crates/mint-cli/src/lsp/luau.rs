@@ -93,11 +93,53 @@ pub const INTERNAL_ROJO: &str = "internal";
 pub struct Preparer {
     /// What the sourcemap on disk was generated from.
     sourcemap_key: Option<u64>,
+    /// Generated modules seen in this server session, so a file a later
+    /// check no longer produces can be removed from `out/`.
+    outputs_seen: BTreeSet<PathBuf>,
 }
 
 fn is_module(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension == "luau" || extension == "lua")
+}
+
+/// A generated file that the Rojo sourcemap can list.
+fn is_sourcemap_file(path: &Path) -> bool {
+    is_module(path)
+        || path
+            .extension()
+            .is_some_and(|extension| extension == "json")
+}
+
+/// Output paths recorded by the last `mint build` (manifest.json), joined to
+/// `root`. Only safe relative paths under `out/` are returned.
+fn manifest_outputs(root: &Path, check: &Check) -> Vec<PathBuf> {
+    let manifest = check.cache.join("manifest.json");
+    let Ok(bytes) = std::fs::read(&manifest) else {
+        return Vec::new();
+    };
+    let Ok(json) = serde_json::from_slice::<Value>(&bytes) else {
+        return Vec::new();
+    };
+    let mut paths = Vec::new();
+    for entry in json["outputs"].as_array().into_iter().flatten() {
+        let Some(text) = entry.as_str() else {
+            continue;
+        };
+        let relative = Path::new(text);
+        if relative.is_absolute()
+            || relative
+                .components()
+                .any(|component| !matches!(component, std::path::Component::Normal(_)))
+        {
+            continue;
+        }
+        let path = root.join(relative);
+        if path.starts_with(&check.out) && is_sourcemap_file(&path) {
+            paths.push(path);
+        }
+    }
+    paths
 }
 
 impl Preparer {
@@ -137,6 +179,41 @@ impl Preparer {
                 differs: disk.as_deref() != Some(bytes.as_slice()),
             });
         }
+        // Remove generated modules this check no longer produces, so the
+        // sourcemap on disk does not map renamed or deleted classes to stale
+        // files. Candidates are files this server wrote or saw earlier and
+        // files recorded by the last build's manifest; user files in `out/`
+        // are never touched.
+        let current: BTreeSet<PathBuf> =
+            check.outputs.iter().map(|(path, _)| path.clone()).collect();
+        let mut candidates = self.outputs_seen.clone();
+        candidates.extend(manifest_outputs(root, check));
+        let mut cleanup_error: Option<String> = None;
+        let mut failed = BTreeSet::new();
+        for path in candidates {
+            if current.contains(&path) || !is_sourcemap_file(&path) {
+                continue;
+            }
+            if !path.starts_with(&check.out) {
+                continue;
+            }
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    cleanup_error.get_or_insert_with(|| {
+                        format!(
+                            "Mint: type checking is off: cannot remove stale generated module {}: {error}",
+                            mint_core::paths::display_path(path.strip_prefix(root).unwrap_or(&path))
+                        )
+                    });
+                    failed.insert(path);
+                }
+            }
+        }
+        self.outputs_seen = current;
+        self.outputs_seen.extend(failed);
+
         let program = crate::doctor::analyzer_path(root, &config.analyzer);
         let mut arguments = vec![
             "lsp".to_owned(),
@@ -200,6 +277,10 @@ impl Preparer {
                 "Mint: type checking is off: cannot write {}: {error}",
                 mint_core::paths::display_path(path.strip_prefix(root).unwrap_or(&path))
             ));
+            return Some(sync);
+        }
+        if let Some(message) = cleanup_error {
+            sync.blocked = Some(message);
             return Some(sync);
         }
         if config.type_strict

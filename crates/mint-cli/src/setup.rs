@@ -154,9 +154,12 @@ pub(crate) fn render_human(detections: &[Detection], os: &str) -> String {
         "  luau-lsp for `mint check` and `mint lsp`: mint.config's `analyzer` key — an\n  absolute path, or a single-word name looked up on PATH, or a path relative\n  to the project root (`mint init` writes `luau-lsp`).\n",
     );
     out.push_str(
-        "  rojo for `mint lsp`: the server option `rojo` (default `rojo`), set by the\n  editor (for example a `rojo` server option in the editor config).\n",
+        "  rojo (optional) for `mint lsp`: the server option `rojo` (default\n  `internal`, which builds the sourcemap inside Mint; set it to a program or\n  path to run `rojo sourcemap` instead).\n",
     );
-    out.push_str("  rojo for `mint check`, and everything `mint doctor` checks: PATH only.\n");
+    out.push_str(
+        "  rojo (optional) for `mint check`: the `rojo` key in mint.config (default\n  `internal`). Rojo itself is needed only for `rojo build` and Studio sync.\n",
+    );
+    out.push_str("  Everything `mint doctor` checks uses PATH (luau-lsp may use `analyzer`).\n");
     out.push_str("  rustc, cargo, rokit, wally, lune: PATH only (this check included).\n");
     out.push_str(
         "To use a tool that lives somewhere else, either point at it through the\n  overrides above, or put its directory on PATH. There is no other override,\n  and none is added by this command. The lines to add it for each common shell\n  (open a new shell afterwards):\n",

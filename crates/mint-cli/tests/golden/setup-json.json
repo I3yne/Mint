@@ -1,12 +1,12 @@
 {
   "optional": {
-    "found": 0,
-    "total": 5
+    "found": 1,
+    "total": 6
   },
   "os": "linux",
   "required": {
-    "found": 2,
-    "total": 2
+    "found": 1,
+    "total": 1
   },
   "tools": [
     {
@@ -25,15 +25,13 @@
     },
     {
       "commands": [
-        "check",
-        "lsp",
-        "doctor"
+        "rojo build / Studio sync; check and lsp only when `rojo` is set to the program"
       ],
       "detail": null,
       "name": "rojo",
       "path": "/opt/tools/rojo",
       "pinned": "7.7.1",
-      "required": true,
+      "required": false,
       "status": "found",
       "version": "Rojo 7.7.1"
     },

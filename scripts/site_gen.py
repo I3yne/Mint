@@ -477,6 +477,12 @@ def lsp_page(notes: dict) -> str:
         string = re.fullmatch(r'"(.*)"\.to_owned\(\)', raw)
         if string:
             return json.dumps(string[1])
+        if raw == "super::luau::INTERNAL_ROJO.to_owned()":
+            luau = (ROOT / "crates/mint-cli/src/lsp/luau.rs").read_text(encoding="utf-8")
+            internal = re.search(r'pub const INTERNAL_ROJO: &str = "([^"]+)"', luau)
+            if not internal:
+                raise Stop("crates/mint-cli/src/lsp/luau.rs: cannot read INTERNAL_ROJO")
+            return json.dumps(internal[1])
         if raw == "None":
             return "not set"
         if key == "onChange":

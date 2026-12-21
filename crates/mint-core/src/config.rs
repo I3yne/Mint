@@ -294,7 +294,10 @@ impl Config {
                 "analyzer" => c.analyzer = value.into(),
                 "rojo" => {
                     if value.is_empty() {
-                        bad("rojo must not be empty".into(), "use internal, or the rojo program name or path");
+                        bad(
+                            "rojo must not be empty".into(),
+                            "use internal, or the rojo program name or path",
+                        );
                     } else {
                         c.rojo = value.into();
                     }

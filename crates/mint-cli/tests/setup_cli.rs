@@ -236,10 +236,22 @@ fn json_shape_is_documented_and_parseable() {
     assert_eq!(by_name["luau-lsp"]["status"], "found");
     assert_eq!(by_name["luau-lsp"]["version"], "1.70.1");
     assert_eq!(by_name["rojo"]["status"], "found");
+    assert_eq!(by_name["rojo"]["required"], false);
     assert_eq!(by_name["wally"]["status"], "missing");
-    assert_eq!(document["required"]["found"], 2);
-    assert_eq!(document["required"]["total"], 2);
-    assert_eq!(document["optional"]["found"], 0);
+    assert_eq!(document["required"]["found"], 1);
+    assert_eq!(document["required"]["total"], 1);
+    assert_eq!(document["optional"]["found"], 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn missing_rojo_is_optional_for_setup() {
+    let dir = Temp::new("missing-rojo-optional");
+    let bin = fake_bin(&dir, &[("luau-lsp", "1.70.1")]);
+    let output = mint_with_path(&["setup"], dir.path(), &bin);
+    let stdout = text(&output.stdout);
+    assert_eq!(output.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("Optional:\n  rojo: MISSING"), "{stdout}");
 }
 
 #[test]

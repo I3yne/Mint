@@ -21,7 +21,7 @@ This page lists the 9 options the server reads, from its source (`Options` in `c
 | `luauDiagnostics` {#luauDiagnostics} | string | `"on-save"` | Deliver luau-lsp diagnostics on save, live, or only in CLI builds. Values: `"on-save"` (withhold `luau-lsp` diagnostics on unsaved edits until save), `"live"` (show them as you type), or `"build-only"` (report them only in `mint check` and `mint build`). An invalid value logs a warning and falls back to `"on-save"`. |
 | `bodyCompletion` {#bodyCompletion} | boolean | `true` | Ask a second luau-lsp for completion and signature help in expressions and declaration initializers.  |
 | `inlayHints` {#inlayHints} | boolean or object | `true` | Answer inlay hint requests with Mint declaration hints and luau-lsp body hints. Accepts `true`, `false`, or an object (`enabled`, `variableTypes`, `fieldTypes`, `parameterNames`, `parameterTypes`, `functionReturnTypes`, `typeHintMaxLength`). With `false` (or `{"enabled": false}`), the capability is not announced. |
-| `rojo` {#rojo} | string | `"rojo"` | The Rojo program, for `rojo sourcemap`. A name on `PATH` or a path. |
+| `rojo` {#rojo} | string | `"internal"` | The Rojo program for `rojo sourcemap`, or `"internal"` to build the sourcemap inside Mint without a `rojo` program. How the Rojo sourcemap is built: `internal` (the default) builds it inside Mint from the project file and the generated files on disk, with no `rojo` program needed. Any other value is the `rojo` program to run `rojo sourcemap` (for example `rojo` or a path). `mint check` reads the same choice from the `rojo` key in `mint.config`. |
 | `trace` {#trace} | string | not set | Where to write the trace: a file path, or `stderr`. Lines are appended to the file; with `stderr` each line starts with `mint lsp trace:`. |
 
 All options at their defaults (the ones that have a default value):
@@ -35,7 +35,7 @@ All options at their defaults (the ones that have a default value):
     "luauDiagnostics": "on-save",
     "bodyCompletion": true,
     "inlayHints": true,
-    "rojo": "rojo"
+    "rojo": "internal"
   }
 }
 ```

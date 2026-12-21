@@ -318,6 +318,47 @@ fn while_mint_reports_an_error_the_last_findings_do_not_point_at_moved_lines() {
     assert_eq!(stage.client.shutdown(), 0);
 }
 
+#[test]
+fn stale_generated_modules_are_removed_before_the_sourcemap_is_built() {
+    let fake = fake_luau_lsp();
+    let project = TempProject::new(
+        "luau-stale-out",
+        &format!("analyzer = {}\n", fake.display()),
+        &[("Hero.mint", HERO)],
+    );
+    build(&project.0);
+    let stale = project.0.join("out/shared/Old.luau");
+    let user_file = project.0.join("out/shared/user.luau");
+    std::fs::write(&stale, "return {}\n").unwrap();
+    std::fs::write(&user_file, "return {}\n").unwrap();
+    let manifest_path = project.0.join(".mint/manifest.json");
+    let mut manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).expect("build manifest"))
+            .unwrap();
+    manifest["outputs"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("out/shared/Old.luau"));
+    std::fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let log = project.0.join("fake.log");
+    let log_text = log.display().to_string();
+    let mut client = Client::start_with(&[("FAKE_LUAU_LOG", log_text.as_str())]);
+    client.initialize(json!({}), json!({"debounceMs": 20, "rojo": "internal"}));
+    let hero = project.path("Hero.mint");
+    client.open(&hero, HERO);
+    client.settle();
+    assert!(!stale.exists(), "stale generated module must be removed");
+    assert!(user_file.exists(), "an unrecorded file in out/ must stay");
+    let sourcemap = project.0.join(".mint/lsp/sourcemap.json");
+    let map: Value = serde_json::from_str(&std::fs::read_to_string(sourcemap).unwrap()).unwrap();
+    let text = map.to_string();
+    assert!(
+        !text.contains("Old"),
+        "sourcemap still lists the stale module: {text}"
+    );
+    assert_eq!(client.shutdown(), 0);
+}
+
 /// `typeStrict = true` (D161): `luau-lsp lsp` is started with a base
 /// `.luaurc` that says strict, written next to the sourcemap.
 #[test]
@@ -703,9 +744,7 @@ fn type_checking_does_not_wait_for_a_build() {
     );
     assert!(project.0.join("out").exists());
     assert!(
-        fake_log(&log)
-            .iter()
-            .any(|entry| entry["argv"][0] == "lsp"),
+        fake_log(&log).iter().any(|entry| entry["argv"][0] == "lsp"),
         "luau-lsp starts without a build"
     );
     assert_eq!(client.shutdown(), 0);

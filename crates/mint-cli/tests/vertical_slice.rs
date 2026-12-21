@@ -603,8 +603,30 @@ fn doctor_validates_config_tools_and_versions() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    // Rojo is optional: absent or unusable does not fail doctor.
+    fs::remove_file(bin.join("rojo")).unwrap();
+    let output = run();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("rojo: not found (optional"),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    fs::write(bin.join("rojo"), "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(bin.join("rojo"), fs::Permissions::from_mode(0o755)).unwrap();
+    let output = run();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     // Outside the window: same major is not enough.
     fs::write(bin.join("rojo"), "#!/bin/sh\necho Rojo 7.3.0\n").unwrap();
+    fs::set_permissions(bin.join("rojo"), fs::Permissions::from_mode(0o755)).unwrap();
     let output = run();
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("expected 7.7.1"));
