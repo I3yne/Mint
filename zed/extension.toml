@@ -17,7 +17,7 @@ snippets = ["./snippets/mint.json"]
 # For a clone that Zed cannot fetch over HTTPS, see docs/ZED.md.
 [grammars.mint]
 repository = "https://github.com/I3yne/Mint"
-rev = "8c1e258f4717be96ec121c0d10c6ecac8ce6d758"
+rev = "83a2c73adb4568e69ecc366be1da6cf4ab1be3cf"
 path = "tree-sitter-mint"
 
 [language_servers.mint-lsp]
