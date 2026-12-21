@@ -71,7 +71,8 @@ pub struct Options {
     pub body_completion: bool,
     /// Answer inlay hint requests with Mint declaration hints and luau-lsp body hints.
     pub inlay_hints: super::hints::HintSettings,
-    /// The Rojo program, for `rojo sourcemap`.
+    /// The Rojo program for `rojo sourcemap`, or `"internal"` to build the
+    /// sourcemap inside Mint without a `rojo` program.
     pub rojo: String,
     /// Where to write the trace (`trace.rs`): a file path, or `stderr`.
     pub trace: Option<String>,
@@ -87,7 +88,7 @@ impl Default for Options {
             luau_diagnostics: LuauDiagnostics::OnSave,
             body_completion: true,
             inlay_hints: super::hints::HintSettings::default(),
-            rojo: "rojo".to_owned(),
+            rojo: super::luau::INTERNAL_ROJO.to_owned(),
             trace: None,
         }
     }

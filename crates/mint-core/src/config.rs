@@ -66,6 +66,9 @@ pub struct Config {
     /// Shared wall-clock shutdown budget in seconds (Roblox permits about 30s).
     pub shutdown_timeout: f64,
     pub analyzer: PathBuf,
+    /// The `rojo` program used by `mint check` to build the sourcemap for
+    /// luau-lsp, or `"internal"` (the default) to build it inside Mint.
+    pub rojo: String,
     pub definitions: PathBuf,
     pub plugins: Vec<String>,
     pub allow_fake_vendor: bool,
@@ -128,6 +131,7 @@ impl Default for Config {
             startup_warn_seconds: 10.0,
             shutdown_timeout: 25.0,
             analyzer: "tools/luau-lsp".into(),
+            rojo: "internal".into(),
             definitions: "spikes/analyze/globalTypes.d.luau".into(),
             plugins: vec![],
             allow_fake_vendor: false,
@@ -288,6 +292,13 @@ impl Config {
                     ),
                 },
                 "analyzer" => c.analyzer = value.into(),
+                "rojo" => {
+                    if value.is_empty() {
+                        bad("rojo must not be empty".into(), "use internal, or the rojo program name or path");
+                    } else {
+                        c.rojo = value.into();
+                    }
+                }
                 "analyzerFlags" => {
                     for item in split_list(value.trim()) {
                         let flag = item.split_once('=').filter(|(name, value)| {

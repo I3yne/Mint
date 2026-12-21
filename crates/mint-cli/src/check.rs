@@ -492,22 +492,33 @@ pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), St
     }
     let mut diagnostics: Vec<_> = report.warnings.iter().map(mint_diagnostic).collect();
     let (config, _) = mint_core::config::Config::load(&root).map_err(|e| e.to_string())?;
-    let rojo = Command::new("rojo")
-        .args(["sourcemap"])
-        .arg(&config.project)
-        .current_dir(&root)
-        .output()
-        .map_err(|e| {
-            format!(
-                "cannot run rojo sourcemap: {e}\nhint: install `rojo` and put it on PATH; run `mint setup` for installation steps"
-            )
-        })?;
-    if !rojo.status.success() {
-        return Err(format!(
-            "rojo sourcemap failed: {}",
-            String::from_utf8_lossy(&rojo.stderr)
-        ));
-    }
+    // `rojo = internal` (the default) builds the sourcemap inside Mint; a
+    // program name or path runs that `rojo` program instead.
+    let project = root.join(&config.project);
+    let sourcemap = if config.rojo == mint_core::rojo_sourcemap::INTERNAL_ROJO {
+        mint_core::rojo_sourcemap::generate_json(&project)
+            .map_err(|e| format!("cannot build the Rojo sourcemap inside Mint: {e}"))?
+    } else {
+        let out = Command::new(&config.rojo)
+            .args(["sourcemap"])
+            .arg(&config.project)
+            .current_dir(&root)
+            .output()
+            .map_err(|e| {
+                format!(
+                    "cannot run {} sourcemap: {e}\nhint: install `rojo` and put it on PATH, or set `rojo = internal` in mint.config; run `mint setup` for installation steps",
+                    config.rojo
+                )
+            })?;
+        if !out.status.success() {
+            return Err(format!(
+                "{} sourcemap failed: {}",
+                config.rojo,
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+        String::from_utf8(out.stdout).map_err(|e| format!("rojo sourcemap output is not UTF-8: {e}"))?
+    };
     let unique = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?
@@ -520,7 +531,7 @@ pub fn run(root: &Path, json_format: bool, deny_warnings: bool) -> Result<(), St
         .create_new(true)
         .open(&temp.0)
         .map_err(|e| e.to_string())?;
-    file.write_all(&rojo.stdout).map_err(|e| e.to_string())?;
+    file.write_all(sourcemap.as_bytes()).map_err(|e| e.to_string())?;
     drop(file);
     // `typeStrict = true`: a base `.luaurc` for luau-lsp, next to the sourcemap
     // and removed with it. Mint only hands the setting over (D123, D161).

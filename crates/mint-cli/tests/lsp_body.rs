@@ -698,40 +698,45 @@ fn without_luau_lsp_mints_items_are_the_answer_and_the_message_comes_once() {
 }
 
 #[test]
-fn while_type_checking_waits_for_a_build_no_item_of_luau_lsp_is_shown() {
-    for (tag, env, unbuilt, words) in [
-        // `out/` is empty: luau-lsp could not find the modules.
-        ("body-unbuilt", &[][..], true, "waiting for a build"),
-        // No sourcemap: the same.
-        (
-            "body-rojo",
-            &[("FAKE_ROJO_FAILS", "1")][..],
-            false,
-            "rojo sourcemap",
-        ),
-    ] {
-        let mut stage = Stage::with(
-            tag,
-            Setup {
-                env,
-                unbuilt,
-                ..Setup::default()
-            },
-        );
-        let before = stage.messages_shown();
-        assert_eq!(before.len(), 1, "{before:?}");
-        assert!(before[0].contains(words), "{before:?}");
-        assert_eq!(stage.ask("    position."), nothing(), "{tag}");
-        let result = stage.ask("    le");
-        has(&result, &["local", "hp"]);
-        lacks(&result, &["left"]);
-        stage.client.settle();
-        assert_eq!(stage.messages_shown(), before, "{tag}");
-        let body = stage.body();
-        assert_eq!(body["asked"], 0, "{tag}: {body}");
-        assert!(stage.asked().is_empty());
-        stage.finish();
-    }
+fn type_checking_and_completion_work_without_a_build() {
+    let mut stage = Stage::with(
+        "body-unbuilt",
+        Setup {
+            unbuilt: true,
+            ..Setup::default()
+        },
+    );
+    assert_eq!(stage.messages_shown(), Vec::<String>::new());
+    let result = stage.ask("    le");
+    has(&result, &["local", "hp"]);
+    let body = stage.body();
+    assert!(body["asked"].as_u64().unwrap_or(0) >= 1, "{body}");
+    stage.finish();
+}
+
+#[test]
+fn while_external_rojo_fails_no_item_of_luau_lsp_is_shown() {
+    let tag = "body-rojo";
+    let mut stage = Stage::with(
+        tag,
+        Setup {
+            env: &[("FAKE_ROJO_FAILS", "1")],
+            ..Setup::default()
+        },
+    );
+    let before = stage.messages_shown();
+    assert_eq!(before.len(), 1, "{before:?}");
+    assert!(before[0].contains("rojo sourcemap"), "{before:?}");
+    assert_eq!(stage.ask("    position."), nothing(), "{tag}");
+    let result = stage.ask("    le");
+    has(&result, &["local", "hp"]);
+    lacks(&result, &["left"]);
+    stage.client.settle();
+    assert_eq!(stage.messages_shown(), before, "{tag}");
+    let body = stage.body();
+    assert_eq!(body["asked"], 0, "{tag}: {body}");
+    assert!(stage.asked().is_empty());
+    stage.finish();
 }
 
 #[test]

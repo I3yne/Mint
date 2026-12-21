@@ -114,7 +114,12 @@
         "mint.checkOnSave": {
           "type": "boolean",
           "default": true,
-          "description": "Run mint check after saving a Mint source file."
+          "description": "Run mint check after saving a Mint source file (or let the language server check the saved file when mint.useLanguageServer is on)."
+        },
+        "mint.useLanguageServer": {
+          "type": "boolean",
+          "default": true,
+          "description": "Start `mint lsp` for diagnostics, hover, go-to-definition, completion and the outline. Turn off to use only the CLI-based features of this extension."
         }
       }
     },

@@ -44,6 +44,15 @@ See D141 in [docs/DECISIONS.md](docs/DECISIONS.md).
 | [tree-sitter-lua](https://github.com/MunifTanjim/tree-sitter-lua) | 0.0.19 | MIT — © 2021 Munif Tanjim |
 | [tree-sitter](https://github.com/tree-sitter/tree-sitter) generated parser and headers (`tree-sitter-mint/src/parser.c`, `src/tree_sitter/*.h`) | 0.25.10 | MIT — © 2018-2024 Max Brunsfeld |
 
+## Rojo sourcemap compatibility
+
+`crates/mint-core/src/rojo_sourcemap.rs` builds a sourcemap in the JSON shape
+that [Rojo](https://github.com/rojo-rbx/rojo) (MPL-2.0) writes for
+`rojo sourcemap`, so `luau-lsp` can resolve `require` paths without a `rojo`
+program. It is an independent implementation written for Mint after observing
+Rojo 7.7.1's output; no Rojo source code is copied. Rojo itself remains
+MPL-2.0 and is not bundled.
+
 ## Build- and test-time tools
 
 These are downloaded by `scripts/setup-tools.sh` into the git-ignored `tools/`

@@ -8,6 +8,7 @@ import { diagnosticColumns, diagnosticMessage, parseDiagnostics, utf16Column, ty
 import { outputPath, parseTrace, resolveRojoPath, type RojoNode } from './core/navigation';
 import { fieldTokens, isBareReference } from './core/semantic';
 import { composedSchema, parseSchema, visible, type MintSchema } from './core/schema';
+import { LspClient } from './core/lsp';
 
 interface Result { stdout: string; stderr: string; code: number }
 /** `input` is written to stdin; it lets the CLI analyze an unsaved buffer. */
@@ -112,7 +113,132 @@ export function activate(context: vscode.ExtensionContext): void {
   const projectDiagnostics = new Map<string, vscode.Uri[]>();
   const checks = new Map<string, number>();
   const timers = new Map<string, NodeJS.Timeout>();
-  context.subscriptions.push(diagnostics, output, {dispose: () => { for (const timer of timers.values()) clearTimeout(timer); }});
+  const lspDiagnostics = vscode.languages.createDiagnosticCollection('mint-lsp');
+  const lspOpen = new Map<string, number>();
+  let lspClient: LspClient | undefined;
+  let lspStarting: Promise<LspClient | undefined> | undefined;
+  context.subscriptions.push(diagnostics, output, lspDiagnostics, {dispose: () => {
+    for (const timer of timers.values()) clearTimeout(timer);
+    lspClient?.dispose();
+  }});
+
+  function lspEnabled(uri?: vscode.Uri): boolean {
+    return vscode.workspace.getConfiguration('mint', uri).get<boolean>('useLanguageServer', true);
+  }
+  function lspRange(range: unknown): vscode.Range {
+    const value = (range ?? {}) as {start?: {line?: number; character?: number}; end?: {line?: number; character?: number}};
+    const start = value.start ?? {};
+    const end = value.end ?? start;
+    return new vscode.Range(Math.max(0, Number(start.line) || 0), Math.max(0, Number(start.character) || 0),
+      Math.max(0, Number(end.line) || 0), Math.max(0, Number(end.character) || 0));
+  }
+  function publishLspDiagnostics(params: Record<string, unknown>): void {
+    const uriText = typeof params.uri === 'string' ? params.uri : '';
+    if (!uriText) return;
+    const entries = Array.isArray(params.diagnostics) ? params.diagnostics : [];
+    const values = entries.map((raw) => {
+      const entry = raw as Record<string, unknown>;
+      const severity = entry.severity === 2 ? vscode.DiagnosticSeverity.Warning
+        : entry.severity === 3 ? vscode.DiagnosticSeverity.Information
+        : entry.severity === 4 ? vscode.DiagnosticSeverity.Hint : vscode.DiagnosticSeverity.Error;
+      const diagnostic = new vscode.Diagnostic(lspRange(entry.range), String(entry.message ?? ''), severity);
+      const code = entry.code;
+      if (code !== undefined && code !== null) diagnostic.code = typeof code === 'object' && code !== null && 'value' in code ? (code as {value?: string | number}).value : code as string | number;
+      diagnostic.source = typeof entry.source === 'string' ? entry.source : 'Mint';
+      return diagnostic;
+    });
+    lspDiagnostics.set(vscode.Uri.parse(uriText), values);
+  }
+  function lspSendOpen(client: LspClient, document: vscode.TextDocument): void {
+    if (document.languageId !== 'mint' || document.uri.scheme !== 'file') return;
+    const key = document.uri.toString();
+    if (lspOpen.has(key)) return;
+    lspOpen.set(key, document.version);
+    client.notify('textDocument/didOpen', {textDocument: {uri: key, languageId: 'mint', version: document.version, text: document.getText()}});
+  }
+  function lspSendChange(client: LspClient, document: vscode.TextDocument): void {
+    const key = document.uri.toString();
+    if (!lspOpen.has(key)) { lspSendOpen(client, document); return; }
+    lspOpen.set(key, document.version);
+    client.notify('textDocument/didChange', {textDocument: {uri: key, version: document.version}, contentChanges: [{text: document.getText()}]});
+  }
+  async function ensureLsp(uri?: vscode.Uri): Promise<LspClient | undefined> {
+    if (!lspEnabled(uri)) return undefined;
+    if (lspClient) return lspClient;
+    if (lspStarting) return lspStarting;
+    const folder = (uri ? vscode.workspace.getWorkspaceFolder(uri) : undefined) ?? vscode.workspace.workspaceFolders?.[0];
+    const cwd = folder?.uri.fsPath ?? process.cwd();
+    const executable = vscode.workspace.getConfiguration('mint', uri).get<string>('executablePath') ?? 'mint';
+    const client = new LspClient(executable, ['lsp'], {
+      cwd,
+      onNotification(method, params) {
+        if (method === 'textDocument/publishDiagnostics') publishLspDiagnostics(params);
+        else if ((method === 'window/showMessage' || method === 'window/logMessage') && typeof params.message === 'string') output.appendLine(`[mint lsp] ${params.message}`);
+      },
+      onLog(line) { output.appendLine(`[mint lsp] ${line}`); },
+      onExit(code) {
+        output.appendLine(`[mint lsp] server exited (${String(code)})`);
+        if (lspClient === client) { lspClient = undefined; lspStarting = undefined; }
+        lspOpen.clear();
+      },
+    });
+    const folderUri = folder?.uri.toString() ?? null;
+    lspStarting = (async () => {
+      try {
+        await client.start({
+          processId: process.pid,
+          clientInfo: {name: 'mint-language', version: '0.1.0'},
+          rootUri: folderUri,
+          workspaceFolders: folder && folderUri ? [{uri: folderUri, name: folder.name}] : null,
+          initializationOptions: {},
+          capabilities: {
+            general: {positionEncodings: ['utf-16']},
+            workspace: {didChangeWatchedFiles: {dynamicRegistration: false}},
+            textDocument: {
+              publishDiagnostics: {versionSupport: true},
+              hover: {contentFormat: ['markdown', 'plaintext']},
+              definition: {linkSupport: false},
+              completion: {completionItem: {snippetSupport: true, documentationFormat: ['markdown', 'plaintext'], labelDetailsSupport: true}},
+              documentSymbol: {hierarchicalDocumentSymbolSupport: true},
+              inlayHint: {},
+              signatureHelp: {}
+            }
+          }
+        });
+        lspClient = client;
+        for (const document of vscode.workspace.textDocuments) lspSendOpen(client, document);
+        return client;
+      } catch (error) {
+        output.appendLine(`[mint lsp] could not start: ${String(error)}`);
+        lspStarting = undefined;
+        client.dispose();
+        return undefined;
+      }
+    })();
+    return lspStarting;
+  }
+  context.subscriptions.push(
+    vscode.workspace.onDidOpenTextDocument(document => {
+      if (document.languageId !== 'mint') return;
+      void ensureLsp(document.uri).then(client => { if (client) lspSendOpen(client, document); });
+    }),
+    vscode.workspace.onDidChangeTextDocument(event => {
+      if (event.document.languageId !== 'mint' || event.contentChanges.length === 0) return;
+      if (lspClient) lspSendChange(lspClient, event.document);
+    }),
+    vscode.workspace.onDidSaveTextDocument(document => {
+      if (document.languageId !== 'mint' || document.uri.scheme !== 'file') return;
+      const key = document.uri.toString();
+      if (lspClient && lspOpen.has(key)) lspClient.notify('textDocument/didSave', {textDocument: {uri: key}});
+    }),
+    vscode.workspace.onDidCloseTextDocument(document => {
+      const key = document.uri.toString();
+      if (!lspOpen.has(key)) return;
+      lspOpen.delete(key);
+      lspClient?.notify('textDocument/didClose', {textDocument: {uri: key}});
+      lspDiagnostics.delete(document.uri);
+    })
+  );
 
   async function selectedRoot(uri?: vscode.Uri): Promise<string | undefined> {
     const root = await projectRoot(uri ?? activeUri());
@@ -179,6 +305,15 @@ export function activate(context: vscode.ExtensionContext): void {
       if (document.uri.scheme !== 'file') return;
       if (document.languageId === 'mint' || document.fileName.endsWith('mint.config') || document.fileName.endsWith('plugin.config')) schemas.clear();
       if (document.languageId !== 'mint' || !vscode.workspace.getConfiguration('mint', document.uri).get<boolean>('checkOnSave', true)) return;
+      if (lspEnabled(document.uri)) {
+        // The language server runs the saved check and publishes its findings;
+        // fall back to the CLI check only when the server cannot start.
+        void ensureLsp(document.uri).then(client => {
+          if (client) return;
+          void projectRoot(document.uri).then(root => { if (root) void check(document.uri, true); });
+        });
+        return;
+      }
       void projectRoot(document.uri).then(root => {
         if (!root) return;
         const old = timers.get(root); if (old) clearTimeout(old);
@@ -354,6 +489,106 @@ export function activate(context: vscode.ExtensionContext): void {
         if (match?.[1] === word) { const col = targetDoc.lineAt(line).text.indexOf(word, match.index); return new vscode.Location(target.uri, new vscode.Position(line, col)); }
       }
       return new vscode.Location(target.uri, new vscode.Position(0, 0));
+    }
+  }));
+
+  // Language-server features: the server owns diagnostics, hover,
+  // go-to-definition, completion and the outline for Mint projects.
+  context.subscriptions.push(vscode.languages.registerHoverProvider({language: 'mint', scheme: 'file'}, {
+    async provideHover(document, position) {
+      const client = await ensureLsp(document.uri); if (!client) return undefined;
+      try {
+        const result = await client.request('textDocument/hover', {
+          textDocument: {uri: document.uri.toString()}, position: {line: position.line, character: position.character},
+        }) as Record<string, unknown> | null;
+        if (!result) return undefined;
+        const contents = result.contents;
+        let markdown = '';
+        if (typeof contents === 'string') markdown = contents;
+        else if (Array.isArray(contents)) markdown = contents.map(part => typeof part === 'string' ? part : String((part as {value?: unknown}).value ?? '')).join('\n\n');
+        else if (contents && typeof contents === 'object') markdown = String((contents as {value?: unknown}).value ?? '');
+        if (!markdown) return undefined;
+        return new vscode.Hover(new vscode.MarkdownString(markdown), result.range ? lspRange(result.range) : undefined);
+      } catch { return undefined; }
+    }
+  }));
+
+  context.subscriptions.push(vscode.languages.registerDefinitionProvider({language: 'mint', scheme: 'file'}, {
+    async provideDefinition(document, position) {
+      const client = await ensureLsp(document.uri); if (!client) return undefined;
+      try {
+        const result = await client.request('textDocument/definition', {
+          textDocument: {uri: document.uri.toString()}, position: {line: position.line, character: position.character},
+        });
+        const entries = Array.isArray(result) ? result : result ? [result] : [];
+        const locations: vscode.Location[] = [];
+        for (const raw of entries) {
+          const entry = raw as {uri?: string; targetUri?: string; range?: unknown; targetSelectionRange?: unknown; targetRange?: unknown};
+          const uri = entry.uri ?? entry.targetUri;
+          const range = entry.range ?? entry.targetSelectionRange ?? entry.targetRange;
+          if (uri && range) locations.push(new vscode.Location(vscode.Uri.parse(uri), lspRange(range)));
+        }
+        return locations.length ? locations : undefined;
+      } catch { return undefined; }
+    }
+  }));
+
+  context.subscriptions.push(vscode.languages.registerCompletionItemProvider({language: 'mint', scheme: 'file'}, {
+    async provideCompletionItems(document, position) {
+      const client = await ensureLsp(document.uri); if (!client) return undefined;
+      try {
+        const result = await client.request('textDocument/completion', {
+          textDocument: {uri: document.uri.toString()}, position: {line: position.line, character: position.character},
+        }) as Record<string, unknown> | null;
+        if (!result) return undefined;
+        const entries = Array.isArray(result) ? result : Array.isArray(result.items) ? result.items as unknown[] : [];
+        const items: vscode.CompletionItem[] = [];
+        for (const raw of entries) {
+          const entry = raw as Record<string, unknown>;
+          const rawLabel = entry.label;
+          const label = typeof rawLabel === 'string' ? rawLabel : String((rawLabel as {label?: unknown} | undefined)?.label ?? '');
+          if (!label) continue;
+          const kind = typeof entry.kind === 'number' ? Math.max(0, Math.min(24, entry.kind - 1)) : 0;
+          const item = new vscode.CompletionItem(label, kind as vscode.CompletionItemKind);
+          if (typeof entry.detail === 'string') item.detail = entry.detail;
+          const documentation = entry.documentation;
+          if (typeof documentation === 'string') item.documentation = documentation;
+          else if (documentation && typeof documentation === 'object' && typeof (documentation as {value?: unknown}).value === 'string') item.documentation = new vscode.MarkdownString((documentation as {value: string}).value);
+          if (typeof entry.sortText === 'string') item.sortText = entry.sortText;
+          if (typeof entry.filterText === 'string') item.filterText = entry.filterText;
+          const textEdit = entry.textEdit as {range?: unknown; newText?: string} | undefined;
+          const text = textEdit?.newText ?? (typeof entry.insertText === 'string' ? entry.insertText : label);
+          if (entry.insertTextFormat === 2) item.insertText = new vscode.SnippetString(text);
+          else item.insertText = text;
+          if (textEdit?.range) item.range = lspRange(textEdit.range);
+          if (Array.isArray(entry.additionalTextEdits)) {
+            item.additionalTextEdits = (entry.additionalTextEdits as {range?: unknown; newText?: string}[]).map(edit =>
+              vscode.TextEdit.replace(lspRange(edit.range), String(edit.newText ?? '')));
+          }
+          items.push(item);
+        }
+        return new vscode.CompletionList(items, result.isIncomplete === true);
+      } catch { return undefined; }
+    }
+  }, '.', ':', '(', ','));
+
+  context.subscriptions.push(vscode.languages.registerDocumentSymbolProvider({language: 'mint', scheme: 'file'}, {
+    async provideDocumentSymbols(document) {
+      const client = await ensureLsp(document.uri); if (!client) return undefined;
+      try {
+        const result = await client.request('textDocument/documentSymbol', {textDocument: {uri: document.uri.toString()}});
+        if (!Array.isArray(result)) return undefined;
+        const convert = (list: unknown[]): vscode.DocumentSymbol[] => list.map(raw => {
+          const entry = raw as Record<string, unknown>;
+          const range = lspRange(entry.range);
+          const selection = entry.selectionRange ? lspRange(entry.selectionRange) : range;
+          const symbol = new vscode.DocumentSymbol(String(entry.name ?? ''), String(entry.detail ?? ''),
+            Math.max(1, Math.min(26, typeof entry.kind === 'number' ? entry.kind : 13)) as vscode.SymbolKind, range, selection);
+          if (Array.isArray(entry.children)) symbol.children = convert(entry.children);
+          return symbol;
+        });
+        return convert(result);
+      } catch { return undefined; }
     }
   }));
 

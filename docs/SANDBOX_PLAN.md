@@ -1,0 +1,227 @@
+# Sandbox plan: Mint-owned LSP, built-in Rojo, and editor extensions
+
+> Working document for the `sandbox` branch. `main` is not touched, nothing is
+> pushed or merged, and no Studio test is run here.
+
+## 0. Branch and rules
+
+- Branch: `sandbox`, created from `main` (`ab8b709`).
+- Work only in this branch. Do not push, do not merge into `main`.
+- Do not run Studio probes; headless checks only.
+- Rojo (MPL-2.0), Luau and luau-lsp (MIT) are open source. We may reuse code
+  when the license is kept: MIT notices stay with copied code; MPL-2.0 files
+  stay MPL-2.0 and their source stays available.
+
+## 1. Tools on this machine (checked 2026-12-21)
+
+| Tool | State |
+|---|---|
+| Rust / cargo | 1.99.1; `wasm32-wasip2` target installed; clippy + rustfmt installed |
+| `rojo` | 7.7.1 (`~/.rokit/bin/rojo`) |
+| `luau-lsp` | 1.70.1 (`~/.rokit/bin/luau-lsp`) |
+| `lune` | 0.11.1 |
+| `wally` | 0.3.2 (via rokit) |
+| Zed | 1.32.0 (`~/.local/bin/zed`, `zeditor` also present); dev extension `mint` is installed |
+| VSCodium | 1.143.17232 (`codium` / `vscodium`) |
+| Node / npm | present; `extension/node_modules` is installed |
+| C/C++ build | clang and CMake present (needed if we embed Luau C++) |
+| Python | 3.14 with pip; Tree-sitter Python binding is installed into `tools/python` by `scripts/setup-zed-tools.sh` |
+| Missing | `tree-sitter` CLI 0.25.10 (only needed to regenerate `tree-sitter-mint/src/parser.c`; install with `npm install -g tree-sitter-cli@0.25.10` if the grammar changes) |
+
+Network access to GitHub works. crates.io may be unavailable from this network;
+`Cargo.lock` is committed and the existing dependency cache builds offline.
+
+## 2. LSP: moving away from an external `luau-lsp`
+
+### 2.1 What `mint lsp` depends on today
+
+- `crates/mint-cli/src/lsp/luau.rs` starts one `luau-lsp lsp` process for
+  diagnostics/hover/definition/inlay hints, and a second one for completion and
+  signature help in function bodies.
+- `luau-lsp` needs `out/` on disk and a Rojo sourcemap, because it resolves
+  `require` paths from disk. Its two processes hold roughly 280–650 MB RSS on
+  the measured projects.
+- Any error in another project file pauses type checking for all open files
+  (`type-checking-paused`), because Mint only emits Luau when the whole project
+  compiles.
+- Mint still owns the fast, live parts: syntax, declarations, sides, closed
+  world member checks, cross-file definitions, outline, annotation and type
+  completion, and Mint declaration inlay hints.
+
+### 2.2 Target architecture
+
+Make one in-process analysis engine inside `mint lsp`, owned by Mint:
+
+1. **Mint semantic index (Rust, `mint-core`)**
+   - Incremental per-file parse and cross-file symbol/type index.
+   - This also fixes the non-incremental whole-project passes that cost ~1.7 s
+     on 1,000 classes (`D136`).
+   - Shared by diagnostics, navigation, completion, hover and code actions.
+
+2. **Luau expression/type engine**
+   - **Recommended:** embed Luau's own `Analysis` library (MIT) as a static
+     C++ library linked into `mint`, through a small C ABI wrapper owned by
+     Mint. This keeps `--!strict` parity with `mint check` and Studio and keeps
+     the 20k-line Roblox definitions working, without shipping or spawning
+     `luau-lsp`.
+   - Call the library in-process for: strict type diagnostics, expression type
+     at a position, locals/parameters/definitions, member completion, call
+     signatures, and body inlay hints.
+   - Keep the existing Mint-to-generated-Luau mapping (`SourceMap`) so every
+     result still lands on `.mint` text.
+   - **Alternative (no C++):** grow Mint's own Rust type resolver first for
+     hover/completion/inlay hints and keep Luau type errors optional. This is a
+     much larger re-implementation of Luau inference/narrowing/generics and
+     risks false positives against `mint check`. Use it only if a C++ build
+     dependency is not acceptable.
+
+3. **Virtual project model**
+   - Feed generated Luau modules to the engine from memory (`check.outputs`),
+     with require resolution driven by Mint's project graph and the internal
+     Rojo-compatible sourcemap. No `out/` bootstrap and no external `rojo`.
+   - Keep module resolution exact for `init.mint` and `className != file_stem`
+     (`D208`).
+
+4. **Partial and incremental analysis**
+   - Analyze one file's body even when another file has errors, using the last
+     good declarations for broken files and Mint's live front-end for open
+     buffers.
+   - Cache per-file results; cancel stale work; one worker pool per project
+     instead of two separate analyzer processes.
+
+5. **Features to add after the engine move**
+   - Rename and references, code actions and quick fixes, formatting, Roblox
+     API documentation on hover/completion, semantic tokens for Mint fields.
+
+### 2.3 Suggested milestones and rough size
+
+| Step | Work | Rough size |
+|---|---|---|
+| M1 (started here) | Internal Rojo-compatible sourcemap + option to use it by default in `mint lsp` | small (this branch) |
+| M2 | Use the internal sourcemap in `mint check`; option to use external Rojo for edge cases; update doctor/docs | small–medium |
+| M3 | Vendor Luau `Analysis` (MIT) + C ABI wrapper + build script; replace the type-checking process first (diagnostics, hover, definition, inlay hints) | large |
+| M4 | Move body completion and signature help into the same engine (removes the second process and the 1–3 speculative compiles); virtual generated files remove the `out/` requirement | medium–large |
+| M5 | Incremental Mint index and partial-file analysis; large-project latency | medium–large |
+| M6 | Rename/references, code actions, formatting, Roblox docs, semantic tokens | medium |
+
+Each milestone should have headless tests like the current `lsp_*` suites
+(including real `luau-lsp` parity where it still exists) and an honest list of
+what was not seen in an editor.
+
+### 2.4 License notes
+
+- `luau-lang/luau` is MIT. If its source is vendored, keep its LICENSE and
+  copyright notice in `vendor/luau/` and record it in `THIRD_PARTY_NOTICES.md`.
+- `JohnnyMorganz/luau-lsp` is MIT. If any of its mapping/protocol code is
+  adapted instead of the Analysis API, keep the MIT notice too.
+- Rojo is MPL-2.0 (file-level copyleft). Modified Rojo files must stay MPL-2.0
+  and their source must remain available. The current `rojo_sourcemap.rs` is an
+  independent MIT implementation of the same JSON shape; if we later copy
+  Rojo files for full parity, put them under `vendor/rojo/` with the MPL-2.0
+  license and file headers.
+
+## 3. Rojo integrated into Mint
+
+### 3.1 Done in this branch
+
+- `crates/mint-core/src/rojo_sourcemap.rs`: builds the same sourcemap JSON as
+  `rojo sourcemap` (nodes `name`/`className`/`filePaths`/`children`, `$path`
+  folders and files, `init` scripts, `.server`/`.client`/`.plugin` scripts,
+  `.json` module scripts, `.meta.json` path listing, `emitLegacyScripts`,
+  nested projects, service/`StarterPlayer` class inference, script-only
+  filter).
+- `mint lsp` option `rojo` now defaults to `"internal"`; `"rojo"` or a path runs
+  the external program as before. The sourcemap is still written atomically to
+  `<cache>/lsp/sourcemap.json`.
+- Tested: unit tests in `mint-core`, a parity test against the installed
+  `rojo 7.7.1` on the built examples (`cargo test -p mint-core --lib
+  rojo_sourcemap -- --ignored`), and an LSP session proving the internal path
+  never runs `rojo` and still starts the analyzer.
+
+### 3.2 Done since (sandbox round 2)
+
+- `mint check` now builds the sourcemap with Mint's internal builder by
+  default; `rojo = rojo` (or a path) in `mint.config` opts into the external
+  program. The missing-Rojo hint test now sets that key explicitly.
+- Edge cases outside Studio sync (`globIgnorePaths`, `syncRules`, model
+  overrides) are not required for the project's use (Studio sync only), so
+  they stay unimplemented and documented as limits.
+
+### 3.3 Next
+
+1. Update `mint doctor`/`mint setup`/docs so `rojo` is described as optional
+   for checking and only needed for `rojo build`/Studio sync (partly done in
+   docs; `doctor` still requires Rojo).
+
+### 3.4 `out/` and type checking (sandbox round 2)
+
+- Type checking still analyses the generated modules in the output folder.
+- The server now writes any generated `.luau` module that is missing from the
+  output folder after a check that compiles (never overwriting an existing
+  file). No prior `mint build` is needed; a new class works the same way.
+- If the folder cannot be written, type checking is paused with one message
+  naming the path and error, as before for other failures.
+- Tests updated: `type_checking_does_not_wait_for_a_build`,
+  `scene_j_added_file_needs_no_build`, `type_checking_and_completion_work_without_a_build`; the external-Rojo failure case remains.
+
+## 4. Extensions
+
+### 4.0 Done since (sandbox round 2)
+
+- **Zed**: `interface` members now stay at the left margin in `config.toml`
+  and `indents.scm` (matching `docs/LANGUAGE.md` and all interface files);
+  `zed_check.py` indents/manifest checks updated. `docs/ZED.md` prerequisites
+  and limits updated for no-build type checking and internal Rojo.
+  Outline recovery after unclosed blocks or strings still needs a grammar
+  change (which needs the tree-sitter CLI and a commit/rev bump).
+- **VSCodium / VS Code**: the extension now starts `mint lsp`
+  (`extension/src/core/lsp.ts`, no new npm dependency) and registers
+  diagnostics, hover, go-to-definition, completion and document symbols.
+  A new setting `mint.useLanguageServer` (default `true`) switches it; when on,
+  the saved-file check comes from the server instead of the CLI.
+  Node tests cover frame parsing and a full initialize/request/notification/
+  shutdown round trip (47 tests pass); the extension was compiled with `tsc`.
+  Not yet checked inside a running VSCodium window.
+
+### 4.1 Zed (first)
+
+Current extension already has grammar, highlighting, outline, brackets,
+indent, snippets, and starts `mint lsp` with pass-through settings.
+
+Next work, in order:
+
+1. Run the headless checks (`scripts/zed_check.py`) and the wasm build
+   (`cargo build --target wasm32-wasip2` in `zed/`) after each change. Do not
+   claim live Zed behavior without the owner's sitting.
+2. Fix known editing limits from `docs/ZED.md`: outline recovery after broken
+   lines, `interface` member indentation, and grammar acceptance gaps.
+3. Add missing query files that current Zed supports (verify names and
+   captures against Zed's source and extend `scripts/zed_check.py`), and keep
+   snippets in sync with new Mint syntax.
+4. Update the extension docs/settings for the new LSP options (`rojo: internal`
+   default, later engine options).
+5. When the in-process LSP lands, add the new client-side capabilities Zed
+   asks for (code actions, rename, references, semantic tokens) and test them
+   from the extension side.
+
+### 4.2 VS Code / VSCodium (after Zed)
+
+The legacy extension is a custom command/schema integration, not an LSP
+client. Plan:
+
+1. Add a normal `vscode-languageclient` connection to `mint lsp` for `mint`
+   files, reusing the same commands/settings.
+2. Move or keep the schema-driven completion and semantic field colours as
+   additions only where the language server does not already answer better.
+3. Test in VSCodium 1.143 on this machine; update `extension/README.md` and
+   package a new VSIX only when it is checked.
+
+## 5. Checks to run here
+
+- Rust: `cargo test -p mint-core --lib rojo_sourcemap`, targeted `lsp_*` tests,
+  `cargo clippy` for changed crates.
+- Zed: `python3 scripts/zed_check.py`, `cd zed && cargo build --release --target
+  wasm32-wasip2`.
+- Extension: `cd extension && npm test`.
+- Never run Studio checks (`scripts/check-studio.sh`, Studio probes) in this
+  branch.

@@ -116,6 +116,42 @@ fn a_finding_on_text_the_author_wrote_is_shown_at_that_text() {
 }
 
 #[test]
+fn the_internal_rojo_sourcemap_needs_no_rojo_program() {
+    let mut stage = stage_with(
+        "luau-internal-rojo",
+        "",
+        &[],
+        json!({"rojo": "internal"}),
+        HERO,
+    );
+    let log = fake_log(&stage.log);
+    assert!(
+        !log.iter().any(|entry| entry["argv"][0] == "sourcemap"),
+        "internal sourcemap must not run rojo: {log:#?}"
+    );
+    assert!(
+        log.iter().any(|entry| entry["argv"][0] == "lsp"),
+        "luau-lsp still starts with the internal sourcemap: {log:#?}"
+    );
+    let sourcemap = stage.project.0.join(".mint/lsp/sourcemap.json");
+    let text = std::fs::read_to_string(&sourcemap).expect("sourcemap.json written");
+    let json: Value = serde_json::from_str(&text).expect("valid sourcemap JSON");
+    assert_eq!(json["name"], "L");
+    let shared = &json["children"][0]["children"][0]["children"];
+    assert!(
+        shared
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|node| node["name"] == "Hero"
+                && node["className"] == "ModuleScript"
+                && node["filePaths"][0] == "out/shared/Hero.luau"),
+        "{json:#}"
+    );
+    assert_eq!(stage.client.shutdown(), 0);
+}
+
+#[test]
 fn positions_are_converted_when_luau_lsp_only_speaks_utf16() {
     let text = HERO.replace("hp - amount", "hp - amount; local TypeErrorHere = left");
     let mut stage = stage_with(
@@ -631,7 +667,7 @@ fn a_luau_lsp_that_keeps_crashing_is_left_off_with_one_warning() {
 }
 
 #[test]
-fn type_checking_waits_for_a_build_and_says_so_once() {
+fn type_checking_does_not_wait_for_a_build() {
     let fake = fake_luau_lsp();
     let project = TempProject::new(
         "luau-unbuilt",
@@ -648,45 +684,30 @@ fn type_checking_waits_for_a_build_and_says_so_once() {
     let text = HERO.replace("hp - amount", "hp - amount; local TypeErrorHere = left");
     client.open(&hero, &text);
     client.settle();
-    client.change(&hero, 2, &format!("{text}\n"));
-    client.settle();
-    // The file itself says that it is not type checked (Round 7.1, D150).
-    assert_eq!(
-        client.codes(&hero),
-        ["MINT0410", "type-checking-paused"],
-        "Mint's diagnostics do not wait"
-    );
-    let messages = shown_messages(&client);
-    assert_eq!(messages.len(), 1, "{messages:#?}");
-    assert!(
-        messages[0]
-            .1
-            .contains("type checking is waiting for a build")
-            && messages[0].1.contains("mint build"),
-        "{}",
-        messages[0].1
-    );
-    assert!(
-        fake_log(&log).is_empty(),
-        "nothing is started before the build"
-    );
-    assert!(
-        !project.0.join("out").exists(),
-        "the server did not build by itself"
-    );
-
-    // After a build, the next check starts luau-lsp.
-    build(&project.0);
-    client.change(&hero, 3, &text);
-    client.settle();
-    assert_eq!(from(&client.shown(&hero), "luau-lsp").len(), 1);
+    // No prior `mint build`: the server writes the generated modules into
+    // `out/` so luau-lsp can resolve them, and reports its findings.
+    let shown = client.shown(&hero);
+    assert_eq!(from(&shown, "luau-lsp").len(), 1, "{shown:#?}");
     assert!(
         !client
             .codes(&hero)
             .contains(&"type-checking-paused".to_owned()),
-        "the note goes when type checking runs"
+        "type checking pauses for no build"
     );
-    assert_eq!(shown_messages(&client).len(), 1);
+    assert!(
+        shown_messages(&client)
+            .iter()
+            .all(|(_, message)| !message.contains("waiting for a build")),
+        "{:#?}",
+        shown_messages(&client)
+    );
+    assert!(project.0.join("out").exists());
+    assert!(
+        fake_log(&log)
+            .iter()
+            .any(|entry| entry["argv"][0] == "lsp"),
+        "luau-lsp starts without a build"
+    );
     assert_eq!(client.shutdown(), 0);
 }
 

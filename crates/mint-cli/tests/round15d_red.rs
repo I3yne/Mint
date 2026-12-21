@@ -1315,7 +1315,7 @@ fn r15d_step5_missing_rojo_mentions_mint_setup_in_cli_and_lsp() {
     let fake = fake_luau_lsp();
     let project = TempProject::new(
         "r15d-step5-missing-rojo",
-        &format!("analyzer = {}\n", fake.display()),
+        &format!("analyzer = {}\nrojo = rojo\n", fake.display()),
         &[("Hero.mint", "className Hero\nvar hp: number = 100\n")],
     );
     build(&project.0);

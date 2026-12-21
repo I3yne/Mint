@@ -32,6 +32,7 @@ pub mod remote_backend;
 pub mod render;
 pub mod replication;
 pub mod rojo;
+pub mod rojo_sourcemap;
 pub mod sides;
 pub mod sourcemap;
 pub mod storage;

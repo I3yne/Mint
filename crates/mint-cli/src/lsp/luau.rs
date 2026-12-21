@@ -83,6 +83,10 @@ pub struct Sync {
     pub files: Vec<SyncFile>,
 }
 
+/// The value of the `rojo` option that uses Mint's own Rojo-compatible
+/// sourcemap builder instead of running a `rojo` program.
+pub const INTERNAL_ROJO: &str = "internal";
+
 /// The compiler thread's side: it reads `out/` and runs `rojo sourcemap`,
 /// both of which may block.
 #[derive(Default)]
@@ -103,15 +107,30 @@ impl Preparer {
         }
         let config = check.config.as_ref()?;
         let mut files = Vec::new();
-        let mut missing: Vec<&Path> = Vec::new();
+        let mut write_error: Option<(PathBuf, std::io::Error)> = None;
         for (path, bytes) in &check.outputs {
             if !is_module(path) {
                 continue;
             }
-            let disk = std::fs::read(path).ok();
-            if disk.is_none() {
-                missing.push(path);
-            }
+            let disk = match std::fs::read(path) {
+                Ok(disk) => Some(disk),
+                Err(_) => {
+                    // Write the generated module so luau-lsp can find it on
+                    // disk through the sourcemap. Type checking then does
+                    // not need a prior `mint build`.
+                    let written = path
+                        .parent()
+                        .map_or(Ok(()), std::fs::create_dir_all)
+                        .and_then(|()| std::fs::write(path, bytes));
+                    match written {
+                        Ok(()) => Some(bytes.clone()),
+                        Err(error) => {
+                            write_error.get_or_insert((path.clone(), error));
+                            None
+                        }
+                    }
+                }
+            };
             files.push(SyncFile {
                 path: path.clone(),
                 disk: disk.as_deref().map_or(0, hash_of),
@@ -176,11 +195,10 @@ impl Preparer {
             sourcemap_changed: false,
             files,
         };
-        if let Some(first) = missing.first() {
+        if let Some((path, error)) = write_error {
             sync.blocked = Some(format!(
-                "Mint: type checking is waiting for a build. {} generated file(s) are not in the output folder yet (for example {}), and luau-lsp finds modules through the Rojo project, which lists files on disk. Run `mint build`, or set `buildOnSave` in the server options. Mint's own diagnostics are not affected.",
-                missing.len(),
-                mint_core::paths::display_path(first.strip_prefix(root).unwrap_or(first)),
+                "Mint: type checking is off: cannot write {}: {error}",
+                mint_core::paths::display_path(path.strip_prefix(root).unwrap_or(&path))
             ));
             return Some(sync);
         }
@@ -226,41 +244,67 @@ impl Preparer {
                 std::process::id(),
                 NEXT_SOURCEMAP_TMP.fetch_add(1, Ordering::Relaxed)
             ));
-            let ran = Command::new(rojo)
-                .arg("sourcemap")
-                .arg(&project)
-                .arg("--output")
-                .arg(&temp_sourcemap)
-                .current_dir(root)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped())
-                .output();
-            match ran {
-                Ok(output) if output.status.success() => {
-                    if let Err(error) = std::fs::rename(&temp_sourcemap, &sourcemap) {
+            if rojo == INTERNAL_ROJO {
+                match mint_core::rojo_sourcemap::generate_json(&project) {
+                    Ok(json) => match std::fs::write(&temp_sourcemap, json)
+                        .and_then(|()| std::fs::rename(&temp_sourcemap, &sourcemap))
+                    {
+                        Ok(()) => {
+                            self.sourcemap_key = Some(key);
+                            sync.sourcemap_changed = true;
+                        }
+                        Err(error) => {
+                            let _ = std::fs::remove_file(&temp_sourcemap);
+                            sync.blocked = Some(format!(
+                                "Mint: type checking is off: cannot write {}: {error}",
+                                mint_core::paths::display_path(&sourcemap)
+                            ));
+                        }
+                    },
+                    Err(error) => {
                         let _ = std::fs::remove_file(&temp_sourcemap);
                         sync.blocked = Some(format!(
-                            "Mint: type checking is off: cannot write {}: {error}",
-                            mint_core::paths::display_path(&sourcemap)
+                            "Mint: type checking is off: cannot build the Rojo sourcemap inside Mint: {error}"
                         ));
-                    } else {
-                        self.sourcemap_key = Some(key);
-                        sync.sourcemap_changed = true;
                     }
                 }
-                Ok(output) => {
-                    let _ = std::fs::remove_file(&temp_sourcemap);
-                    sync.blocked = Some(format!(
-                        "Mint: type checking is off: `rojo sourcemap` failed: {}",
-                        String::from_utf8_lossy(&output.stderr).trim()
-                    ));
-                }
-                Err(error) => {
-                    let _ = std::fs::remove_file(&temp_sourcemap);
-                    sync.blocked = Some(format!(
-                        "Mint: type checking is off: cannot run `{rojo} sourcemap` ({error}). luau-lsp needs the Rojo sourcemap to find modules; install Rojo (run `mint setup` for instructions) or set `rojo` in the server options. Mint's own diagnostics are not affected."
-                    ));
+            } else {
+                let ran = Command::new(rojo)
+                    .arg("sourcemap")
+                    .arg(&project)
+                    .arg("--output")
+                    .arg(&temp_sourcemap)
+                    .current_dir(root)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::piped())
+                    .output();
+                match ran {
+                    Ok(output) if output.status.success() => {
+                        if let Err(error) = std::fs::rename(&temp_sourcemap, &sourcemap) {
+                            let _ = std::fs::remove_file(&temp_sourcemap);
+                            sync.blocked = Some(format!(
+                                "Mint: type checking is off: cannot write {}: {error}",
+                                mint_core::paths::display_path(&sourcemap)
+                            ));
+                        } else {
+                            self.sourcemap_key = Some(key);
+                            sync.sourcemap_changed = true;
+                        }
+                    }
+                    Ok(output) => {
+                        let _ = std::fs::remove_file(&temp_sourcemap);
+                        sync.blocked = Some(format!(
+                            "Mint: type checking is off: `rojo sourcemap` failed: {}",
+                            String::from_utf8_lossy(&output.stderr).trim()
+                        ));
+                    }
+                    Err(error) => {
+                        let _ = std::fs::remove_file(&temp_sourcemap);
+                        sync.blocked = Some(format!(
+                            "Mint: type checking is off: cannot run `{rojo} sourcemap` ({error}). luau-lsp needs the Rojo sourcemap to find modules; install Rojo (run `mint setup` for instructions) or set `rojo` in the server options. Mint's own diagnostics are not affected."
+                        ));
+                    }
                 }
             }
         }

@@ -9,13 +9,13 @@ It works at compile time only. It does not run your game and does not need Roblo
 | Feature | Who answers | Notes |
 |---|---|---|
 | Mint diagnostics (syntax, names, sides, replication, lints) | Mint | For unsaved text, as you type. |
-| Type errors and Luau lints | luau-lsp, through Mint | Needs luau-lsp and Rojo. Multi-line internal `__mint_*` type aliases are rewritten back to your declared Luau type. See "Type checking". |
+| Type errors and Luau lints | luau-lsp, through Mint | Needs luau-lsp; Mint builds the sourcemap itself by default and writes any missing generated module into the output folder. Multi-line internal `__mint_*` type aliases are rewritten back to your declared Luau type. See "Type checking". |
 | Hover | Mint + luau-lsp | Inside function bodies and parameter names (luau-lsp), plus Mint annotations (`@server`, `@replicated`, ...), `service` names, and `on` engine events (Mint). |
 | Go to definition: class names, `Class.member`, `self.member`, members of the class and its parents, `delegates` methods, `super.Method`, `override func`, `on` signal/field targets, and same-file `type`/`const`/`local` | Mint | Across files and within the open buffer. Works without luau-lsp and while a file has errors. |
 | Go to definition: locals and parameters | luau-lsp, through Mint | Inside function bodies. |
 | Document symbols (outline) | Mint | Classes, `struct`/`enum`/`interface` declarations, fields (`var`), `const`/`local`/`type`/`export type`, `func`, `signal`, `on` handlers, and `requires` clauses. Works while a file has errors. |
 | Completion: annotations and their key/value arguments, declaration and top-level `const`/`type`/`export` keywords, names after `extends`, `use`, `implements`, `has`, `delegates`, `requires`, `on` (including `before`/`after`/`phase`), `override func`, `service`, `package`, `match`/`case`, `is`, `replicate(...)`, and types (`var a: `, parameter/return types, `struct` fields, `interface` methods, `type Name = `, `local b: `, compound `{ x: }` and `(a: ) -> `) | Mint | From the position, on unsaved text, while the project has errors. See "Completion". |
-| Completion in function bodies and declaration initializers (`var`, `const`, top-level `local`, `has`, `func` parameter defaults, `struct` field defaults): members after `.` and `:`, locals, parameters, globals, `Instance.new("|")` | luau-lsp, through Mint, with Mint's own names | Needs luau-lsp, Rojo and text that compiles apart from the line being typed (Mint's own names and visible receiver members remain available even without luau-lsp). See "Inside function bodies and declaration initializers". |
+| Completion in function bodies and declaration initializers (`var`, `const`, top-level `local`, `has`, `func` parameter defaults, `struct` field defaults): members after `.` and `:`, locals, parameters, globals, `Instance.new("|")` | luau-lsp, through Mint, with Mint's own names | Needs luau-lsp and text that compiles apart from the line being typed (Mint's own names and visible receiver members remain available even without luau-lsp). See "Inside function bodies and declaration initializers". |
 | Signature help (the parameters of the call being written) | luau-lsp, through Mint | Inside function bodies and declaration initializers (`var`, `const`, `local`, `has`, `func` defaults, `struct` defaults). See "Signature help". |
 | Inlay hints: types on `var`, `has`, `on` parameters, void `func` `: ()`, and `local` / `const` / `for` bindings; parameter names at call arguments | Mint + luau-lsp | On Mint declarations and inside function bodies and top-level statements. See "Inlay hints". |
 | Rename, references, formatting, code actions | nobody | Not implemented. |
@@ -61,7 +61,7 @@ Written out as JSON, in the shape most clients use:
     "buildOnSave": false,
     "luauLsp": true,
     "luauDiagnostics": "on-save",
-    "rojo": "rojo"
+    "rojo": "internal"
   }
 }
 ```
@@ -74,12 +74,12 @@ The names `command`, `filetypes` and `rootPatterns` differ from client to client
 |---|---|---|
 | `debounceMs` | `150` | How long the server waits after the last keystroke before it checks. `0` checks at once. Values above 10000 are read as 10000. |
 | `onChange` | not set | Which lints are shown for unsaved text. When not set, a lint appears at its stage, which `mint lints` prints in brackets: a `compile` or `post-compile` lint (today that is every lint) appears when the file is opened or saved and is withdrawn from a file while it has unsaved edits. `"all"` shows every lint as you type. Errors are always shown as you type. |
-| `buildOnSave` | `false` | Run the equivalent of `mint build` when a `.mint` file is saved. Off by default: the server then never writes into your project, except for one cache file (see "What it writes"). |
+| `buildOnSave` | `false` | Run the equivalent of `mint build` when a `.mint` file is saved. Off by default: the server then writes only its cache files and any generated module that is missing from the output folder (see "What it writes"). |
 | `luauLsp` | `true` | Start luau-lsp for type checking, hover, definitions of locals, inlay hints, and completion and signature help in expressions and declaration initializers. `false` turns all of them off. |
 | `luauDiagnostics` | `"on-save"` | When diagnostics from `luau-lsp` (`source: "luau-lsp"`) are shown in the editor. `"on-save"` withholds `luau-lsp` diagnostics on a file while it has unsaved edits and shows them as soon as the file is saved (or reverted to its saved text); Mint's own errors (`source: "mint"`) always update as you type. `"live"` shows `luau-lsp` diagnostics on unsaved edits too. `"build-only"` suppresses `luau-lsp` diagnostics in `mint lsp` so they appear only in `mint check` and `mint build` (hover, go-to-definition, completion, and inlay hints stay active when `luauLsp` is `true`). Any other value logs a warning once and falls back to `"on-save"`. |
 | `bodyCompletion` | `true` | Ask luau-lsp for completion and signature help in function bodies and declaration initializers (`var`, `const`, `local`, `has`, `func` parameter defaults, `struct` field defaults). That starts a second luau-lsp process per project at the first such request. `false`: no second process; completion offers Mint's own names only, and signature help is not announced. |
 | `inlayHints` | `true` | Answer `textDocument/inlayHint` with Mint's declaration hints (`var` and `has` field types, `<Class>.new(...)` constructor parameter names, untyped `on` parameter types, void `func` `: ()`, and top-level table `local`/`const` types) and luau-lsp's body hints. Accepts `true`, `false`, or an object (`enabled`, `variableTypes`, `fieldTypes`, `parameterNames`, `parameterTypes`, `functionReturnTypes`, `typeHintMaxLength`), and can also be updated live via `workspace/didChangeConfiguration`. `false` (or `{"enabled": false}` at start-up): the capability is not announced and luau-lsp is not told to make hints. Your editor has its own switch as well, and in Zed that one is off by default. See "Inlay hints". |
-| `rojo` | `"rojo"` | The Rojo program, used for `rojo sourcemap`. |
+| `rojo` | `"internal"` | How the Rojo sourcemap is built: `"internal"` builds it inside Mint from the project file and the generated files on disk, with no `rojo` program needed. Any other value is the Rojo program to run for `rojo sourcemap` (for example `"rojo"` or a path). `mint check` reads the same choice from the `rojo` key in `mint.config` (default `internal`). |
 | `trace` | not set | Write a trace to this file (a path), or to the server's stderr (`"stderr"`). See [Trace](#trace). |
 
 ## Type checking (luau-lsp)
@@ -88,7 +88,7 @@ Type checking needs three things:
 
 1. **luau-lsp.** The server runs the program named by `analyzer` in `mint.config`, or `luau-lsp` from `PATH` if there is none. It is started as `luau-lsp lsp`.
 2. **Roblox type definitions.** `definitions` in `mint.config` names the definitions file. It is passed as `--definitions=@roblox=<file>`.
-3. **Rojo, and a built project.** luau-lsp finds the module behind each `require` through a Rojo sourcemap, and Rojo builds that from files on disk. So the generated files must exist in the output folder: run `mint build` once, and again after adding a class (or set `buildOnSave`).
+3. **Generated modules in the output folder.** luau-lsp finds the module behind each `require` through a Rojo sourcemap. By default (`"rojo": "internal"`) Mint builds that sourcemap itself from the project file and the generated files on disk, so no `rojo` program is needed; setting `rojo` to a program name or path runs that program instead. After a check that compiles, Mint writes any generated module that is not in the output folder yet (and never touches one that is there), so no prior `mint build` is needed; a new class works the same way.
 
 ```
 # mint.config
@@ -101,7 +101,7 @@ Each `analyzerFlags` entry `NAME=VALUE` is passed to luau-lsp as `--flag:NAME=VA
 
 `typeStrict = true` makes luau-lsp check every file that has no mode comment of its own in strict mode, the same as for `mint check`. The server writes `{"languageMode": "strict"}` to `<cache>/lsp/strict.luaurc` and starts luau-lsp with `--base-luaurc <that file>`. Without the key there is no file and no argument. A file whose first line is `--!strict` or `--!nonstrict` keeps its own mode. What strict mode finds and what it cannot find is in [LANGUAGE.md](LANGUAGE.md), "Nil safety".
 
-After each check that compiles, the server gives luau-lsp the newly generated Luau in memory without writing the output folder. By default (`"luauDiagnostics": "on-save"`), `luau-lsp` diagnostics are withheld on a buffer while it has unsaved edits and published on save, while Mint's own fast checks — including syntax, declarations, side rules, unknown identifiers, closed-world member checks (`Enum.<Variant>`, `Struct.<Member>`, `System.<Member>`, `Class.<Member>`, `self.<member>`/`self:<Method>()`), and direct `game:GetService("<Literal>")` validation (`MINT0320`) — run live as you type without needing `mint build` or `luau-lsp`. Set `"luauDiagnostics": "live"` to show `luau-lsp` diagnostics on unsaved edits too, or `"build-only"` to leave them to `mint check` and `mint build`.
+After each check that compiles, the server gives luau-lsp the newly generated Luau in memory; only modules missing from the output folder are written there so luau-lsp can resolve them. By default (`"luauDiagnostics": "on-save"`), `luau-lsp` diagnostics are withheld on a buffer while it has unsaved edits and published on save, while Mint's own fast checks — including syntax, declarations, side rules, unknown identifiers, closed-world member checks (`Enum.<Variant>`, `Struct.<Member>`, `System.<Member>`, `Class.<Member>`, `self.<member>`/`self:<Method>()`), and direct `game:GetService("<Literal>")` validation (`MINT0320`) — run live as you type without needing `mint build` or `luau-lsp`. Set `"luauDiagnostics": "live"` to show `luau-lsp` diagnostics on unsaved edits too, or `"build-only"` to leave them to `mint check` and `mint build`.
 
 ### What you see
 
@@ -129,7 +129,7 @@ Mint generates nothing while it reports an error anywhere in the project, so lua
 | Its text is the text of the last check that compiled | Its type errors, as luau-lsp reported them for that check. This also holds for a file opened only after the project broke. |
 | Its text has changed since then, or the project has not compiled once in this session | No type errors, and one information diagnostic on the first non-empty line (line 1 when non-empty; `source` `mint`, code `type-checking-paused`): "Luau type checking is paused: Mint reports N errors in this project (the first is at FILE:LINE: [CODE] MESSAGE) ...", with `relatedInformation` links to the blocking errors when the editor supports them. |
 
-So a type error never goes missing without a word: a file shows either its type errors or the note. The note goes away at the first check that compiles. The same note, with the reason, is shown on a file that waits for `mint build` or for a Rojo sourcemap (see the next table).
+So a type error never goes missing without a word: a file shows either its type errors or the note. The note goes away at the first check that compiles. The same note, with the reason, is shown on a file when the output folder cannot be written or a Rojo sourcemap cannot be built (see the next table).
 
 A session "has not compiled once" when the server was started, or restarted, while the project was already broken. An editor that is quit and started again starts a new server, so this is what you see after reopening the editor on a broken project.
 
@@ -144,8 +144,8 @@ Each of these is reported once per session with a `window/showMessage`, and Mint
 | Situation | What happens |
 |---|---|
 | luau-lsp cannot be started | One informational message. No type checking, no hover, no definitions of locals. Not retried until the server is restarted. |
-| The output folder lacks a generated file | One informational message: type checking waits for a build. It starts by itself at the first check after the files exist. Until then, files luau-lsp already has keep their type errors; every other open file shows the `type-checking-paused` note with this reason. |
-| Rojo cannot be run, or `rojo sourcemap` fails | One informational message with Rojo's error, and the `type-checking-paused` note as above. Retried at the next check. |
+| A generated module cannot be written into the output folder | One informational message with the path and error, and the `type-checking-paused` note as above. Retried at the next check. |
+| The sourcemap cannot be built (Mint's internal builder reports an error, or the configured Rojo cannot be run or `rojo sourcemap` fails) | One informational message with the error, and the `type-checking-paused` note as above. Retried at the next check. |
 | luau-lsp exits unexpectedly | Restarted after 0.2 s, then 0.4 s; logged, not shown. The third exit within a minute stops the restarts, with one warning. |
 | luau-lsp does not answer a hover or definition request within 10 s | The request is answered with nothing. |
 
@@ -209,7 +209,7 @@ What is kept of luau-lsp's answer:
 luau-lsp's items are missing, and Mint's own are still offered, when:
 
 - **No copy compiles.** Up to three repairs of the line are tried. If the file has another error, or another file of the project does, nothing is generated and luau-lsp has nothing to read. The Mint diagnostic says where.
-- **luau-lsp or Rojo is missing, `out/` has never been built, or `luauLsp` or `bodyCompletion` is `false`.** The message for the missing program is the one from "When something is missing"; it is not repeated.
+- **luau-lsp is missing, the sourcemap cannot be built, the output folder cannot be written, or `luauLsp` or `bodyCompletion` is `false`.** The message for the missing program is the one from "When something is missing"; it is not repeated.
 - **luau-lsp does not answer within 5 seconds, or exits.** After three exits within a minute it is not started again for the project until the server restarts; one log line says so.
 - **A newer request arrives.** The older one is answered with Mint's items at once.
 
@@ -327,7 +327,7 @@ Lists of files show the first twelve names and then how many more there are. The
 
 ## What it writes
 
-With `buildOnSave` off, the server writes one file: `<cache>/lsp/sourcemap.json` (by default `.mint/lsp/sourcemap.json`), the Rojo sourcemap for luau-lsp, and only when type checking is on. It never writes `.mint` sources or the output folder.
+With `buildOnSave` off, the server writes `<cache>/lsp/sourcemap.json` (by default `.mint/lsp/sourcemap.json`), the Rojo sourcemap for luau-lsp, and any generated `.luau` module that is missing from the output folder (it never overwrites a file that is there). It never writes `.mint` sources, and with `typeStrict = true` it also writes `<cache>/lsp/strict.luaurc`.
 
 With the [trace](#trace) switched on it also appends to the trace file you named.
 

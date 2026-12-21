@@ -15,9 +15,6 @@
 (struct_declaration
   "end" @end) @indent
 
-(interface_declaration
-  "end" @end) @indent
-
 (if_statement
   "end" @end) @indent
 

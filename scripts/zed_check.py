@@ -816,15 +816,11 @@ INDENT_TOLERANCE = 0
 # Words that close or continue a block; config.toml's decrease_indent_pattern
 # outdents a line that starts with one of them. Checked against that pattern.
 OUTDENT_WORDS = {b"end", b"else", b"elseif", b"until", b"case"}
-# Three files write interface members at the left margin. docs/LANGUAGE.md
-# indents the members of enum and struct; the query follows that.
-INDENT_EXCEPTIONS = {
-    ("crates/mint-core/tests/fixtures/t4-errors/Contract.mint", "interface_declaration"),
-    ("examples/arena/src/Damageable.mint", "interface_declaration"),
-    ("examples/arena/src/ProbeContract.mint", "interface_declaration"),
-}
+# docs/LANGUAGE.md indents the members of enum and struct; interface members
+# sit at the left margin, so no file is an exception.
+INDENT_EXCEPTIONS: set[tuple[str, str]] = set()
 INDENT_KINDS = ["method_declaration", "handler_declaration", "if_statement", "for_statement",
-                "enum_declaration", "struct_declaration", "interface_declaration", "case_clause",
+                "enum_declaration", "struct_declaration", "case_clause",
                 "table_constructor", "function_definition"]
 
 
@@ -850,11 +846,11 @@ BRACKET_KEYS = {"start", "end", "close", "newline", "not_in", "surround"}
 REPOSITORY_URL = "https://github.com/I3yne/Mint"
 # Lines after which the next line is indented, and lines after which it is not.
 INDENT_AFTER = ["func Open()", "private func Reset()", "static func Count(): number", "override func Tick(dt: number)",
-                "on Heartbeat(dt: number) after Physics", "enum DoorState", "struct DamageRecord", "interface Damageable",
+                "on Heartbeat(dt: number) after Physics", "enum DoorState", "struct DamageRecord",
                 "    if hp <= 0 then", "    elseif a then", "    else", "    for i = 1, 10 do", "    while a do", "    repeat",
                 "    do", "    case DoorState.Open", "    local function helper(x)", "    local f = function(x)",
                 "    Run(function()", "    function t.a:b()"]
-NO_INDENT_AFTER = ["className Door", "var hp: number = 100", "signal Died()", "    hp -= 1", "    local done = true",
+NO_INDENT_AFTER = ["interface Damageable", "className Door", "var hp: number = 100", "signal Died()", "    hp -= 1", "    local done = true",
                    "    match state", "    end", "    return format(x)", "    once(1)", "    local format = 1", "    doThing()"]
 LANGUAGE_SERVER_ID = "mint-lsp"
 

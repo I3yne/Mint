@@ -362,12 +362,11 @@ fn scene_i_the_file_itself_changed_while_broken() {
     assert_eq!(scene.client.shutdown(), 0);
 }
 
-/// The project compiles, but a file was added that `mint build` has not
-/// written to `out/` yet. luau-lsp finds modules on disk, so the new state
-/// cannot be given to it. Files it already knows keep their type errors
-/// (also one opened only now); the new file says type checking is paused.
+/// A file is added that no `mint build` has written to `out/` yet. The
+/// server writes the missing generated module itself, so type checking does
+/// not pause and the file is never asked to wait for a build.
 #[test]
-fn scene_j_waiting_for_a_build() {
+fn scene_j_added_file_needs_no_build() {
     let mut scene = Scene::new("paused-j", false);
     let (typed, other, added) = (
         scene.typed.clone(),
@@ -381,27 +380,14 @@ fn scene_j_waiting_for_a_build() {
     assert_eq!(seen(&scene), SHOWN);
     assert!(scene.paused(&other).is_empty());
     scene.open(&added);
-    let notes = scene.paused(&added);
-    assert_eq!(notes.len(), 1, "{:#?}", scene.client.shown(&added));
-    let message = notes[0]["message"].as_str().unwrap();
-    assert!(
-        message.starts_with("type checking is waiting for a build."),
-        "{message}"
-    );
-    assert!(
-        message.ends_with("Type errors are not shown for this file until then."),
-        "{message}"
-    );
-    assert!(message.contains("mint build"), "{message}");
-    assert_eq!(notes[0]["severity"], 3);
-
-    // After `mint build` the note goes.
-    build(&scene.project.0);
-    scene.watched(&added, 2);
     assert!(
         scene.paused(&added).is_empty(),
         "{:#?}",
         scene.client.shown(&added)
+    );
+    assert!(
+        scene.project.0.join("out/shared/Broken.luau").is_file(),
+        "the missing generated module was written for luau-lsp"
     );
     assert_eq!(seen(&scene), SHOWN);
     assert_eq!(scene.client.shutdown(), 0);
