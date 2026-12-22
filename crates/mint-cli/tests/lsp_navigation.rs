@@ -848,3 +848,69 @@ fn a_request_luau_lsp_never_answers_is_cancelled_or_times_out() {
     assert!(started.elapsed() < std::time::Duration::from_secs(30));
     assert_eq!(stage.client.shutdown(), 0);
 }
+
+#[test]
+fn references_and_rename_cover_class_declarations_and_uses() {
+    let mut stage = stage("nav-refs");
+    // On a use in Hero.mint: the declaration in Base.mint plus both uses.
+    let refs = ask(
+        &mut stage.client,
+        "textDocument/references",
+        &stage.hero,
+        position(HERO, "extends Base", "Base", 0),
+    );
+    let entries = refs.as_array().expect(&format!("{refs}"));
+    assert_eq!(entries.len(), 3, "{refs}");
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry["uri"].as_str().unwrap().ends_with("Base.mint"))
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| entry["uri"].as_str().unwrap().ends_with("Hero.mint"))
+            .count(),
+        2
+    );
+
+    // On a use in Hero.mint: the same three places, as a rename edit.
+    let rename = stage.client.result(
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri(&stage.hero)},
+            "position": position(HERO, "extends Base", "Base", 0),
+            "newName": "Root",
+        }),
+    );
+    let changes = rename["changes"].as_object().expect(&format!("{rename}"));
+    assert_eq!(changes.len(), 2, "{rename}");
+    let hero = changes
+        .iter()
+        .find(|(key, _)| key.ends_with("Hero.mint"))
+        .unwrap()
+        .1
+        .as_array()
+        .unwrap();
+    assert_eq!(hero.len(), 2, "{rename}");
+    assert!(hero.iter().all(|edit| edit["newText"] == "Root"));
+
+    // A member name is not renamed by this type-only implementation.
+    let member = ask(
+        &mut stage.client,
+        "textDocument/references",
+        &stage.base,
+        position(BASE, "var level: number", "level", 0),
+    );
+    assert!(member.is_null(), "{member}");
+
+    // Strings and comments are not occurrences.
+    let prepared = ask(
+        &mut stage.client,
+        "textDocument/prepareRename",
+        &stage.hero,
+        position(HERO, "extends Base", "Base", 0),
+    );
+    assert_eq!(prepared["placeholder"], "Base", "{prepared}");
+    assert_eq!(stage.client.shutdown(), 0);
+}

@@ -787,6 +787,14 @@ impl Server {
             (Lifecycle::Running, "textDocument/completion") => self.completion(id, params),
             (Lifecycle::Running, "textDocument/signatureHelp") => self.signature_help(id, params),
             (Lifecycle::Running, "textDocument/inlayHint") => self.inlay_hints(id, params),
+            (Lifecycle::Running, "textDocument/references") => {
+                Some(rpc::response(id, self.references(params)))
+            }
+            (Lifecycle::Running, "textDocument/prepareRename") => Some(rpc::response(
+                id,
+                self.prepare_rename(params).unwrap_or(Value::Null),
+            )),
+            (Lifecycle::Running, "textDocument/rename") => Some(self.rename(id, params)),
             (Lifecycle::Running, "mint/debug/panic") if self.test_hooks => {
                 test_panic("mint/debug/panic")
             }
@@ -895,6 +903,8 @@ impl Server {
             },
             "hoverProvider": true,
             "definitionProvider": true,
+            "referencesProvider": true,
+            "renameProvider": {"prepareProvider": true},
             "documentSymbolProvider": true,
             // `@` starts an annotation; `.` and `:` start a member
             // in a function body, which luau-lsp is asked about.

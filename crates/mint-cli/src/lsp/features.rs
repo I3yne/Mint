@@ -403,6 +403,95 @@ fn member_line(schema: &ClassSchema, name: &str) -> Option<usize> {
         })
 }
 
+/// Which characters of a line are code (not comment or string content).
+fn code_mask(line: &str) -> Vec<bool> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut mask = vec![true; chars.len()];
+    let mut i = 0;
+    let mut quote: Option<char> = None;
+    while i < chars.len() {
+        let c = chars[i];
+        if let Some(q) = quote {
+            mask[i] = false;
+            if c == '\\' && i + 1 < chars.len() {
+                mask[i + 1] = false;
+                i += 2;
+                continue;
+            }
+            if c == q {
+                quote = None;
+            }
+            i += 1;
+        } else if c == '-' && chars.get(i + 1) == Some(&'-') {
+            for item in &mut mask[i..] {
+                *item = false;
+            }
+            break;
+        } else if matches!(c, '"' | '\'' | '`') {
+            quote = Some(c);
+            mask[i] = false;
+            i += 1;
+        } else {
+            i += 1;
+        }
+    }
+    mask
+}
+
+fn keyword(name: &str) -> bool {
+    matches!(
+        name,
+        "and"
+            | "break"
+            | "className"
+            | "const"
+            | "continue"
+            | "do"
+            | "else"
+            | "elseif"
+            | "end"
+            | "export"
+            | "extends"
+            | "false"
+            | "for"
+            | "from"
+            | "func"
+            | "function"
+            | "has"
+            | "if"
+            | "implements"
+            | "in"
+            | "interface"
+            | "is"
+            | "local"
+            | "nil"
+            | "not"
+            | "on"
+            | "or"
+            | "override"
+            | "package"
+            | "private"
+            | "reactive"
+            | "repeat"
+            | "requires"
+            | "return"
+            | "self"
+            | "service"
+            | "signal"
+            | "static"
+            | "struct"
+            | "super"
+            | "then"
+            | "true"
+            | "type"
+            | "typeof"
+            | "until"
+            | "use"
+            | "var"
+            | "while"
+    )
+}
+
 /// The line of the type/class declaration in a source (`className`, `name`,
 /// `struct`, `enum`, `interface`), else line 1.
 fn class_line(text: &str) -> usize {
@@ -1016,6 +1105,146 @@ impl Server {
             Ok(()) => None,
             Err(fallback) => Some(rpc::response(id, fallback.unwrap_or(Value::Null))),
         }
+    }
+
+    /// A class/struct/enum/interface declaration at the cursor and the
+    /// project's files: only names that resolve to a type declaration are
+    /// renamed or listed by references. Members need type-aware resolution
+    /// and are deliberately left unsupported.
+    fn class_target(&self, at: &At) -> Option<(String, Value, String, Vec<Entry>)> {
+        let starts = text::line_starts(&at.text);
+        let content = text::line_text(&at.text, &starts, at.line - 1);
+        let (word, _, qualifier) = word_and_qualifier(content, at.column)?;
+        if qualifier.is_some() {
+            return None;
+        }
+        let (certain, _) = self.mint_definition(at);
+        let location = certain?;
+        let uri = location["uri"].as_str()?.to_owned();
+        let line = usize::try_from(location["range"]["start"]["line"].as_u64()?).ok()? + 1;
+        let check = self
+            .projects
+            .get(&at.root)
+            .and_then(|project| project.last.as_deref().or(project.compiled.as_deref()));
+        let index = self.index(check, at);
+        let entry = index
+            .iter()
+            .find(|entry| self.uri_of(&entry.path) == uri && class_line(&entry.text) == line)?;
+        let declared = match entry.schema.file_kind.as_deref() {
+            Some("enum" | "struct" | "interface") => entry.schema.name.as_str(),
+            _ => entry.schema.class_name.as_deref()?,
+        };
+        if declared != word || class_name(&entry.schema) != word {
+            return None;
+        }
+        let declaration = self.find_name(&entry.text, line, &word)?;
+        Some((word, declaration, uri, index))
+    }
+
+    fn occurrences(&self, index: &[Entry], name: &str) -> Vec<(String, Value)> {
+        let wanted: Vec<char> = name.chars().collect();
+        let mut out = Vec::new();
+        for entry in index {
+            let uri = self.uri_of(&entry.path);
+            for (line_index, line) in entry.text.lines().enumerate() {
+                let chars: Vec<char> = line.chars().collect();
+                let mask = code_mask(line);
+                let mut at = 0;
+                while at + wanted.len() <= chars.len() {
+                    if mask[at]
+                        && chars[at..].starts_with(&wanted)
+                        && (at == 0 || !is_word(chars[at - 1]))
+                        && !chars.get(at + wanted.len()).copied().is_some_and(is_word)
+                    {
+                        let range = json!({
+                            "start": text::position(line_index, text::character(line, at + 1, self.encoding)),
+                            "end": text::position(line_index, text::character(line, at + wanted.len() + 1, self.encoding)),
+                        });
+                        out.push((uri.clone(), range));
+                        at += wanted.len();
+                    } else {
+                        at += 1;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub(super) fn references(&self, params: &Value) -> Value {
+        let Some(at) = self.at(params) else {
+            return Value::Null;
+        };
+        let Some((name, declaration, uri, index)) = self.class_target(&at) else {
+            return Value::Null;
+        };
+        let include_declaration = params["context"]["includeDeclaration"]
+            .as_bool()
+            .unwrap_or(true);
+        let locations: Vec<Value> = self
+            .occurrences(&index, &name)
+            .into_iter()
+            .filter(|(entry_uri, range)| {
+                include_declaration || !(entry_uri == &uri && range == &declaration)
+            })
+            .map(|(uri, range)| json!({"uri": uri, "range": range}))
+            .collect();
+        json!(locations)
+    }
+
+    pub(super) fn prepare_rename(&self, params: &Value) -> Option<Value> {
+        let at = self.at(params)?;
+        let (name, _, _, _) = self.class_target(&at)?;
+        let starts = text::line_starts(&at.text);
+        let content = text::line_text(&at.text, &starts, at.line - 1);
+        let (_, start, _) = word_and_qualifier(content, at.column)?;
+        let range = json!({
+            "start": text::position(at.line - 1, text::character(content, start + 1, self.encoding)),
+            "end": text::position(at.line - 1, text::character(content, start + name.chars().count() + 1, self.encoding)),
+        });
+        Some(json!({"range": range, "placeholder": name}))
+    }
+
+    pub(super) fn rename(&self, id: &Value, params: &Value) -> Value {
+        let Some(at) = self.at(params) else {
+            return rpc::response(id, Value::Null);
+        };
+        let Some(new_name) = params["newName"].as_str() else {
+            return Value::Null;
+        };
+        let valid = !new_name.is_empty()
+            && new_name.chars().all(is_word)
+            && !new_name.starts_with(char::is_numeric)
+            && !keyword(new_name);
+        if !valid {
+            return rpc::error(
+                id,
+                rpc::INVALID_PARAMS,
+                format!("not a valid Mint name: {new_name}"),
+            );
+        }
+        let Some((name, _, _, index)) = self.class_target(&at) else {
+            return rpc::response(id, Value::Null);
+        };
+        let mut changes: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
+        for (uri, range) in self.occurrences(&index, &name) {
+            changes
+                .entry(uri)
+                .or_default()
+                .push(json!({"range": range, "newText": new_name}));
+        }
+        for edits in changes.values_mut() {
+            edits.sort_by(|a, b| {
+                let key = |edit: &Value| {
+                    (
+                        edit["range"]["start"]["line"].as_u64().unwrap_or(0),
+                        edit["range"]["start"]["character"].as_u64().unwrap_or(0),
+                    )
+                };
+                key(b).cmp(&key(a))
+            });
+        }
+        rpc::response(id, json!({"changes": changes}))
     }
 
     fn mint_hover(&self, at: &At, line: &str) -> Option<Value> {

@@ -215,6 +215,23 @@ what was not seen in an editor.
   shutdown round trip (47 tests pass); the extension was compiled with `tsc`.
   Not yet checked inside a running VSCodium window.
 
+### 4.0b Sandbox round 3 progress (M6 partial)
+
+- `mint lsp` now answers `textDocument/references`, `textDocument/prepareRename`
+  and `textDocument/rename` for `className` / `struct` / `enum` / `interface`
+  names across the project (open buffers included), skipping comments and
+  strings. Members, locals, formatting and code actions remain unimplemented.
+  Test: `lsp_navigation::references_and_rename_cover_class_declarations_and_uses`.
+- M3–M5 (vendored Luau Analysis engine, single engine, incremental index) are
+  still open.
+- VSCodium live check: the packaged extension was installed in a temporary
+  VSCodium 1.143 profile, a real window was opened on a `mint init` project,
+  and the extension started `target/debug/mint lsp` and `luau-lsp`, writing
+  `.mint/lsp/sourcemap.json` and `.mint/lsp/strict.luaurc`. The window could
+  not be inspected visually from this session (the computer tool had no
+  display environment); diagnostics, hover and rename were not clicked in
+  the window.
+
 ### 4.1 Zed (first)
 
 Current extension already has grammar, highlighting, outline, brackets,
