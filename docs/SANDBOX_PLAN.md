@@ -147,11 +147,20 @@ what was not seen in an editor.
   overrides) are not required for the project's use (Studio sync only), so
   they stay unimplemented and documented as limits.
 
-### 3.3 Next
+### 3.3 Done in sandbox round 3
 
-1. Update `mint doctor`/`mint setup`/docs so `rojo` is described as optional
-   for checking and only needed for `rojo build`/Studio sync (partly done in
-   docs; `doctor` still requires Rojo).
+- `mint doctor`/`mint setup`/docs now describe `rojo` as optional for checking
+  and only needed for `rojo build`/Studio sync.
+- **Rojo Studio sync is unchanged:** Mint still builds into `out/` and
+  `default.project.json` still maps `out/` into the DataModel, so
+  `mint build --watch` plus `rojo serve` serves the project to Rojo's own
+  Studio plugin as before. Checked here on a fresh `mint init` project and the
+  example projects: `mint build` wrote `out/`, `rojo build` produced a `.rbxlx`
+  from the same project file, and `rojo serve` listened on its port (the Studio
+  plugin itself was not tested here, per the branch rules).
+- The internal sourcemap is only used by `mint check` / `mint lsp` (and can be
+  switched back to external `rojo sourcemap` with `rojo = rojo`). It does not
+  replace or intercept `rojo serve`.
 
 ### 3.4 `out/` and type checking (sandbox round 2)
 
