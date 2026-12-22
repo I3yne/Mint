@@ -533,6 +533,50 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   }));
 
+  context.subscriptions.push(vscode.languages.registerReferenceProvider({language: 'mint', scheme: 'file'}, {
+    async provideReferences(document, position, context) {
+      const client = await ensureLsp(document.uri); if (!client) return undefined;
+      try {
+        const result = await client.request('textDocument/references', {
+          textDocument: {uri: document.uri.toString()}, position: {line: position.line, character: position.character},
+          context: {includeDeclaration: context.includeDeclaration},
+        });
+        if (!Array.isArray(result)) return undefined;
+        return result.map(raw => {
+          const entry = raw as {uri: string; range: unknown};
+          return new vscode.Location(vscode.Uri.parse(entry.uri), lspRange(entry.range));
+        });
+      } catch { return undefined; }
+    }
+  }));
+
+  context.subscriptions.push(vscode.languages.registerRenameProvider({language: 'mint', scheme: 'file'}, {
+    async prepareRename(document, position) {
+      const client = await ensureLsp(document.uri); if (!client) return undefined;
+      try {
+        const result = await client.request('textDocument/prepareRename', {
+          textDocument: {uri: document.uri.toString()}, position: {line: position.line, character: position.character},
+        }) as {range?: unknown; placeholder?: string} | null;
+        if (!result?.range) return undefined;
+        return {range: lspRange(result.range), placeholder: result.placeholder ?? ''};
+      } catch { return undefined; }
+    },
+    async provideRenameEdits(document, position, newName) {
+      const client = await ensureLsp(document.uri); if (!client) return undefined;
+      try {
+        const result = await client.request('textDocument/rename', {
+          textDocument: {uri: document.uri.toString()}, position: {line: position.line, character: position.character}, newName,
+        }) as {changes?: Record<string, {range: unknown; newText: string}[]>} | null;
+        if (!result?.changes) return undefined;
+        const edit = new vscode.WorkspaceEdit();
+        for (const [uri, changes] of Object.entries(result.changes)) {
+          for (const change of changes) edit.replace(vscode.Uri.parse(uri), lspRange(change.range), change.newText);
+        }
+        return edit;
+      } catch { return undefined; }
+    }
+  }));
+
   context.subscriptions.push(vscode.languages.registerCompletionItemProvider({language: 'mint', scheme: 'file'}, {
     async provideCompletionItems(document, position) {
       const client = await ensureLsp(document.uri); if (!client) return undefined;
