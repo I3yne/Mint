@@ -1,6 +1,6 @@
 # Mint in Zed
 
-The Zed extension in [`zed/`](../zed) gives `.mint` files syntax highlighting, an outline, bracket matching, indentation and snippets, and connects Zed to the Mint language server (`mint lsp`) for diagnostics, hover and go-to-definition.
+The Zed extension in [`zed/`](../zed) gives `.mint` files syntax highlighting, an outline, bracket matching, indentation and snippets, and connects Zed to the Mint language server (`mint lsp`) for diagnostics, hover, go-to-definition, references and rename.
 
 **Status: run in Zed 1.29.3 and 1.30.2 on Linux.** The owner installed it as a dev extension and went through the [sitting](#the-sitting-z01-to-z10) at the end of this page (Arch-based Linux, `mint` 0.1.0, luau-lsp 1.70.1). Nine of the ten items passed as written. The tenth (Z09) found a server bug; the Round 7.1 fix covered part of it, and the owner's second sitting found the rest (close the last Mint tab, break the project, open the tab again). That is fixed in Round 7.2, and the owner's third sitting (reported 2026-11-27) saw Z09 pass in all four steps. The Round 8 items (Z11 to Z18: snippets, completion, signature help, inlay hints, the trace) were run by the owner on Zed 1.30.2 and passed, one of them with a remark ([results](#round-8-results)); the server's own trace, which gave no file on 1.29.3, was written there. Not run: any other Zed version, macOS, Windows. What was checked without Zed is under [What has been checked](#what-has-been-checked-and-how).
 
@@ -103,6 +103,10 @@ Zed does not show signature help by itself. Press `ctrl-i` inside the brackets o
 ```
 
 `"show_signature_help_after_edits": true` shows it after a bracket pair is inserted or a completion is accepted. Zed does not ask for signature help while the completion menu is open. What the server answers is in [LSP.md](LSP.md#signature-help). Seen in Zed 1.30.2 (item Z16).
+
+### References and rename
+
+Zed's `editor: find references` and `editor: rename` work on `className`, `struct`, `enum` and `interface` names through `mint lsp`. Put the cursor on the declaration or any reference in a `.mint` file (for example `Base` in `extends Base`), then run the action or press its key. Rename updates the declaration and every whole-word code reference in the project's `.mint` files, including open unsaved buffers, and skips strings and comments; an invalid new name is refused with an error. Members, locals and types are not renamed yet, and Zed may still show its own rename prompt before the server refuses an unsupported position. No Zed-side setting is needed: the extension only passes `initializationOptions`, and Zed reads the server's capabilities.
 
 ### Avoiding the Luau extension's `sourcemap.json` popup
 
@@ -247,6 +251,7 @@ To turn hints off for Mint while they stay on for other languages, set `"inlay_h
 
 - **Inlay hints are off in Zed by default**, and omit ambiguous expressions (`{}`, `nil`, mixed arrays, `table.freeze`, untyped `func` default parameters, and value-returning unannotated `func` signatures; see [Inlay hints](#inlay-hints) and [LSP.md](LSP.md#inlay-hints)).
 - **Completion inside a function needs luau-lsp and a project that compiles apart from the line being typed.** No prior `mint build` is needed: Mint builds the sourcemap itself by default and writes any generated module missing from `out/`. Rojo is needed only when `rojo` is set to the Rojo program. Then members after `.` and `:`, locals, parameters and globals come from luau-lsp ([LSP.md](LSP.md#inside-function-bodies)). Without one of them the menu holds Mint's own names only (the class's members, the project's classes). The first menu in a project takes about two seconds: a second luau-lsp process starts then. Bare type names (`var a: `, parameter/return colons, `type Name = `, `local b: `) and top-level `type` / `export` keywords come directly from Mint without luau-lsp ([LSP.md](LSP.md#completion)). Seen in Zed 1.30.2 (items Z12 to Z15; type completion added in Round 15, owner check `R15-07`). After `extends `, `use `, or `var a: ` Zed 1.30.2 does not open the menu by itself until a letter is typed or `ctrl-space` is pressed. Inside a function Zed adds its own fuzzy matches to the list (typing `He` showed `Heal` and also `where`, `shared`, `while`).
+- **References and rename cover type names only.** `className`, `struct`, `enum` and `interface` names are found across the project's `.mint` files (comments and strings skipped). Members, locals, formatting and code actions are not implemented; see [LSP.md](LSP.md).
 - **Hover shows types, not descriptions, for the Roblox API.** luau-lsp is started without a documentation file ([Logs](#logs)).
 - **Hover and go-to-definition need luau-lsp.** Mint writes a generated module that is missing from `out/` by itself. Hover answers for names inside function bodies and for a parameter's name on the `func` line (not for a parameter with a default value, the function's name, or a type on that line); go-to-definition on a type name in the `func` line works. Hover on a keyword (`if`, `end`, `return`, ...) answers nothing.
 - **Unclosed delimiters stop scanning inside a file.** Recovering parsers report independent header, declaration, semantic, and function-body errors in one pass (`D206`), whereas an unclosed `{`, `(`, `[`, or string stops scanning of the rest of that file until closed.
