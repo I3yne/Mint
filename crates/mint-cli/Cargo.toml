@@ -4,6 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# M3 foundation: build the vendored Luau Analysis engine and its C ABI
+# wrapper. Needs CMake and a C++17 compiler; off by default so the normal
+# build has no C++ dependency.
+internal-luau = []
+
 [[bin]]
 name = "mint"
 path = "src/main.rs"

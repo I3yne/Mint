@@ -10,8 +10,16 @@ repository are **unmodified** — they are never edited to silence a diagnostic.
 |---|---|---|---|
 | [Trove](https://github.com/Sleitnick/RbxTrove) | 1.8.0 | `vendor/trove/` | MIT — © 2025 Stephen Leitnick ([LICENSE](vendor/trove/LICENSE.md)) |
 | [SignalPlus](https://github.com/alindholt/SignalPlus) | 3.7.2 | `vendor/signalplus/` | MIT — © 2025 Alexander Lindholt ([LICENSE](vendor/signalplus/LICENSE)) |
+| [Luau](https://github.com/luau-lang/luau) | commit `c0e346edd89066b44dca174c9f54ce84c746a540` | `vendor/luau/` | MIT — © 2019–2025 Roblox Corporation; © 1994–2019 Lua.org, PUC-Rio ([LICENSE](vendor/luau/LICENSE.txt)) |
 
-Both are bundled so that generated code can be built and analyzed without a
+The Luau sources are the `Common`, `Ast`, `Bytecode`, `Compiler`, `Config`,
+`VM` and `Analysis` libraries, vendored so that the optional in-process analysis
+engine (Cargo feature `internal-luau`) can link Luau's own `Analysis` library
+without downloading it. The vendored files are unmodified; `vendor/luau/CMakeLists.txt`
+is a Mint-written build file that only selects those libraries. The normal
+build does not compile them.
+
+Trove and SignalPlus are bundled so that generated code can be built and analyzed without a
 package-manager round trip. `mint check` reports their upstream analyzer warnings
 narrowly and identically to an untouched copy; see D008, D021 and D022 in
 [docs/DECISIONS.md](docs/DECISIONS.md). If you replace them with your own copies,
