@@ -904,7 +904,6 @@ fn references_and_rename_cover_class_declarations_and_uses() {
     );
     assert!(member.is_null(), "{member}");
 
-    // Strings and comments are not occurrences.
     let prepared = ask(
         &mut stage.client,
         "textDocument/prepareRename",
@@ -912,5 +911,10 @@ fn references_and_rename_cover_class_declarations_and_uses() {
         position(HERO, "extends Base", "Base", 0),
     );
     assert_eq!(prepared["placeholder"], "Base", "{prepared}");
+    assert_eq!(
+        prepared["range"],
+        word_range(HERO, "extends Base", "Base"),
+        "prepareRename covers the whole word"
+    );
     assert_eq!(stage.client.shutdown(), 0);
 }

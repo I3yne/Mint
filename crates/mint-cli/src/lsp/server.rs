@@ -235,6 +235,9 @@ pub(super) struct ProbeJob {
     pub(super) copies: Vec<String>,
     pub(super) cancel: Arc<AtomicBool>,
     pub(super) rojo: String,
+    /// Prepare files and sourcemap for luau-lsp; false when the in-process
+    /// engine answers (it reads generated modules from memory).
+    pub(super) prepare_luau: bool,
 }
 
 pub(super) enum Work {
@@ -427,10 +430,14 @@ fn run_probe(
     .unwrap_or(None);
     session.set_overlay(&probe.path, &probe.buffer);
     let (check, index) = found?;
-    let sync = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        preparer.prepare(root, &check, &probe.rojo)
-    }))
-    .unwrap_or(None)?;
+    let sync = if probe.prepare_luau {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            preparer.prepare(root, &check, &probe.rojo)
+        }))
+        .unwrap_or(None)?
+    } else {
+        super::luau::Sync::in_memory()
+    };
     Some((Box::new(check), sync, index))
 }
 
@@ -558,6 +565,11 @@ fn compiler(root: PathBuf, jobs: Receiver<Work>, events: SyncSender<Event>) {
 }
 
 impl Server {
+    /// Whether the in-process engine answers requests in this build.
+    pub(super) fn internal_answers(&self) -> bool {
+        self.options.internal_engine && cfg!(feature = "internal-luau")
+    }
+
     pub fn new(out: Outbox, events: SyncSender<Event>) -> Self {
         Self {
             out,
@@ -1105,7 +1117,8 @@ impl Server {
     /// Send a job for every project whose timer ran out.
     pub fn run_due(&mut self) {
         let now = Instant::now();
-        let luau = self.options.luau.then(|| self.options.rojo.clone());
+        let luau =
+            (self.options.luau && !self.internal_answers()).then(|| self.options.rojo.clone());
         for (root, project) in &mut self.projects {
             if project.deadline.is_none_or(|deadline| deadline > now) {
                 continue;

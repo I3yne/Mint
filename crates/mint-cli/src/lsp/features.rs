@@ -1184,32 +1184,64 @@ impl Server {
         let Some(at) = self.at(params) else {
             return Value::Null;
         };
-        let Some((name, declaration, uri, index)) = self.class_target(&at) else {
-            return Value::Null;
-        };
         let include_declaration = params["context"]["includeDeclaration"]
             .as_bool()
             .unwrap_or(true);
-        let locations: Vec<Value> = self
-            .occurrences(&index, &name)
-            .into_iter()
-            .filter(|(entry_uri, range)| {
-                include_declaration || !(entry_uri == &uri && range == &declaration)
-            })
-            .map(|(uri, range)| json!({"uri": uri, "range": range}))
-            .collect();
-        json!(locations)
+        if let Some((name, declaration, uri, index)) = self.class_target(&at) {
+            let locations: Vec<Value> = self
+                .occurrences(&index, &name)
+                .into_iter()
+                .filter(|(entry_uri, range)| {
+                    include_declaration || !(entry_uri == &uri && range == &declaration)
+                })
+                .map(|(uri, range)| json!({"uri": uri, "range": range}))
+                .collect();
+            return json!(locations);
+        }
+        #[cfg(feature = "internal-luau")]
+        if self.options.internal_engine
+            && let Some((declaration, uses)) = self.internal_local_references(&at)
+        {
+            let uri = self.uri_of(&at.path);
+            let mut ranges = Vec::new();
+            if include_declaration && let Some(declaration) = declaration {
+                ranges.push(declaration);
+            }
+            ranges.extend(uses);
+            let locations: Vec<Value> = ranges
+                .into_iter()
+                .map(|range| json!({"uri": uri, "range": range}))
+                .collect();
+            return json!(locations);
+        }
+        Value::Null
     }
 
     pub(super) fn prepare_rename(&self, params: &Value) -> Option<Value> {
         let at = self.at(params)?;
-        let (name, _, _, _) = self.class_target(&at)?;
         let starts = text::line_starts(&at.text);
         let content = text::line_text(&at.text, &starts, at.line - 1);
-        let (_, start, _) = word_and_qualifier(content, at.column)?;
+        let (word, start, _) = word_and_qualifier(content, at.column)?;
+        let name = if let Some((name, _, _, _)) = self.class_target(&at) {
+            name
+        } else {
+            #[cfg(feature = "internal-luau")]
+            if self.options.internal_engine && self.internal_local_references(&at).is_some() {
+                word
+            } else {
+                return None;
+            }
+            #[cfg(not(feature = "internal-luau"))]
+            {
+                let _ = word;
+                return None;
+            }
+        };
+        // `start` is the 1-based scalar column of the word; `character` takes
+        // a 1-based column and gives the LSP offset before it.
         let range = json!({
-            "start": text::position(at.line - 1, text::character(content, start + 1, self.encoding)),
-            "end": text::position(at.line - 1, text::character(content, start + name.chars().count() + 1, self.encoding)),
+            "start": text::position(at.line - 1, text::character(content, start, self.encoding)),
+            "end": text::position(at.line - 1, text::character(content, start + name.chars().count(), self.encoding)),
         });
         Some(json!({"range": range, "placeholder": name}))
     }
@@ -1232,17 +1264,36 @@ impl Server {
                 format!("not a valid Mint name: {new_name}"),
             );
         }
-        let Some((name, _, _, index)) = self.class_target(&at) else {
-            return rpc::response(id, Value::Null);
-        };
-        let mut changes: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
-        for (uri, range) in self.occurrences(&index, &name) {
-            changes
-                .entry(uri)
-                .or_default()
-                .push(json!({"range": range, "newText": new_name}));
+        if let Some((name, _, _, index)) = self.class_target(&at) {
+            let mut changes: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
+            for (uri, range) in self.occurrences(&index, &name) {
+                changes
+                    .entry(uri)
+                    .or_default()
+                    .push(json!({"range": range, "newText": new_name}));
+            }
+            for edits in changes.values_mut() {
+                edits.sort_by(|a, b| {
+                    let key = |edit: &Value| {
+                        (
+                            edit["range"]["start"]["line"].as_u64().unwrap_or(0),
+                            edit["range"]["start"]["character"].as_u64().unwrap_or(0),
+                        )
+                    };
+                    key(b).cmp(&key(a))
+                });
+            }
+            return rpc::response(id, json!({"changes": changes}));
         }
-        for edits in changes.values_mut() {
+        #[cfg(feature = "internal-luau")]
+        if self.options.internal_engine
+            && let Some((declaration, uses)) = self.internal_local_references(&at)
+        {
+            let mut edits: Vec<Value> = declaration
+                .into_iter()
+                .chain(uses)
+                .map(|range| json!({"range": range, "newText": new_name}))
+                .collect();
             edits.sort_by(|a, b| {
                 let key = |edit: &Value| {
                     (
@@ -1252,8 +1303,11 @@ impl Server {
                 };
                 key(b).cmp(&key(a))
             });
+            let mut changes: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
+            changes.insert(self.uri_of(&at.path), edits);
+            return rpc::response(id, json!({"changes": changes}));
         }
-        rpc::response(id, json!({"changes": changes}))
+        rpc::response(id, Value::Null)
     }
 
     fn mint_hover(&self, at: &At, line: &str) -> Option<Value> {

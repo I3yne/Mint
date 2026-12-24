@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 use support::{Client, TempProject, uri};
 
-const HERO: &str = "className Hero\n\nvar hp: number = 100\nvar score = 1\n\nfunc Damage(amount: number): number\n    local left = hp - amount\n    local doubled = left * 2\n    local values = { a = 1, b = 2 }\n    local pick = values.a\n    local combine = function(first: number, second: string): number\n        return first\n    end\n    local call = combine(left, \"x\")\n    return doubled + pick + call\nend\n";
+const HERO: &str = "className Hero\n\nvar hp: number = 100\nvar score = 1\n\nfunc Damage(amount: number): number\n    local left = hp - amount\n    local doubled = left * 2\n    local values = { a = 1, b = 2 }\n    local pick = values.a\n    local combine = function(first: number, second: string): number\n        return first\n    end\n    local call = combine(left, \"x\")\n    local healed = Heal(left)\n    return doubled + pick + call + healed\nend\n\nfunc Heal(amount: number): number\n    return hp + amount\nend\n";
 
 fn internal_client(tag: &str) -> (TempProject, Client, std::path::PathBuf) {
     let project = TempProject::new(tag, "definitions = defs.d.luau\n", &[("Hero.mint", HERO)]);
@@ -62,12 +62,20 @@ fn ask(client: &mut Client, method: &str, path: &Path, position: Value, extra: V
 
 #[test]
 fn internal_engine_answers_hover_definition_completion_and_signature() {
-    let (_project, mut client, hero) = internal_client("internal-nav");
+    let (project, mut client, hero) = internal_client("internal-nav");
     assert!(
         client.all_codes().is_empty(),
         "{:?}: {:?}",
         client.all_codes(),
         client.shown(&hero)
+    );
+    assert!(
+        !project.0.join("out").exists(),
+        "the internal engine needs no generated files on disk"
+    );
+    assert!(
+        !project.0.join(".mint/lsp/sourcemap.json").exists(),
+        "the internal engine needs no sourcemap on disk"
     );
 
     let hover = ask(
@@ -128,10 +136,105 @@ fn internal_engine_answers_hover_definition_completion_and_signature() {
     assert!(label.contains("first: number"), "{label}");
     assert!(label.contains("second: string"), "{label}");
 
+    // A method call passes `self` implicitly; the signature lists it first,
+    // so the first explicit argument is at parameter 1.
+    let help = ask(
+        &mut client,
+        "textDocument/signatureHelp",
+        &hero,
+        position(HERO, "local healed = Heal(left)", "Heal(left)", 5),
+        json!({"context": {"triggerKind": 1}}),
+    );
+    assert_eq!(help["activeParameter"], 1, "signature help: {help}");
+    let label = help["signatures"][0]["label"].as_str().unwrap_or("");
+    assert!(label.contains("Heal"), "{label}");
+    assert!(label.contains("amount: number"), "{label}");
+
     assert!(
         !client.log().contains("luau-lsp start"),
         "internal engine must not start luau-lsp:\n{}",
         client.log()
+    );
+    assert_eq!(client.shutdown(), 0);
+}
+
+#[test]
+fn internal_engine_answers_local_references_and_rename() {
+    let (_project, mut client, hero) = internal_client("internal-refs");
+    let references = |client: &mut Client, include: bool| {
+        client.result(
+            "textDocument/references",
+            json!({
+                "textDocument": {"uri": uri(&hero)},
+                "position": position(HERO, "local doubled = left * 2", "left", 1),
+                "context": {"includeDeclaration": include},
+            }),
+        )
+    };
+    let refs = references(&mut client, true);
+    let entries = refs.as_array().cloned().unwrap_or_default();
+    assert_eq!(entries.len(), 4, "{refs}");
+    let expected = [
+        word_range(HERO, "local left = hp - amount", "left"),
+        word_range(HERO, "local doubled = left * 2", "left"),
+        word_range(HERO, "local call = combine", "left"),
+        word_range(HERO, "local healed = Heal(left)", "left"),
+    ];
+    for range in &expected {
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry["uri"] == uri(&hero) && &entry["range"] == range),
+            "missing {range}: {refs}"
+        );
+    }
+    let without = references(&mut client, false);
+    assert_eq!(without.as_array().map(Vec::len), Some(3), "{without}");
+
+    // A parameter declaration and its use.
+    let param = ask(
+        &mut client,
+        "textDocument/references",
+        &hero,
+        position(HERO, "local combine = function", "first", 1),
+        json!({"context": {"includeDeclaration": true}}),
+    );
+    assert_eq!(param.as_array().map(Vec::len), Some(2), "{param}");
+
+    let prepared = ask(
+        &mut client,
+        "textDocument/prepareRename",
+        &hero,
+        position(HERO, "local doubled = left * 2", "left", 1),
+        json!({}),
+    );
+    assert_eq!(prepared["placeholder"], "left", "{prepared}");
+    assert_eq!(
+        prepared["range"],
+        word_range(HERO, "local doubled = left * 2", "left"),
+        "{prepared}"
+    );
+
+    let rename = client.result(
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri(&hero)},
+            "position": position(HERO, "local doubled = left * 2", "left", 1),
+            "newName": "total",
+        }),
+    );
+    let edits = rename["changes"][uri(&hero)]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(edits.len(), 4, "{rename}");
+    let renamed: Vec<&Value> = edits.iter().map(|edit| &edit["range"]).collect();
+    for range in &expected {
+        assert!(renamed.contains(&&range), "missing {range}: {rename}");
+    }
+    assert!(
+        edits.iter().all(|edit| edit["newText"] == "total"),
+        "{rename}"
     );
     assert_eq!(client.shutdown(), 0);
 }

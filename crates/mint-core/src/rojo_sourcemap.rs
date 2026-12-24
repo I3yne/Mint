@@ -240,10 +240,8 @@ fn meta_path_for_file(path: &Path) -> Option<PathBuf> {
             .or_else(|| base.strip_suffix(".client"))
             .or_else(|| base.strip_suffix(".plugin"))
             .unwrap_or(base)
-    } else if let Some(stem) = file_name.strip_suffix(".json") {
-        stem
     } else {
-        return None;
+        file_name.strip_suffix(".json")?
     };
     Some(path.with_file_name(format!("{stem}.meta.json")))
 }
@@ -352,7 +350,7 @@ impl Build<'_> {
         if let Some(path_text) = path_value {
             let resolved = base_dir.join(path_text);
             let metadata = match std::fs::metadata(&resolved) {
-                Ok(metadata) => Some(metadata),
+                Ok(metadata) => metadata,
                 Err(error) => {
                     // A missing `$path` on a node whose class can be inferred
                     // (a service, or an explicit `$className`) is ignored by
@@ -373,13 +371,11 @@ impl Build<'_> {
                             children,
                         }));
                     }
-                    return Err(self.canonical(&resolved).err().map_or_else(
-                        || format!("cannot read Rojo path {}: {error}", resolved.display()),
-                        |message| message,
-                    ));
+                    return Err(self.canonical(&resolved).err().unwrap_or_else(|| {
+                        format!("cannot read Rojo path {}: {error}", resolved.display())
+                    }));
                 }
             };
-            let metadata = metadata.expect("metadata present");
             let resolved = self.canonical(&resolved)?;
             if metadata.is_dir() {
                 let mut dir = self.dir_node(name, &resolved)?;

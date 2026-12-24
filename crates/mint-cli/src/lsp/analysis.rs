@@ -44,6 +44,12 @@ unsafe extern "C" {
         line: c_int,
         column: c_int,
     ) -> *mut c_char;
+    fn mint_analysis_references(
+        handle: *mut c_void,
+        name: *const c_char,
+        line: c_int,
+        column: c_int,
+    ) -> *mut c_char;
     fn mint_analysis_completion(
         handle: *mut c_void,
         name: *const c_char,
@@ -217,6 +223,31 @@ impl Engine {
             return Vec::new();
         };
         let raw = unsafe { mint_analysis_definition(self.raw, name.as_ptr(), line, column) };
+        let Ok(value) = serde_json::from_str::<Value>(&take(raw)) else {
+            return Vec::new();
+        };
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(GeneratedRange::from_json)
+            .collect()
+    }
+
+    /// Generated ranges of the local variable or parameter at a generated
+    /// position: its declaration first, then its uses in order. Empty for
+    /// anything else (members and globals are not handled yet).
+    pub fn references(&self, name: &str, line: u32, column: u32) -> Vec<GeneratedRange> {
+        let Ok(name) = CString::new(name) else {
+            return Vec::new();
+        };
+        let Ok(line) = c_int::try_from(line) else {
+            return Vec::new();
+        };
+        let Ok(column) = c_int::try_from(column) else {
+            return Vec::new();
+        };
+        let raw = unsafe { mint_analysis_references(self.raw, name.as_ptr(), line, column) };
         let Ok(value) = serde_json::from_str::<Value>(&take(raw)) else {
             return Vec::new();
         };
@@ -410,6 +441,31 @@ mod tests {
             (member.start_line, member.start_column),
             at(&source, "x = 10", 0)
         );
+    }
+
+    #[test]
+    fn finds_local_and_parameter_references() {
+        let engine = Engine::new("@test", DEFINITIONS, true, false, true).expect("engine");
+        let source = "local x = 1\n".to_owned()
+            + "local function add(v: number): number\n"
+            + "    return v + x\n"
+            + "end\n"
+            + "local y = add(x)\n"
+            + "return y\n";
+        engine.set_module("A", &source, "game/ReplicatedStorage/A");
+        let (line, column) = at(&source, "v + x", 4);
+        let refs = engine.references("A", line, column);
+        assert_eq!(refs.len(), 3, "{refs:?}");
+        assert_eq!(
+            (refs[0].start_line, refs[0].start_column, refs[0].end_column),
+            (0, 6, 7)
+        );
+        assert_eq!((refs[1].start_line, refs[2].start_line), (2, 4));
+        let (line, column) = at(&source, "v + x", 0);
+        let refs = engine.references("A", line, column);
+        assert_eq!(refs.len(), 2, "{refs:?}");
+        assert_eq!(refs[0].start_line, 1);
+        assert_eq!(refs[1].start_line, 2);
     }
 
     #[test]

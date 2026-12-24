@@ -83,6 +83,22 @@ pub struct Sync {
     pub files: Vec<SyncFile>,
 }
 
+impl Sync {
+    /// Nothing for luau-lsp: the in-process engine reads generated modules
+    /// from memory and needs no files on disk or sourcemap.
+    pub fn in_memory() -> Self {
+        Self {
+            blocked: None,
+            program: PathBuf::new(),
+            arguments: Vec::new(),
+            settings: Value::Null,
+            sourcemap: PathBuf::new(),
+            sourcemap_changed: false,
+            files: Vec::new(),
+        }
+    }
+}
+
 /// The value of the `rojo` option that uses Mint's own Rojo-compatible
 /// sourcemap builder instead of running a `rojo` program.
 pub const INTERNAL_ROJO: &str = "internal";
@@ -1453,6 +1469,45 @@ impl Server {
         }
         (!locations.is_empty()).then_some(Value::Array(locations))
     }
+
+    /// References of the local variable or parameter at a `.mint` position:
+    /// its declaration range when that maps, and the mapped uses.
+    pub(super) fn internal_local_references(
+        &self,
+        at: &super::features::At,
+    ) -> Option<(Option<Value>, Vec<Value>)> {
+        let place = self.internal_place(at)?;
+        let project = self.projects.get(&at.root)?;
+        let engine = &project.internal.as_ref()?.engine;
+        let ranges = engine.references(
+            &place.module,
+            u32::try_from(place.line.saturating_sub(1)).ok()?,
+            place.byte_column,
+        );
+        if ranges.is_empty() {
+            return None;
+        }
+        let map = place.check.map(&place.output)?;
+        let generated = std::str::from_utf8(place.check.output(&place.output)?).ok()?;
+        let pair = Self::place_pair(&place, &map, generated);
+        let mut declaration = None;
+        let mut locations = Vec::new();
+        for (index, range) in ranges.into_iter().enumerate() {
+            let raw = json!({
+                "start": {"line": range.start_line, "character": range.start_column},
+                "end": {"line": range.end_line, "character": range.end_column},
+            });
+            let Some(mapped) = exact_range(&pair, &raw, Encoding::Utf8, self.encoding) else {
+                continue;
+            };
+            if index == 0 {
+                declaration = Some(mapped);
+            } else {
+                locations.push(mapped);
+            }
+        }
+        (declaration.is_some() || !locations.is_empty()).then_some((declaration, locations))
+    }
 }
 
 impl Server {
@@ -1466,10 +1521,9 @@ impl Server {
 
     /// Type-check the generated modules of a successful check with the
     /// in-process Luau analysis engine and publish diagnostics mapped back to
-    /// `.mint` files. This replaces the external luau-lsp process for type
-    /// diagnostics; hover, definitions inside bodies, completion and inlay
-    /// hints from luau-lsp stay off in this mode until the remaining features
-    /// move into the engine (M3/M4).
+    /// `.mint` files. In this mode the engine also answers hover, definition,
+    /// completion, signature help, inlay hints and local references/rename;
+    /// no luau-lsp process is started.
     #[cfg(feature = "internal-luau")]
     fn internal_after_check(&mut self, root: &Path, check: &Arc<Check>) {
         if self.options.luau_diagnostics == super::server::LuauDiagnostics::BuildOnly {

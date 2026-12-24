@@ -603,11 +603,6 @@ impl Server {
             )
     }
 
-    /// Whether the in-process engine answers requests in this build.
-    fn internal_answers(&self) -> bool {
-        self.options.internal_engine && cfg!(feature = "internal-luau")
-    }
-
     /// Completion or signature help in a body from the in-process engine
     /// (`luauEngine: "internal"`): give it the probe's generated module, ask
     /// at the cursor, and restore the module the last check produced.
@@ -729,21 +724,20 @@ impl Server {
             state.engine.set_module(&name, &original, &node);
         }
         let asked = (want == Want::Signature && signature.is_some()) || (want == Want::Completion);
-        if asked {
-            if let Some(project) = self.projects.get_mut(root)
-                && let Some(ask) = project
-                    .body
-                    .asks
-                    .iter_mut()
-                    .find(|ask| ask.number == number)
-            {
-                ask.asked = Some(Asked {
-                    id: 0,
-                    line: line0 as usize,
-                    generated_line,
-                    column: prepared.place.column,
-                });
-            }
+        if asked
+            && let Some(project) = self.projects.get_mut(root)
+            && let Some(ask) = project
+                .body
+                .asks
+                .iter_mut()
+                .find(|ask| ask.number == number)
+        {
+            ask.asked = Some(Asked {
+                id: 0,
+                line: line0 as usize,
+                generated_line,
+                column: prepared.place.column,
+            });
         }
         match want {
             Want::Completion => {
@@ -785,6 +779,7 @@ impl Server {
             self.body_finish(&at.root, older, None, false);
         }
         let rojo = self.options.rojo.clone();
+        let prepare_luau = !self.internal_answers();
         let Some(project) = self.projects.get_mut(&at.root) else {
             return Some(mint);
         };
@@ -801,6 +796,7 @@ impl Server {
             copies: probe.copies.iter().map(|copy| copy.text.clone()).collect(),
             cancel: cancel.clone(),
             rojo,
+            prepare_luau,
         };
         if project.jobs.send(Work::Probe(job)).is_err() {
             return Some(mint);

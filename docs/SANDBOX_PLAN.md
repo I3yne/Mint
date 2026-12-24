@@ -302,14 +302,20 @@ what was not seen in an editor.
   (3 tests: diagnostics, hover/definition/completion/signature help, inlay
   hints; no `luau-lsp start` line) pass; the default build passes
   `lsp_navigation`, `lsp_session` and `lsp_completion`.
-- Still open: M4 single-engine cleanup (internal mode still runs `Preparer`
-  and writes missing modules to `out/` although the engine reads from memory);
-  engine definitions that point into another module (definitions file,
-  required package); hover markdown/definition-line polish; M5 incremental
-  Mint index; M6 member/local references and rename, formatting, code
-  actions, Roblox docs, semantic tokens and extension formatting/code action
-  wiring. Build note for this cloud VM: it had no `cmake`; a `cmake` binary
-  from PyPI (`pip install --target /tmp/cmake-pip cmake`) was linked as
+- M4 start: in internal mode the compiler worker skips `Preparer` for checks
+  and probes (`Job.luau` is None, `ProbeJob.prepare_luau` is false, the probe
+  gets `Sync::in_memory()`), so no generated module and no
+  `<cache>/lsp/sourcemap.json` are written; the `lsp_internal` test checks
+  that `out/` and `.mint/lsp/sourcemap.json` do not exist while hover,
+  definition, completion, signature help and hints still work. Correction of
+  a method-call signature: a colon call's active parameter now counts the
+  implicit `self` when the signature lists it first (tested with `Heal(left)`).
+- Still open: engine definitions that point into another module (definitions
+  file, required package); hover markdown/definition-line polish; M5
+  incremental Mint index; M6 member/local references and rename, formatting,
+  code actions, Roblox docs, semantic tokens and extension formatting/code
+  action wiring. Build note for this cloud VM: it had no `cmake`; a `cmake`
+  binary from PyPI (`pip install --target /tmp/cmake-pip cmake`) was linked as
   `tools/cmake` for the feature build (not committed).
 
 ### 4.1 Zed (first)

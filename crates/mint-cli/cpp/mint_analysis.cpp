@@ -290,6 +290,81 @@ std::optional<Luau::Location> nodeRangeAt(const Luau::SourceModule& source, Luau
     return node->location;
 }
 
+/// Find the local variable or parameter declared or used at `pos`.
+struct LocalFinder : Luau::AstVisitor
+{
+    Luau::Position pos{0, 0};
+    Luau::AstLocal* target = nullptr;
+
+    void consider(Luau::AstLocal* local)
+    {
+        if (target || !local)
+            return;
+        if (local->location.begin <= pos && pos <= local->location.end)
+            target = local;
+    }
+
+    bool visit(Luau::AstStatLocal* node) override
+    {
+        for (Luau::AstLocal* local : node->vars)
+            consider(local);
+        return true;
+    }
+
+    bool visit(Luau::AstStatLocalFunction* node) override
+    {
+        consider(node->name);
+        return true;
+    }
+
+    bool visit(Luau::AstExprFunction* node) override
+    {
+        consider(node->self);
+        for (Luau::AstLocal* local : node->args)
+            consider(local);
+        return true;
+    }
+
+    bool visit(Luau::AstStatFor* node) override
+    {
+        consider(node->var);
+        return true;
+    }
+
+    bool visit(Luau::AstStatForIn* node) override
+    {
+        for (Luau::AstLocal* local : node->vars)
+            consider(local);
+        return true;
+    }
+
+    bool visit(Luau::AstExprLocal* node) override
+    {
+        if (!target && node->local && node->location.begin <= pos && pos <= node->location.end)
+            target = node->local;
+        return true;
+    }
+};
+
+/// All uses of one local variable or parameter in a module.
+struct LocalUses : Luau::AstVisitor
+{
+    Luau::AstLocal* target = nullptr;
+    std::vector<Luau::Location> uses;
+
+    bool visit(Luau::AstExprLocal* node) override
+    {
+        if (node->local == target)
+            uses.push_back(node->location);
+        return true;
+    }
+};
+
+bool sameLocation(const Luau::Location& a, const Luau::Location& b)
+{
+    return a.begin == b.begin && a.end == b.end;
+}
+
 std::string typeText(Luau::TypeId type, bool forHover)
 {
     Luau::ToStringOptions opts;
@@ -842,6 +917,54 @@ char* mint_analysis_definition(void* handle, const char* name, int line, int col
     }
 }
 
+/// References of a local variable or parameter at a position: a JSON array
+/// of generated ranges with the declaration first, then the uses in order.
+/// Empty when the position is not on a local, a parameter or a use of one.
+char* mint_analysis_references(void* handle, const char* name, int line, int column)
+{
+    auto* analysis = static_cast<MintAnalysis*>(handle);
+    if (!analysis || !name)
+        return duplicate("[]");
+    std::string module = name;
+    try
+    {
+        Luau::ModulePtr mod;
+        const Luau::SourceModule* source = nullptr;
+        if (!moduleSource(analysis, module, mod, source) || !source->root)
+            return duplicate("[]");
+        LocalFinder finder;
+        finder.pos = positionOf(line, column);
+        source->root->visit(&finder);
+        if (!finder.target)
+            return duplicate("[]");
+        LocalUses uses;
+        uses.target = finder.target;
+        source->root->visit(&uses);
+        const Luau::Location declaration = finder.target->location;
+        std::vector<Luau::Location> rest;
+        for (const Luau::Location& use : uses.uses)
+            if (!sameLocation(use, declaration))
+                rest.push_back(use);
+        std::sort(rest.begin(), rest.end(), [](const Luau::Location& a, const Luau::Location& b) {
+            return a.begin < b.begin || (a.begin == b.begin && a.end < b.end);
+        });
+        rest.erase(std::unique(rest.begin(), rest.end(), sameLocation), rest.end());
+        std::string out = "[";
+        appendLocation(out, declaration);
+        for (const Luau::Location& use : rest)
+        {
+            out += ",";
+            appendLocation(out, use);
+        }
+        out += "]";
+        return duplicate(out);
+    }
+    catch (...)
+    {
+        return duplicate("[]");
+    }
+}
+
 /// Autocomplete entries for one position of a checked module: a JSON array
 /// of `{"label","kind","insertText","type","deprecated"}`, sorted so that
 /// type-correct entries come first and names follow alphabetically.
@@ -989,6 +1112,31 @@ char* mint_analysis_signature_help(void* handle, const char* name, int line, int
         appendFunctionTypeSignatures(out, first, nameText, *type);
         if (first)
             return duplicate("null");
+        // A colon call passes `self` implicitly; when the signature lists
+        // `self` first, parameters after it start one index later.
+        int selfOffset = 0;
+        auto selfFirst = [](const Luau::FunctionType* function) {
+            return function &&
+                   (function->hasSelf ||
+                       (!function->argNames.empty() && function->argNames[0] && function->argNames[0]->name == "self"));
+        };
+        if (call->self)
+        {
+            Luau::TypeId followed = Luau::follow(*type);
+            if (const Luau::FunctionType* function = Luau::get<Luau::FunctionType>(followed))
+                selfOffset = selfFirst(function) ? 1 : 0;
+            else if (const Luau::IntersectionType* intersection = Luau::get<Luau::IntersectionType>(followed))
+            {
+                for (Luau::TypeId part : intersection->parts)
+                {
+                    if (const Luau::FunctionType* function = Luau::get<Luau::FunctionType>(Luau::follow(part)))
+                    {
+                        selfOffset = selfFirst(function) ? 1 : 0;
+                        break;
+                    }
+                }
+            }
+        }
         out += "],\"activeSignature\":0,\"activeParameter\":";
         int active = 0;
         auto text = analysis->sources.find(module);
@@ -996,7 +1144,7 @@ char* mint_analysis_signature_help(void* handle, const char* name, int line, int
         {
             size_t from = offsetOf(text->second, call->argLocation.begin);
             size_t to = offsetOf(text->second, pos);
-            active = topLevelCommas(text->second, from, to);
+            active = topLevelCommas(text->second, from, to) + selfOffset;
         }
         out += std::to_string(active < 0 ? 0 : active);
         out += "}";
