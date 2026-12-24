@@ -413,13 +413,39 @@ struct MemberTarget
     std::string name;
     Luau::Location declaration;
     Luau::TypeId owner = nullptr;
+    std::string ownerName;
+    std::string ownerModule;
 };
 
-/// The property written at `pos` (`obj.name`, `self:name`), when it is
-/// declared inside this module (a class member or a table field), not an
-/// external type such as a Roblox instance property.
+void ownerInfo(Luau::TypeId owner, std::string& name, std::string& module)
+{
+    name.clear();
+    module.clear();
+    const Luau::TableType* table = Luau::get<Luau::TableType>(Luau::follow(owner));
+    if (!table)
+        return;
+    if (table->name)
+        name = *table->name;
+    module = table->definitionModuleName;
+}
+
+/// The same table type, or a copy of it in another module's type graph: the
+/// defining module and the table name (when both have one) identify it.
+bool sameOwner(Luau::TypeId a, const std::string& aName, const std::string& aModule, Luau::TypeId b,
+    const std::string& bName, const std::string& bModule)
+{
+    if (a == b)
+        return true;
+    if (aModule.empty() || aModule != bModule || aName.empty() || bName.empty())
+        return false;
+    return aName == bName;
+}
+
+/// The property written at `pos` (`obj.name`, `self:name`), when it belongs to
+/// a table type defined in a project module (a class member or a table field),
+/// not an external type such as a Roblox instance property.
 std::optional<MemberTarget> memberTargetAt(
-    Luau::Module& mod, const Luau::SourceModule& source, Luau::Position pos)
+    MintAnalysis* analysis, Luau::Module& mod, const Luau::SourceModule& source, Luau::Position pos)
 {
     if (!source.root)
         return std::nullopt;
@@ -436,9 +462,16 @@ std::optional<MemberTarget> memberTargetAt(
     if (!hit || !hit->property)
         return std::nullopt;
     auto location = propertyLocation(*hit->property);
-    if (!location || !within(source.root->location, *location))
+    if (!location)
         return std::nullopt;
-    return MemberTarget{index->index.value, *location, hit->owner};
+    std::string ownerName;
+    std::string ownerModule;
+    ownerInfo(hit->owner, ownerName, ownerModule);
+    bool inThisModule = within(source.root->location, *location);
+    bool inProject = !ownerModule.empty() && analysis->sources.count(ownerModule) != 0;
+    if (!inThisModule && !inProject)
+        return std::nullopt;
+    return MemberTarget{index->index.value, *location, hit->owner, ownerName, ownerModule};
 }
 
 /// Uses of one property in a module: another `obj.name` / `self:name` whose
@@ -447,6 +480,7 @@ struct MemberUses : Luau::AstVisitor
 {
     Luau::Module* mod = nullptr;
     const MemberTarget* target = nullptr;
+    bool skipDeclaration = false;
     std::vector<Luau::Location> uses;
 
     bool visit(Luau::AstExprIndexName* node) override
@@ -457,7 +491,14 @@ struct MemberUses : Luau::AstVisitor
             if (base)
             {
                 auto hit = lookupProperty(*base, target->name);
-                if (hit && hit->owner == target->owner && !sameLocation(node->indexLocation, target->declaration))
+                if (!hit)
+                    return true;
+                std::string hitName;
+                std::string hitModule;
+                ownerInfo(hit->owner, hitName, hitModule);
+                bool same = sameOwner(hit->owner, hitName, hitModule, target->owner, target->ownerName, target->ownerModule) ||
+                            sameOwner(target->owner, target->ownerName, target->ownerModule, hit->owner, hitName, hitModule);
+                if (same && !(skipDeclaration && sameLocation(node->indexLocation, target->declaration)))
                     uses.push_back(node->indexLocation);
             }
         }
@@ -1048,12 +1089,13 @@ char* mint_analysis_references(void* handle, const char* name, int line, int col
         }
         else
         {
-            auto member = memberTargetAt(*mod, *source, finder.pos);
+            auto member = memberTargetAt(analysis, *mod, *source, finder.pos);
             if (!member)
                 return duplicate("[]");
             MemberUses uses;
             uses.mod = mod.get();
             uses.target = &*member;
+            uses.skipDeclaration = true;
             source->root->visit(&uses);
             declaration = member->declaration;
             found = uses.uses;
@@ -1079,6 +1121,87 @@ char* mint_analysis_references(void* handle, const char* name, int line, int col
     catch (...)
     {
         return duplicate("[]");
+    }
+}
+
+/// References of a member declared in a project module, across every loaded
+/// module: a JSON object `{"owner":"Hero","ranges":[{"module":"...",
+/// "startLine":...}]}` with the declaration first, or `null` when the
+/// position is not on such a member.
+char* mint_analysis_member_references(void* handle, const char* name, int line, int column)
+{
+    auto* analysis = static_cast<MintAnalysis*>(handle);
+    if (!analysis || !name)
+        return duplicate("null");
+    std::string module = name;
+    try
+    {
+        Luau::ModulePtr mod;
+        const Luau::SourceModule* source = nullptr;
+        if (!moduleSource(analysis, module, mod, source) || !source->root)
+            return duplicate("null");
+        auto target = memberTargetAt(analysis, *mod, *source, positionOf(line, column));
+        if (!target)
+            return duplicate("null");
+        std::vector<std::string> modules;
+        modules.reserve(analysis->sources.size());
+        for (const auto& entry : analysis->sources)
+            modules.push_back(entry.first);
+        std::string out = "{\"owner\":";
+        appendEscaped(out, target->ownerName);
+        out += ",\"ranges\":[";
+        bool first = true;
+        auto appendRange = [&](const std::string& from, const Luau::Location& location) {
+            if (!first)
+                out += ",";
+            first = false;
+            out += "{\"module\":";
+            appendEscaped(out, from);
+            out += ",\"startLine\":" + std::to_string(location.begin.line);
+            out += ",\"startColumn\":" + std::to_string(location.begin.column);
+            out += ",\"endLine\":" + std::to_string(location.end.line);
+            out += ",\"endColumn\":" + std::to_string(location.end.column) + "}";
+        };
+        const std::string declarationModule = target->ownerModule.empty() ? module : target->ownerModule;
+        appendRange(declarationModule, target->declaration);
+        for (const std::string& other : modules)
+        {
+            Luau::ModulePtr otherMod;
+            const Luau::SourceModule* otherSource = nullptr;
+            if (other == module)
+            {
+                MemberUses uses;
+                uses.mod = mod.get();
+                uses.target = &*target;
+                uses.skipDeclaration = true;
+                source->root->visit(&uses);
+                std::sort(uses.uses.begin(), uses.uses.end(), [](const Luau::Location& a, const Luau::Location& b) {
+                    return a.begin < b.begin || (a.begin == b.begin && a.end < b.end);
+                });
+                uses.uses.erase(std::unique(uses.uses.begin(), uses.uses.end(), sameLocation), uses.uses.end());
+                for (const Luau::Location& use : uses.uses)
+                    appendRange(other, use);
+                continue;
+            }
+            if (!moduleSource(analysis, other, otherMod, otherSource) || !otherSource->root)
+                continue;
+            MemberUses uses;
+            uses.mod = otherMod.get();
+            uses.target = &*target;
+            otherSource->root->visit(&uses);
+            std::sort(uses.uses.begin(), uses.uses.end(), [](const Luau::Location& a, const Luau::Location& b) {
+                return a.begin < b.begin || (a.begin == b.begin && a.end < b.end);
+            });
+            uses.uses.erase(std::unique(uses.uses.begin(), uses.uses.end(), sameLocation), uses.uses.end());
+            for (const Luau::Location& use : uses.uses)
+                appendRange(other, use);
+        }
+        out += "]}";
+        return duplicate(out);
+    }
+    catch (...)
+    {
+        return duplicate("null");
     }
 }
 

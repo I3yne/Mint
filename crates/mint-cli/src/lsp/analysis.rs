@@ -50,6 +50,12 @@ unsafe extern "C" {
         line: c_int,
         column: c_int,
     ) -> *mut c_char;
+    fn mint_analysis_member_references(
+        handle: *mut c_void,
+        name: *const c_char,
+        line: c_int,
+        column: c_int,
+    ) -> *mut c_char;
     fn mint_analysis_completion(
         handle: *mut c_void,
         name: *const c_char,
@@ -92,6 +98,21 @@ impl GeneratedRange {
 pub struct Hover {
     pub type_text: String,
     pub range: Option<GeneratedRange>,
+}
+
+/// One generated range in a module, for references across modules.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberReference {
+    pub module: String,
+    pub range: GeneratedRange,
+}
+
+/// References of a member declared in a project module across all loaded
+/// modules; `owner` is the owning table type's name when it has one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberReferences {
+    pub owner: String,
+    pub ranges: Vec<MemberReference>,
 }
 
 /// One completion entry from the Luau autocomplete engine.
@@ -257,6 +278,42 @@ impl Engine {
             .flatten()
             .filter_map(GeneratedRange::from_json)
             .collect()
+    }
+
+    /// References of a member declared in a project module, across every
+    /// loaded module. The declaration is first, then the uses in order.
+    pub fn member_references(
+        &self,
+        name: &str,
+        line: u32,
+        column: u32,
+    ) -> Option<MemberReferences> {
+        let name = CString::new(name).ok()?;
+        let raw = unsafe {
+            mint_analysis_member_references(
+                self.raw,
+                name.as_ptr(),
+                c_int::try_from(line).ok()?,
+                c_int::try_from(column).ok()?,
+            )
+        };
+        let value: Value = serde_json::from_str(&take(raw)).ok()?;
+        if value.is_null() {
+            return None;
+        }
+        let owner = value["owner"].as_str().unwrap_or("").to_owned();
+        let ranges = value["ranges"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| {
+                Some(MemberReference {
+                    module: entry["module"].as_str()?.to_owned(),
+                    range: GeneratedRange::from_json(entry)?,
+                })
+            })
+            .collect();
+        Some(MemberReferences { owner, ranges })
     }
 
     /// Completion entries at a generated position.

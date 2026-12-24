@@ -1317,36 +1317,80 @@ struct InternalPlace {
     byte_column: u32,
 }
 
-/// Map each Rojo sourcemap file path (relative to the project root) to the
-/// node path used by the internal analysis resolver, for example
+/// Map each generated module (relative to the project root) to the node path
+/// used by the internal analysis resolver, for example
 /// `out/server/Shop.luau` -> `game/ServerScriptService/ServerCode/Shop`.
+/// The mapping comes from the project tree's `$path` entries, so it works
+/// when no generated module is on disk (the internal engine keeps them in
+/// memory and writes none).
 #[cfg(feature = "internal-luau")]
-fn sourcemap_node_paths(root: &Path, project: &Path) -> BTreeMap<String, String> {
-    use serde_json::Value;
-    fn walk(node: &Value, parent: &str, out: &mut BTreeMap<String, String>) {
-        let here = if parent.is_empty() {
-            "game".to_owned()
-        } else {
-            match node["name"].as_str() {
-                Some(name) if !name.is_empty() => format!("{parent}/{name}"),
-                _ => parent.to_owned(),
-            }
-        };
-        for file in node["filePaths"].as_array().into_iter().flatten() {
-            if let Some(file) = file.as_str() {
-                out.insert(file.replace('\\', "/"), here.clone());
-            }
-        }
-        for child in node["children"].as_array().into_iter().flatten() {
-            walk(child, &here, out);
-        }
-    }
+fn sourcemap_node_paths(
+    root: &Path,
+    project: &Path,
+    outputs: &[PathBuf],
+) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
-    let Ok(text) = mint_core::rojo_sourcemap::generate_json(&root.join(project)) else {
+    let Ok(mapping) = mint_core::rojo_sourcemap::node_paths(&root.join(project)) else {
         return out;
     };
-    if let Ok(value) = serde_json::from_str::<Value>(&text) {
-        walk(&value, "", &mut out);
+    for output in outputs {
+        let key = output.strip_prefix(root).map_or_else(
+            |_| output.to_string_lossy().into_owned(),
+            |relative| relative.to_string_lossy().replace('\\', "/"),
+        );
+        let mut best: Option<(&Path, &str)> = None;
+        for (base, node) in &mapping {
+            if base == output {
+                best = Some((base.as_path(), node.as_str()));
+                break;
+            }
+            let deeper = best.is_none_or(|(current, _)| {
+                base.components().count() > current.components().count()
+            });
+            if output.starts_with(base) && deeper {
+                best = Some((base.as_path(), node.as_str()));
+            }
+        }
+        let Some((base, prefix)) = best else {
+            continue;
+        };
+        if base == output {
+            out.insert(key, prefix.to_owned());
+            continue;
+        }
+        let Ok(relative) = output.strip_prefix(base) else {
+            continue;
+        };
+        let parts: Vec<String> = relative
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        let Some((last, parents)) = parts.split_last() else {
+            continue;
+        };
+        let mut stem = last.as_str();
+        for extension in [".luau", ".lua"] {
+            if let Some(rest) = stem.strip_suffix(extension) {
+                stem = rest;
+                break;
+            }
+        }
+        for suffix in [".server", ".client", ".plugin"] {
+            if let Some(rest) = stem.strip_suffix(suffix) {
+                stem = rest;
+                break;
+            }
+        }
+        let mut node = prefix.to_owned();
+        for parent in parents {
+            node.push('/');
+            node.push_str(parent);
+        }
+        if stem != "init" && !stem.is_empty() {
+            node.push('/');
+            node.push_str(stem);
+        }
+        out.insert(key, node);
     }
     out
 }
@@ -1470,48 +1514,89 @@ impl Server {
         (!locations.is_empty()).then_some(Value::Array(locations))
     }
 
-    /// References of the local variable, parameter, or member declared in this
-    /// module at a `.mint` position: its declaration range when that maps,
-    /// and the mapped uses.
+    /// References of the local variable or parameter at a `.mint` position, or
+    /// of a member declared in a project module (across loaded modules): the
+    /// declaration when it maps to `.mint`, and the mapped uses with their
+    /// file URIs. `owner` is the member's owning table type name, for a class
+    /// member declaration that lives in the type header.
     pub(super) fn internal_symbol_references(
         &self,
         at: &super::features::At,
-    ) -> Option<(Option<Value>, Vec<Value>)> {
+    ) -> Option<SymbolReferences> {
         let place = self.internal_place(at)?;
         let project = self.projects.get(&at.root)?;
         let engine = &project.internal.as_ref()?.engine;
-        let ranges = engine.references(
-            &place.module,
-            u32::try_from(place.line.saturating_sub(1)).ok()?,
-            place.byte_column,
-        );
-        if ranges.is_empty() {
-            return None;
-        }
-        let map = place.check.map(&place.output)?;
-        let generated = std::str::from_utf8(place.check.output(&place.output)?).ok()?;
-        let pair = Self::place_pair(&place, &map, generated);
-        let mut declaration = None;
-        let mut locations = Vec::new();
-        for (index, range) in ranges.into_iter().enumerate() {
+        let line = u32::try_from(place.line.saturating_sub(1)).ok()?;
+        let map_range = |module: &str, range: &super::analysis::GeneratedRange| {
+            let source = place
+                .check
+                .sources
+                .iter()
+                .find(|source| source.output.to_string_lossy() == module)?;
+            let map = place.check.map(&source.output)?;
+            let generated = std::str::from_utf8(place.check.output(&source.output)?).ok()?;
+            let pair = Pair::new(&map, &source.text, generated);
             let raw = json!({
                 "start": {"line": range.start_line, "character": range.start_column},
                 "end": {"line": range.end_line, "character": range.end_column},
             });
-            let Some(mapped) = exact_range(&pair, &raw, Encoding::Utf8, self.encoding) else {
+            let mapped = exact_range(&pair, &raw, Encoding::Utf8, self.encoding)?;
+            Some((self.uri_of(&source.path), mapped))
+        };
+        if let Some(member) = engine.member_references(&place.module, line, place.byte_column) {
+            let mut declaration = None;
+            let mut uses: Vec<(String, Value)> = Vec::new();
+            for (index, entry) in member.ranges.iter().enumerate() {
+                let Some(mapped) = map_range(&entry.module, &entry.range) else {
+                    continue;
+                };
+                if index == 0 {
+                    declaration = Some(mapped);
+                } else if !uses.contains(&mapped) {
+                    uses.push(mapped);
+                }
+            }
+            if let Some(declaration) = &declaration {
+                uses.retain(|use_| use_ != declaration);
+            }
+            return Some(SymbolReferences {
+                owner: Some(member.owner),
+                declaration,
+                uses,
+            });
+        }
+        let ranges = engine.references(&place.module, line, place.byte_column);
+        if ranges.is_empty() {
+            return None;
+        }
+        let mut declaration = None;
+        let mut uses: Vec<(String, Value)> = Vec::new();
+        for (index, range) in ranges.iter().enumerate() {
+            let Some(mapped) = map_range(&place.module, range) else {
                 continue;
             };
             if index == 0 {
                 declaration = Some(mapped);
-            } else if !locations.contains(&mapped) {
-                locations.push(mapped);
+            } else if !uses.contains(&mapped) {
+                uses.push(mapped);
             }
         }
         if let Some(declaration) = &declaration {
-            locations.retain(|range| range != declaration);
+            uses.retain(|use_| use_ != declaration);
         }
-        (declaration.is_some() || !locations.is_empty()).then_some((declaration, locations))
+        (declaration.is_some() || !uses.is_empty()).then_some(SymbolReferences {
+            owner: None,
+            declaration,
+            uses,
+        })
     }
+}
+
+#[cfg(feature = "internal-luau")]
+pub(super) struct SymbolReferences {
+    pub owner: Option<String>,
+    pub declaration: Option<(String, Value)>,
+    pub uses: Vec<(String, Value)>,
 }
 
 impl Server {
@@ -1565,7 +1650,8 @@ impl Server {
             config.type_strict
         );
         let editor = self.encoding;
-        let node_paths = sourcemap_node_paths(root, &config.project);
+        let outputs: Vec<PathBuf> = check.outputs.iter().map(|(path, _)| path.clone()).collect();
+        let node_paths = sourcemap_node_paths(root, &config.project, &outputs);
         let current: BTreeSet<String> = check
             .outputs
             .iter()
@@ -1617,6 +1703,8 @@ impl Server {
                     state.engine.remove_module(old);
                     state.nodes.remove(old);
                 }
+                // Put every module in the engine before checking any of them,
+                // so a require of a module later in the list resolves.
                 for (path, bytes) in &check.outputs {
                     if !is_module(path) {
                         continue;
@@ -1630,6 +1718,12 @@ impl Server {
                     state.nodes.insert(name.clone(), node.clone());
                     let text = std::str::from_utf8(bytes).unwrap_or("");
                     state.engine.set_module(&name, text, &node);
+                }
+                for (path, _) in &check.outputs {
+                    if !is_module(path) {
+                        continue;
+                    }
+                    let name = path.to_string_lossy().into_owned();
                     let diagnostics = state.engine.check(&name);
                     if diagnostics.is_empty() {
                         continue;

@@ -528,7 +528,7 @@ impl Server {
     }
 
     /// The URI the editor knows a file by.
-    fn uri_of(&self, path: &Path) -> String {
+    pub(super) fn uri_of(&self, path: &Path) -> String {
         match self.open_document(path) {
             Some((uri, _)) => uri.clone(),
             None => text::path_to_uri(path),
@@ -1200,44 +1200,74 @@ impl Server {
         }
         #[cfg(feature = "internal-luau")]
         if self.options.internal_engine
-            && let Some((declaration, uses)) = self.internal_symbol_references(&at)
+            && let Some(refs) = self.internal_symbol_references(&at)
         {
-            let uri = self.uri_of(&at.path);
+            let super::luau::SymbolReferences {
+                owner,
+                declaration,
+                uses,
+            } = refs;
             let declaration = declaration.or_else(|| {
                 let starts = text::line_starts(&at.text);
                 let content = text::line_text(&at.text, &starts, at.line - 1);
                 let (word, _, _) = word_and_qualifier(content, at.column)?;
-                self.own_member_declaration(&at, &word)
+                self.symbol_declaration(&at, owner.as_deref(), &word)
             });
-            let mut ranges = Vec::new();
+            let mut all: Vec<(String, Value)> = Vec::new();
             if include_declaration && let Some(declaration) = declaration {
-                ranges.push(declaration);
+                all.push(declaration);
             }
-            ranges.extend(uses);
-            let locations: Vec<Value> = ranges
+            for (uri, range) in uses {
+                if !all
+                    .iter()
+                    .any(|(known, other)| known == &uri && other == &range)
+                {
+                    all.push((uri, range));
+                }
+            }
+            let locations: Vec<Value> = all
                 .into_iter()
-                .map(|range| json!({"uri": uri, "range": range}))
+                .map(|(uri, range)| json!({"uri": uri, "range": range}))
                 .collect();
             return json!(locations);
         }
         Value::Null
     }
 
-    /// The declaration range of a member of the class in the current file,
-    /// for a member use whose generated property location does not map back
-    /// to `.mint` (class fields and methods are declared in the export type
-    /// block).
+    /// The declaration URI and range of a member whose generated property
+    /// location does not map back to `.mint` (class fields and methods are
+    /// declared in the export type block). `owner` is the owning class name
+    /// when the engine gave one; otherwise the current file's class is tried.
     #[cfg(feature = "internal-luau")]
-    fn own_member_declaration(&self, at: &At, word: &str) -> Option<Value> {
+    fn symbol_declaration(
+        &self,
+        at: &At,
+        owner: Option<&str>,
+        word: &str,
+    ) -> Option<(String, Value)> {
         let check = self
             .projects
             .get(&at.root)
             .and_then(|project| project.last.as_deref().or(project.compiled.as_deref()));
         let index = self.index(check, at);
+        let from = |entry: &Entry| -> Option<(String, Value)> {
+            let line = member_line(&entry.schema, word)?;
+            let location = self.location(entry, line, word);
+            Some((
+                location["uri"].as_str()?.to_owned(),
+                location["range"].clone(),
+            ))
+        };
+        if let Some(owner) = owner
+            && let Some(entry) = index.iter().find(|entry| {
+                entry.schema.class_name.as_deref() == Some(owner) || entry.schema.name == owner
+            })
+            && let Some(found) = from(entry)
+        {
+            return Some(found);
+        }
         let own = index.iter().find(|entry| entry.path == at.path)?;
-        let line = member_line(&own.schema, word)?;
-        let location = self.location(own, line, word);
-        Some(location["range"].clone())
+        from(own)
     }
 
     pub(super) fn prepare_rename(&self, params: &Value) -> Option<Value> {
@@ -1310,35 +1340,46 @@ impl Server {
         }
         #[cfg(feature = "internal-luau")]
         if self.options.internal_engine
-            && let Some((declaration, uses)) = self.internal_symbol_references(&at)
+            && let Some(refs) = self.internal_symbol_references(&at)
         {
+            let super::luau::SymbolReferences {
+                owner,
+                declaration,
+                uses,
+            } = refs;
             let declaration = declaration.or_else(|| {
                 let starts = text::line_starts(&at.text);
                 let content = text::line_text(&at.text, &starts, at.line - 1);
                 let (word, _, _) = word_and_qualifier(content, at.column)?;
-                self.own_member_declaration(&at, &word)
+                self.symbol_declaration(&at, owner.as_deref(), &word)
             });
-            let mut ranges: Vec<Value> = Vec::new();
-            for range in declaration.into_iter().chain(uses) {
-                if !ranges.contains(&range) {
-                    ranges.push(range);
+            let mut all: Vec<(String, Value)> = Vec::new();
+            for (uri, range) in declaration.into_iter().chain(uses) {
+                if !all
+                    .iter()
+                    .any(|(known, other)| known == &uri && other == &range)
+                {
+                    all.push((uri, range));
                 }
             }
-            let mut edits: Vec<Value> = ranges
-                .into_iter()
-                .map(|range| json!({"range": range, "newText": new_name}))
-                .collect();
-            edits.sort_by(|a, b| {
-                let key = |edit: &Value| {
-                    (
-                        edit["range"]["start"]["line"].as_u64().unwrap_or(0),
-                        edit["range"]["start"]["character"].as_u64().unwrap_or(0),
-                    )
-                };
-                key(b).cmp(&key(a))
-            });
             let mut changes: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
-            changes.insert(self.uri_of(&at.path), edits);
+            for (uri, range) in all {
+                changes
+                    .entry(uri)
+                    .or_default()
+                    .push(json!({"range": range, "newText": new_name}));
+            }
+            for edits in changes.values_mut() {
+                edits.sort_by(|a, b| {
+                    let key = |edit: &Value| {
+                        (
+                            edit["range"]["start"]["line"].as_u64().unwrap_or(0),
+                            edit["range"]["start"]["character"].as_u64().unwrap_or(0),
+                        )
+                    };
+                    key(b).cmp(&key(a))
+                });
+            }
             return rpc::response(id, json!({"changes": changes}));
         }
         rpc::response(id, Value::Null)

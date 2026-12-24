@@ -354,6 +354,90 @@ fn internal_engine_answers_local_references_and_rename() {
 }
 
 #[test]
+fn internal_engine_answers_member_references_across_files() {
+    const SHOP: &str = "className Shop\n\nvar hp: number = 100\n\nfunc Heal(amount: number): number\n    return hp + amount\nend\n";
+    const BUYER: &str = "className Buyer\n\nvar shop: Shop = Shop.new()\n\nfunc Run(): number\n    return shop.hp\nend\n";
+    let project = TempProject::new(
+        "internal-cross-refs",
+        "definitions = defs.d.luau\n",
+        &[("Shop.mint", SHOP), ("Buyer.mint", BUYER)],
+    );
+    std::fs::write(
+        project.0.join("defs.d.luau"),
+        "declare game: any\ndeclare workspace: any\ndeclare script: any\n",
+    )
+    .unwrap();
+    let mut client = Client::start();
+    client.initialize(
+        json!({}),
+        json!({
+            "luauEngine": "internal",
+            "luauDiagnostics": "live",
+            "debounceMs": 20,
+        }),
+    );
+    let shop = project.path("Shop.mint");
+    let buyer = project.path("Buyer.mint");
+    client.open(&shop, SHOP);
+    client.open(&buyer, BUYER);
+    client.settle();
+    assert!(
+        client.all_codes().is_empty(),
+        "{:?}: {:?}",
+        client.all_codes(),
+        client.shown(&buyer)
+    );
+
+    let refs = ask(
+        &mut client,
+        "textDocument/references",
+        &buyer,
+        position(BUYER, "return shop.hp", "shop.hp", 6),
+        json!({"context": {"includeDeclaration": true}}),
+    );
+    let entries = refs.as_array().cloned().unwrap_or_default();
+    let expected = [
+        (uri(&shop), word_range(SHOP, "var hp: number = 100", "hp")),
+        (uri(&shop), word_range(SHOP, "return hp + amount", "hp")),
+        (uri(&buyer), word_range(BUYER, "return shop.hp", "hp")),
+    ];
+    assert_eq!(entries.len(), expected.len(), "{refs}");
+    for (wanted_uri, wanted_range) in &expected {
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry["uri"].as_str() == Some(wanted_uri.as_str())
+                    && &entry["range"] == wanted_range),
+            "missing {wanted_uri} {wanted_range}: {refs}"
+        );
+    }
+
+    let rename = client.result(
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri(&buyer)},
+            "position": position(BUYER, "return shop.hp", "shop.hp", 6),
+            "newName": "health",
+        }),
+    );
+    let changes = rename["changes"].as_object().cloned().unwrap_or_default();
+    assert_eq!(changes.len(), 2, "{rename}");
+    for (wanted_uri, wanted_range) in &expected {
+        let file = changes
+            .get(wanted_uri)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            file.iter()
+                .any(|edit| &edit["range"] == wanted_range && edit["newText"] == "health"),
+            "missing {wanted_range} in {wanted_uri}: {rename}"
+        );
+    }
+    assert_eq!(client.shutdown(), 0);
+}
+
+#[test]
 fn internal_engine_shows_mint_declaration_hints() {
     let (_project, mut client, hero) = internal_client("internal-hints");
     let hints = client.result(

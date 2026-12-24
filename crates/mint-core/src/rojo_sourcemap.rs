@@ -905,6 +905,93 @@ pub fn generate(project_file: &Path) -> Result<SourcemapNode, String> {
     })
 }
 
+/// Filesystem paths the project tree maps into the DataModel, each with the
+/// node path it becomes: a `$path` directory maps to the node the directory
+/// is placed at (for example `out/shared` -> `game/ReplicatedStorage/Shared`),
+/// and a `$path` file maps to the node that file is placed at. Paths are
+/// canonical when they exist; a `$path` directory that does not exist yet is
+/// kept as written, joined to the project folder. Used to place generated
+/// modules without reading them from disk.
+pub fn node_paths(project_file: &Path) -> Result<Vec<(PathBuf, String)>, String> {
+    let project_path = std::fs::canonicalize(project_file).map_err(|error| {
+        format!(
+            "cannot read Rojo project {}: {error}",
+            project_file.display()
+        )
+    })?;
+    let mut out = Vec::new();
+    let mut stack = vec![project_path.clone()];
+    collect_node_paths(&project_path, "game", &mut out, &mut stack)?;
+    Ok(out)
+}
+
+fn collect_node_paths(
+    project_path: &Path,
+    root_node: &str,
+    out: &mut Vec<(PathBuf, String)>,
+    stack: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    let dir = project_path.parent().unwrap_or(Path::new(".")).to_owned();
+    let text = std::fs::read_to_string(project_path).map_err(|error| {
+        format!(
+            "cannot read Rojo project {}: {error}",
+            project_path.display()
+        )
+    })?;
+    let json = parse_jsonc(&text).map_err(|error| format!("invalid Rojo project JSON: {error}"))?;
+    let tree = json
+        .get("tree")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "invalid Rojo project: missing object `tree`".to_owned())?;
+    walk_node_paths(tree, &dir, root_node, out, stack)?;
+    Ok(())
+}
+
+fn walk_node_paths(
+    tree: &serde_json::Map<String, Value>,
+    dir: &Path,
+    node_path: &str,
+    out: &mut Vec<(PathBuf, String)>,
+    stack: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    for (name, value) in tree {
+        if name.starts_with('$') {
+            continue;
+        }
+        let Some(object) = value.as_object() else {
+            continue;
+        };
+        let child_path = format!("{node_path}/{name}");
+        if let Some(path_text) = object.get("$path").and_then(Value::as_str) {
+            let resolved = dir.join(path_text);
+            let nested_project =
+                path_text.ends_with(".project.json") || path_text.ends_with(".project.jsonc");
+            if nested_project {
+                let canonical = std::fs::canonicalize(&resolved).unwrap_or(resolved);
+                if !stack.contains(&canonical) && stack.len() < 32 {
+                    stack.push(canonical.clone());
+                    collect_node_paths(&canonical, &child_path, out, stack)?;
+                    stack.pop();
+                }
+            } else {
+                let exists = resolved.is_file() || resolved.is_dir();
+                let canonical = if exists {
+                    std::fs::canonicalize(&resolved).unwrap_or(resolved)
+                } else {
+                    resolved
+                };
+                let is_file =
+                    canonical.is_file() || (canonical.extension().is_some() && !canonical.is_dir());
+                if is_file || canonical.is_dir() || canonical.extension().is_none() {
+                    out.push((canonical, child_path.clone()));
+                }
+            }
+        }
+        walk_node_paths(object, dir, &child_path, out, stack)?;
+    }
+    Ok(())
+}
+
 /// Build the sourcemap and serialize it the way Rojo writes it (compact JSON;
 /// `null` when the project has no scripts).
 pub fn generate_json(project_file: &Path) -> Result<String, String> {
@@ -946,6 +1033,33 @@ mod tests {
             std::fs::create_dir_all(parent).unwrap();
         }
         std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn node_paths_map_output_directories_without_files_on_disk() {
+        let root = Temp(std::env::temp_dir().join(format!(
+            "mint-node-paths-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        )));
+        std::fs::create_dir_all(&root.0).unwrap();
+        let project = root.0.join("default.project.json");
+        std::fs::write(
+            &project,
+            r#"{"name":"L","tree":{"$className":"DataModel","ReplicatedStorage":{"Shared":{"$path":"out/shared"}},"ServerScriptService":{"Main":{"$path":"out/server/Main.luau"}}}}"#,
+        )
+        .unwrap();
+        let paths = node_paths(&project).unwrap();
+        let shared = root.0.join("out/shared");
+        let main = root.0.join("out/server/Main.luau");
+        assert!(
+            paths.contains(&(shared, "game/ReplicatedStorage/Shared".to_owned())),
+            "{paths:?}"
+        );
+        assert!(
+            paths.contains(&(main, "game/ServerScriptService/Main".to_owned())),
+            "{paths:?}"
+        );
     }
 
     #[test]

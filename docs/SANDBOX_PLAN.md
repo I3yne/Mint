@@ -353,10 +353,27 @@ what was not seen in an editor.
   `npm test` (47 pass) and `npm run package` pass; Zed checks all 20 pass
   (fetch needed a temporary `GIT_CONFIG_GLOBAL` with `safe.directory` for
   the cloud worktree; sitting checks used `MINT_BIN` to the built mint).
-- Still open: cross-file member references/rename and declaration-line
-  member targets; engine definitions into other modules/definitions file;
-  M5 incremental Mint index; formatting, code actions, Roblox docs, semantic
-  tokens and extension formatting/code action wiring.
+- Cross-file member references: the engine scans every loaded module for
+  uses of the member's owning table type (matching pointer, or defining
+  module + table name when the type graph was copied), and a class member
+  declaration in another file is found through the Mint schema by owning
+  class name. Tested with `Buyer.mint` (`var shop: Shop`; `shop.hp`) and
+  `Shop.mint`: references return both files (declaration + use in Shop, use
+  in Buyer) and rename produces edits in both.
+- Two defects found and fixed by that test: (1) after skipping `Preparer`,
+  the internal node paths came from a sourcemap built by reading `out/` from
+  disk, so with no `out/` a `require` could not resolve; `rojo_sourcemap::node_paths`
+  now maps project `$path` directories/files to node paths without files on
+  disk, and `sourcemap_node_paths` derives each generated module's node path
+  from it (unit test added). (2) The compiler thread checked each module as
+  soon as it was added to the engine, so a `require` of a module later in the
+  output list was `Unknown require`; all modules are now added before any is
+  checked. `type Shop = Shop.Shop` imports now check cleanly across files
+  (verified the same project passes `mint check` with luau-lsp 1.70.1).
+- Still open: declaration-line member targets; engine definitions into other
+  modules/definitions file; M5 incremental Mint index; formatting, code
+  actions, Roblox docs, semantic tokens and extension formatting/code action
+  wiring.
 
 ### 4.1 Zed (first)
 
