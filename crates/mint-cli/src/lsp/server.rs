@@ -69,6 +69,9 @@ pub struct Options {
     pub luau_diagnostics: LuauDiagnostics,
     /// Ask a second luau-lsp for completion and signature help in expressions and declaration initializers (D153).
     pub body_completion: bool,
+    /// Use the optional in-process Luau analysis engine for type diagnostics
+    /// instead of the external luau-lsp process (`luauEngine: "internal"`).
+    pub internal_engine: bool,
     /// Answer inlay hint requests with Mint declaration hints and luau-lsp body hints.
     pub inlay_hints: super::hints::HintSettings,
     /// The Rojo program for `rojo sourcemap`, or `"internal"` to build the
@@ -87,6 +90,7 @@ impl Default for Options {
             luau: true,
             luau_diagnostics: LuauDiagnostics::OnSave,
             body_completion: true,
+            internal_engine: false,
             inlay_hints: super::hints::HintSettings::default(),
             rojo: super::luau::INTERNAL_ROJO.to_owned(),
             trace: None,
@@ -141,6 +145,9 @@ impl Options {
         }
         if let Some(body) = value.get("bodyCompletion").and_then(Value::as_bool) {
             options.body_completion = body;
+        }
+        if value.get("luauEngine").and_then(Value::as_str) == Some("internal") {
+            options.internal_engine = true;
         }
         if let Some(hints) = value.get("inlayHints") {
             options.inlay_hints = super::hints::HintSettings::from_init_value(hints);
@@ -286,6 +293,10 @@ pub(super) struct Project {
     generation: u64,
     /// The cancel flag of the job that was sent last.
     cancel: Arc<AtomicBool>,
+    /// State of the optional in-process Luau analysis engine (feature
+    /// `internal-luau`).
+    #[cfg(feature = "internal-luau")]
+    pub(super) internal: Option<super::luau::InternalState>,
     /// When to send the next job; `None` when nothing changed since the last.
     deadline: Option<Instant>,
     /// A job for the current generation was sent and has not come back.
@@ -1056,6 +1067,8 @@ impl Server {
                     jobs,
                     generation: 0,
                     cancel: Arc::new(AtomicBool::new(false)),
+                    #[cfg(feature = "internal-luau")]
+                    internal: None,
                     deadline: None,
                     in_flight: false,
                     save: false,

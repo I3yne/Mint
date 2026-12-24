@@ -215,15 +215,61 @@ what was not seen in an editor.
   shutdown round trip (47 tests pass); the extension was compiled with `tsc`.
   Not yet checked inside a running VSCodium window.
 
-### 4.0b Sandbox round 3 progress (M6 partial)
+### 4.0b Sandbox round 3 progress (M3 foundation + M6 partial)
 
 - `mint lsp` now answers `textDocument/references`, `textDocument/prepareRename`
   and `textDocument/rename` for `className` / `struct` / `enum` / `interface`
   names across the project (open buffers included), skipping comments and
   strings. Members, locals, formatting and code actions remain unimplemented.
   Test: `lsp_navigation::references_and_rename_cover_class_declarations_and_uses`.
-- M3–M5 (vendored Luau Analysis engine, single engine, incremental index) are
-  still open.
+- M3 foundation: Luau `Common`, `Ast`, `Bytecode`, `Compiler`, `Config`, `VM`
+  and `Analysis` are vendored under `vendor/luau/` (MIT, commit
+  `c0e346edd89066b44dca174c9f54ce84c746a540`), with a Mint-written
+  `vendor/luau/CMakeLists.txt`, a C ABI wrapper in
+  `crates/mint-cli/cpp/mint_analysis.cpp`, `crates/mint-cli/build.rs` and Rust
+  FFI in `crates/mint-cli/src/lsp/analysis.rs`. All of it is behind the
+  optional Cargo feature `internal-luau`; a normal build does not compile C++
+  or Luau. `mint lsp` accepts `initializationOptions.luauEngine: "internal"`
+  in such a build and uses the in-process engine for type diagnostics
+  (modules kept in memory, cross-module `require` resolution through node
+  paths from the internal sourcemap, mapped to `.mint` files with the same
+  `luauDiagnostics` timing). Hover, body definition, completion, signature
+  help and luau-lsp inlay hints stay off in that mode; moving them into the
+  engine (M3 remainder) and the single-engine / incremental work (M4–M5) are
+  still open. No `luau-lsp` process is spawned in internal mode.
+- M3 foundation verified (2026-12-24): `cargo fmt --all -- --check` passes;
+  `cargo check -j1 -p mint-cli --features internal-luau --bin mint` passes;
+  `cargo test -p mint-cli --features internal-luau --bin mint lsp::analysis`
+  passes (3 tests); `cargo test -p mint-cli --features internal-luau --test
+  lsp_internal` passes (1 test: a type error in `Two.mint` becomes a
+  `Luau.*` diagnostic while no `luau-lsp start` line is logged). Internal
+  findings are now kept in `InternalState.mapped` and rebuilt by
+  `luau_refresh` (like luau-lsp findings), so `didSave`/`didChange` no longer
+  clears them. `build.rs` passes Cargo's `NUM_JOBS` to `cmake --build`
+  (default 1) so the Luau build does not need several compilers at once.
+  Not yet checked: default build without the feature, full `mint-cli` test
+  suite, `lsp_navigation`/`lsp_session`, extension `npm test`/package, Zed
+  checks, and the docs/site wording tests after this edit.
+- Local build note (this laptop has 3.8 GiB RAM): a plain `cargo test` with
+  the feature was OOM-killed during the parallel CMake build of Luau and the
+  debug link. It worked inside a memory-limited systemd user unit with
+  `NUM_JOBS=1`, `CARGO_INCREMENTAL=0` and the lld linker
+  (`CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER` pointing at a
+  `cc -fuse-ld=lld` wrapper). A machine with more RAM needs none of that.
+- Next steps for the cloud session (in order):
+  1. Commit `vendor/luau`, `build.rs`, `cpp/`, `analysis.rs`, `Cargo.toml`
+     feature, `lsp_internal.rs` and notices; then commit the server wiring
+     and docs (or split one commit; never stage `Cargo.lock`).
+  2. Run the default build/test checks without `--features internal-luau`
+     (`cargo test -p mint-cli --test lsp_navigation`, `--test lsp_session`,
+     extension `npm test`/`npm run package`, `scripts/zed_check.py`) to prove
+     the cfg gates keep the normal build intact.
+  3. Continue M3 remainder / M4: move hover, body definitions, completion,
+     signature help and inlay hints into the internal engine; then single
+     engine and incremental index (M5).
+  4. Continue M6: member/local references and rename, formatting, code
+     actions, Roblox docs, semantic tokens; add extension formatting/code
+     action wiring.
 - VSCodium live check: the packaged extension was installed in a temporary
   VSCodium 1.143 profile, a real window was opened on a `mint init` project,
   and the extension started `target/debug/mint lsp` and `luau-lsp`, writing

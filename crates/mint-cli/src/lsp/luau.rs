@@ -1272,6 +1272,52 @@ fn map_findings(
     ))
 }
 
+/// One project's in-process analysis engine and the generated modules it
+/// currently holds.
+#[cfg(feature = "internal-luau")]
+pub struct InternalState {
+    engine: super::analysis::Engine,
+    modules: BTreeSet<String>,
+    key: String,
+    /// The findings of the last check that compiled, each with the `.mint`
+    /// file and the hash of the source text it was mapped for.
+    mapped: Vec<(PathBuf, Vec<Value>, u64)>,
+}
+
+/// Map each Rojo sourcemap file path (relative to the project root) to the
+/// node path used by the internal analysis resolver, for example
+/// `out/server/Shop.luau` -> `game/ServerScriptService/ServerCode/Shop`.
+#[cfg(feature = "internal-luau")]
+fn sourcemap_node_paths(root: &Path, project: &Path) -> BTreeMap<String, String> {
+    use serde_json::Value;
+    fn walk(node: &Value, parent: &str, out: &mut BTreeMap<String, String>) {
+        let here = if parent.is_empty() {
+            "game".to_owned()
+        } else {
+            match node["name"].as_str() {
+                Some(name) if !name.is_empty() => format!("{parent}/{name}"),
+                _ => parent.to_owned(),
+            }
+        };
+        for file in node["filePaths"].as_array().into_iter().flatten() {
+            if let Some(file) = file.as_str() {
+                out.insert(file.replace('\\', "/"), here.clone());
+            }
+        }
+        for child in node["children"].as_array().into_iter().flatten() {
+            walk(child, &here, out);
+        }
+    }
+    let mut out = BTreeMap::new();
+    let Ok(text) = mint_core::rojo_sourcemap::generate_json(&root.join(project)) else {
+        return out;
+    };
+    if let Ok(value) = serde_json::from_str::<Value>(&text) {
+        walk(&value, "", &mut out);
+    }
+    out
+}
+
 impl Server {
     fn open_sources(&self, root: &Path) -> HashSet<PathBuf> {
         self.documents
@@ -1279,6 +1325,147 @@ impl Server {
             .filter(|document| document.root.as_deref() == Some(root))
             .map(|document| document.path.clone())
             .collect()
+    }
+
+    /// Type-check the generated modules of a successful check with the
+    /// in-process Luau analysis engine and publish diagnostics mapped back to
+    /// `.mint` files. This replaces the external luau-lsp process for type
+    /// diagnostics; hover, definitions inside bodies, completion and inlay
+    /// hints from luau-lsp stay off in this mode until the remaining features
+    /// move into the engine (M3/M4).
+    #[cfg(feature = "internal-luau")]
+    fn internal_after_check(&mut self, root: &Path, check: &Arc<Check>) {
+        if self.options.luau_diagnostics == super::server::LuauDiagnostics::BuildOnly {
+            if let Some(project) = self.projects.get_mut(root) {
+                project.luau_findings.clear();
+            }
+            return;
+        }
+        if check.failed {
+            let notes = self.paused_notes(root);
+            let mut findings: BTreeMap<PathBuf, Vec<Value>> = BTreeMap::new();
+            for (path, note) in notes {
+                findings.entry(path).or_default().push(note);
+            }
+            if let Some(project) = self.projects.get_mut(root) {
+                project.luau_findings = findings;
+            }
+            return;
+        }
+        let Some(config) = check.config.clone() else {
+            return;
+        };
+        let definitions_path = root.join(&config.definitions);
+        let Ok(definitions) = std::fs::read_to_string(&definitions_path) else {
+            self.info_once(&format!(
+                "Mint: the internal Luau engine cannot read definitions file {}.",
+                mint_core::paths::display_path(&config.definitions)
+            ));
+            return;
+        };
+        let key = format!(
+            "{}:{}:{}",
+            definitions_path.display(),
+            definitions.len(),
+            config.type_strict
+        );
+        let editor = self.encoding;
+        let node_paths = sourcemap_node_paths(root, &config.project);
+        let current: BTreeSet<String> = check
+            .outputs
+            .iter()
+            .filter(|(path, _)| is_module(path))
+            .map(|(path, _)| path.to_string_lossy().into_owned())
+            .collect();
+        let mut mapped_results: Vec<(PathBuf, Vec<Value>, u64)> = Vec::new();
+        let mut engine_error = None;
+        {
+            let Some(project) = self.projects.get_mut(root) else {
+                return;
+            };
+            if project
+                .internal
+                .as_ref()
+                .is_none_or(|state| state.key != key)
+            {
+                let new_solver = !config
+                    .analyzer_flags
+                    .iter()
+                    .any(|(name, value)| name == "LuauSolverV2" && value == "false");
+                match super::analysis::Engine::new(
+                    "@roblox",
+                    &definitions,
+                    config.type_strict,
+                    false,
+                    new_solver,
+                ) {
+                    Some(engine) => {
+                        project.internal = Some(InternalState {
+                            engine,
+                            modules: BTreeSet::new(),
+                            key: key.clone(),
+                            mapped: Vec::new(),
+                        });
+                    }
+                    None => {
+                        project.internal = None;
+                        engine_error = Some(format!(
+                            "Mint: the internal Luau engine could not load definitions file {}.",
+                            mint_core::paths::display_path(&config.definitions)
+                        ));
+                    }
+                }
+            }
+            if let Some(state) = project.internal.as_mut() {
+                for old in state.modules.difference(&current) {
+                    state.engine.remove_module(old);
+                }
+                for (path, bytes) in &check.outputs {
+                    if !is_module(path) {
+                        continue;
+                    }
+                    let name = path.to_string_lossy().into_owned();
+                    let relative = path.strip_prefix(root).map_or_else(
+                        |_| path.to_string_lossy().into_owned(),
+                        |relative| relative.to_string_lossy().replace('\\', "/"),
+                    );
+                    let node = node_paths.get(&relative).cloned().unwrap_or_default();
+                    let text = std::str::from_utf8(bytes).unwrap_or("");
+                    state.engine.set_module(&name, text, &node);
+                    let diagnostics = state.engine.check(&name);
+                    if diagnostics.is_empty() {
+                        continue;
+                    }
+                    let raw: Vec<Value> = diagnostics
+                        .iter()
+                        .map(|diagnostic| {
+                            json!({
+                                "range": {
+                                    "start": {"line": diagnostic.start_line, "character": diagnostic.start_column},
+                                    "end": {"line": diagnostic.end_line, "character": diagnostic.end_column},
+                                },
+                                "severity": diagnostic.severity,
+                                "code": diagnostic.code,
+                                "message": format!("{}: {}", diagnostic.code, diagnostic.message),
+                            })
+                        })
+                        .collect();
+                    if let Some(mapped) = map_findings(check, path, &raw, Encoding::Utf8, editor) {
+                        mapped_results.push(mapped);
+                    }
+                }
+                state.modules = current;
+                state.mapped = mapped_results;
+            }
+        }
+        if let Some(message) = engine_error {
+            self.info_once(&message);
+            if let Some(project) = self.projects.get_mut(root) {
+                project.luau_findings.clear();
+            }
+            return;
+        }
+        self.luau_refresh(root);
     }
 
     /// After a check: bring luau-lsp up to date, starting it when needed.
@@ -1291,6 +1478,19 @@ impl Server {
     ) {
         if !self.options.luau {
             return;
+        }
+        if self.options.internal_engine {
+            #[cfg(feature = "internal-luau")]
+            {
+                self.internal_after_check(root, check);
+                return;
+            }
+            #[cfg(not(feature = "internal-luau"))]
+            {
+                self.info_once(
+                    "Mint: luauEngine \"internal\" needs a build with the internal-luau feature; using luau-lsp instead.",
+                );
+            }
         }
         // What luau-lsp holds is the last check that was given to it. When
         // this one cannot be (Mint reports an error, so nothing was
@@ -1374,6 +1574,37 @@ impl Server {
             return;
         }
         let mut findings: BTreeMap<PathBuf, Vec<Value>> = BTreeMap::new();
+        if self.options.internal_engine {
+            #[cfg(feature = "internal-luau")]
+            let mapped = project
+                .internal
+                .as_ref()
+                .map(|state| state.mapped.clone())
+                .unwrap_or_default();
+            #[cfg(not(feature = "internal-luau"))]
+            let mapped: Vec<(PathBuf, Vec<Value>, u64)> = Vec::new();
+            for (path, list, mapped_for) in &mapped {
+                if self.options.luau_diagnostics == super::server::LuauDiagnostics::OnSave
+                    && self.documents.values().any(|d| d.path == *path && d.dirty)
+                {
+                    continue;
+                }
+                let current = self.source_text(path).map(|text| hash_of(text.as_bytes()));
+                if current == Some(*mapped_for) {
+                    findings
+                        .entry(path.clone())
+                        .or_default()
+                        .extend(list.iter().cloned());
+                }
+            }
+            for (path, note) in self.paused_notes(root) {
+                findings.entry(path).or_default().push(note);
+            }
+            if let Some(project) = self.projects.get_mut(root) {
+                project.luau_findings = findings;
+            }
+            return;
+        }
         for doc in project.luau.open.values() {
             let Some((path, list, mapped_for)) = &doc.mapped else {
                 continue;
