@@ -342,6 +342,10 @@ what was not seen in an editor.
   members are not answered yet.
 - Fixed three pre-existing clippy lints in `mint-core/src/rojo_sourcemap.rs`
   (`question_mark`, `unnecessary_option_map_or_else`, `expect_used`).
+- Fixed the stale unit test `setup::tests::required_summary_counts_are_right`
+  (Rojo is optional since check/lsp use the internal sourcemap; a missing
+  `luau-lsp` is what fails the required summary now). Full `mint-cli` bin
+  unit tests pass (130) and `mint-core` library tests pass (370 + 1 ignored).
 - Checks run (2026-12-24, cloud VM, headless): `cargo test -p mint-cli
   --features internal-luau --bin mint lsp::analysis` (6 passed); `--test
   lsp_internal` (4 passed); default `lsp_navigation` focused reference test
