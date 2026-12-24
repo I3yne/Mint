@@ -1470,9 +1470,10 @@ impl Server {
         (!locations.is_empty()).then_some(Value::Array(locations))
     }
 
-    /// References of the local variable or parameter at a `.mint` position:
-    /// its declaration range when that maps, and the mapped uses.
-    pub(super) fn internal_local_references(
+    /// References of the local variable, parameter, or member declared in this
+    /// module at a `.mint` position: its declaration range when that maps,
+    /// and the mapped uses.
+    pub(super) fn internal_symbol_references(
         &self,
         at: &super::features::At,
     ) -> Option<(Option<Value>, Vec<Value>)> {
@@ -1502,9 +1503,12 @@ impl Server {
             };
             if index == 0 {
                 declaration = Some(mapped);
-            } else {
+            } else if !locations.contains(&mapped) {
                 locations.push(mapped);
             }
+        }
+        if let Some(declaration) = &declaration {
+            locations.retain(|range| range != declaration);
         }
         (declaration.is_some() || !locations.is_empty()).then_some((declaration, locations))
     }

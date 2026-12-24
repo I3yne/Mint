@@ -365,6 +365,106 @@ bool sameLocation(const Luau::Location& a, const Luau::Location& b)
     return a.begin == b.begin && a.end == b.end;
 }
 
+struct PropertyHit
+{
+    const Luau::Property* property = nullptr;
+    Luau::TypeId owner = nullptr;
+};
+
+/// Find a property on a table type, looking through intersections and unions.
+std::optional<PropertyHit> lookupProperty(Luau::TypeId base, const std::string& name)
+{
+    std::vector<Luau::TypeId> work;
+    work.push_back(Luau::follow(base));
+    for (size_t i = 0; i < work.size() && i < 64; ++i)
+    {
+        Luau::TypeId type = Luau::follow(work[i]);
+        if (const Luau::TableType* table = Luau::get<Luau::TableType>(type))
+        {
+            auto found = table->props.find(name);
+            if (found != table->props.end())
+                return PropertyHit{&found->second, type};
+        }
+        else if (const Luau::IntersectionType* intersection = Luau::get<Luau::IntersectionType>(type))
+        {
+            for (Luau::TypeId part : intersection->parts)
+                work.push_back(part);
+        }
+        else if (const Luau::UnionType* uni = Luau::get<Luau::UnionType>(type))
+        {
+            for (Luau::TypeId part : uni->options)
+                work.push_back(part);
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<Luau::Location> propertyLocation(const Luau::Property& property)
+{
+    if (property.location)
+        return *property.location;
+    if (property.typeLocation)
+        return *property.typeLocation;
+    return std::nullopt;
+}
+
+struct MemberTarget
+{
+    std::string name;
+    Luau::Location declaration;
+    Luau::TypeId owner = nullptr;
+};
+
+/// The property written at `pos` (`obj.name`, `self:name`), when it is
+/// declared inside this module (a class member or a table field), not an
+/// external type such as a Roblox instance property.
+std::optional<MemberTarget> memberTargetAt(
+    Luau::Module& mod, const Luau::SourceModule& source, Luau::Position pos)
+{
+    if (!source.root)
+        return std::nullopt;
+    Luau::AstExpr* expr = Luau::findExprAtPosition(source, pos);
+    auto* index = expr ? expr->as<Luau::AstExprIndexName>() : nullptr;
+    if (!index || !index->index.value)
+        return std::nullopt;
+    if (!(index->indexLocation.begin <= pos && pos <= index->indexLocation.end))
+        return std::nullopt;
+    const Luau::TypeId* base = mod.astTypes.find(index->expr);
+    if (!base)
+        return std::nullopt;
+    auto hit = lookupProperty(*base, index->index.value);
+    if (!hit || !hit->property)
+        return std::nullopt;
+    auto location = propertyLocation(*hit->property);
+    if (!location || !within(source.root->location, *location))
+        return std::nullopt;
+    return MemberTarget{index->index.value, *location, hit->owner};
+}
+
+/// Uses of one property in a module: another `obj.name` / `self:name` whose
+/// base type has the same owning table type.
+struct MemberUses : Luau::AstVisitor
+{
+    Luau::Module* mod = nullptr;
+    const MemberTarget* target = nullptr;
+    std::vector<Luau::Location> uses;
+
+    bool visit(Luau::AstExprIndexName* node) override
+    {
+        if (node->index.value && target->name == node->index.value)
+        {
+            const Luau::TypeId* base = mod->astTypes.find(node->expr);
+            if (base)
+            {
+                auto hit = lookupProperty(*base, target->name);
+                if (hit && hit->owner == target->owner && !sameLocation(node->indexLocation, target->declaration))
+                    uses.push_back(node->indexLocation);
+            }
+        }
+        return true;
+    }
+};
+
 std::string typeText(Luau::TypeId type, bool forHover)
 {
     Luau::ToStringOptions opts;
@@ -917,9 +1017,10 @@ char* mint_analysis_definition(void* handle, const char* name, int line, int col
     }
 }
 
-/// References of a local variable or parameter at a position: a JSON array
-/// of generated ranges with the declaration first, then the uses in order.
-/// Empty when the position is not on a local, a parameter or a use of one.
+/// References of a local variable or parameter, or of a table/class member
+/// declared in this module, at a position: a JSON array of generated ranges
+/// with the declaration first, then the uses in order. Empty when the
+/// position is not on such a symbol.
 char* mint_analysis_references(void* handle, const char* name, int line, int column)
 {
     auto* analysis = static_cast<MintAnalysis*>(handle);
@@ -935,14 +1036,30 @@ char* mint_analysis_references(void* handle, const char* name, int line, int col
         LocalFinder finder;
         finder.pos = positionOf(line, column);
         source->root->visit(&finder);
-        if (!finder.target)
-            return duplicate("[]");
-        LocalUses uses;
-        uses.target = finder.target;
-        source->root->visit(&uses);
-        const Luau::Location declaration = finder.target->location;
+        Luau::Location declaration;
+        std::vector<Luau::Location> found;
+        if (finder.target)
+        {
+            LocalUses uses;
+            uses.target = finder.target;
+            source->root->visit(&uses);
+            declaration = finder.target->location;
+            found = uses.uses;
+        }
+        else
+        {
+            auto member = memberTargetAt(*mod, *source, finder.pos);
+            if (!member)
+                return duplicate("[]");
+            MemberUses uses;
+            uses.mod = mod.get();
+            uses.target = &*member;
+            source->root->visit(&uses);
+            declaration = member->declaration;
+            found = uses.uses;
+        }
         std::vector<Luau::Location> rest;
-        for (const Luau::Location& use : uses.uses)
+        for (const Luau::Location& use : found)
             if (!sameLocation(use, declaration))
                 rest.push_back(use);
         std::sort(rest.begin(), rest.end(), [](const Luau::Location& a, const Luau::Location& b) {

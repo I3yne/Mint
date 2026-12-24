@@ -1200,9 +1200,15 @@ impl Server {
         }
         #[cfg(feature = "internal-luau")]
         if self.options.internal_engine
-            && let Some((declaration, uses)) = self.internal_local_references(&at)
+            && let Some((declaration, uses)) = self.internal_symbol_references(&at)
         {
             let uri = self.uri_of(&at.path);
+            let declaration = declaration.or_else(|| {
+                let starts = text::line_starts(&at.text);
+                let content = text::line_text(&at.text, &starts, at.line - 1);
+                let (word, _, _) = word_and_qualifier(content, at.column)?;
+                self.own_member_declaration(&at, &word)
+            });
             let mut ranges = Vec::new();
             if include_declaration && let Some(declaration) = declaration {
                 ranges.push(declaration);
@@ -1217,6 +1223,23 @@ impl Server {
         Value::Null
     }
 
+    /// The declaration range of a member of the class in the current file,
+    /// for a member use whose generated property location does not map back
+    /// to `.mint` (class fields and methods are declared in the export type
+    /// block).
+    #[cfg(feature = "internal-luau")]
+    fn own_member_declaration(&self, at: &At, word: &str) -> Option<Value> {
+        let check = self
+            .projects
+            .get(&at.root)
+            .and_then(|project| project.last.as_deref().or(project.compiled.as_deref()));
+        let index = self.index(check, at);
+        let own = index.iter().find(|entry| entry.path == at.path)?;
+        let line = member_line(&own.schema, word)?;
+        let location = self.location(own, line, word);
+        Some(location["range"].clone())
+    }
+
     pub(super) fn prepare_rename(&self, params: &Value) -> Option<Value> {
         let at = self.at(params)?;
         let starts = text::line_starts(&at.text);
@@ -1226,7 +1249,7 @@ impl Server {
             name
         } else {
             #[cfg(feature = "internal-luau")]
-            if self.options.internal_engine && self.internal_local_references(&at).is_some() {
+            if self.options.internal_engine && self.internal_symbol_references(&at).is_some() {
                 word
             } else {
                 return None;
@@ -1287,11 +1310,22 @@ impl Server {
         }
         #[cfg(feature = "internal-luau")]
         if self.options.internal_engine
-            && let Some((declaration, uses)) = self.internal_local_references(&at)
+            && let Some((declaration, uses)) = self.internal_symbol_references(&at)
         {
-            let mut edits: Vec<Value> = declaration
+            let declaration = declaration.or_else(|| {
+                let starts = text::line_starts(&at.text);
+                let content = text::line_text(&at.text, &starts, at.line - 1);
+                let (word, _, _) = word_and_qualifier(content, at.column)?;
+                self.own_member_declaration(&at, &word)
+            });
+            let mut ranges: Vec<Value> = Vec::new();
+            for range in declaration.into_iter().chain(uses) {
+                if !ranges.contains(&range) {
+                    ranges.push(range);
+                }
+            }
+            let mut edits: Vec<Value> = ranges
                 .into_iter()
-                .chain(uses)
                 .map(|range| json!({"range": range, "newText": new_name}))
                 .collect();
             edits.sort_by(|a, b| {

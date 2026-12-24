@@ -318,6 +318,46 @@ what was not seen in an editor.
   binary from PyPI (`pip install --target /tmp/cmake-pip cmake`) was linked as
   `tools/cmake` for the feature build (not committed).
 
+### 4.0d Sandbox round 5 (M4 single-engine cleanup, M6 locals/members, project checks)
+
+- M4: with `luauEngine: "internal"` the compiler worker no longer runs
+  `Preparer` for checks (`Job.luau` is None) or for body probes
+  (`ProbeJob.prepare_luau` false, probe gets `Sync::in_memory()`). The engine
+  reads modules from memory, so `mint lsp` writes no generated module and no
+  `<cache>/lsp/sourcemap.json`. `lsp_internal` asserts both paths stay absent
+  while hover, definition, completion, signature help and hints still work.
+- Signature help: for a colon call (`self:Heal(...)` from Mint's `Heal(...)`),
+  the active parameter now counts the implicit `self` when the signature
+  lists it first. Tested with `Heal(left)` in `lsp_internal`.
+- M6 internal references/rename: the C++ engine now returns references for
+  locals and parameters (declaration + `AstExprLocal` uses) and for members
+  declared in the module (property owner type identity through `astTypes`;
+  class fields/methods and local table fields, including `self:Method(...)`
+  calls). The server answers `references`, `prepareRename` and `rename` in the
+  current file; a member declaration in the class body is filled from the
+  Mint schema when the generated property location does not map back.
+  Fixed `prepareRename` range off-by-one for class names too (test now checks
+  the range). Limits: member references stay inside the current file; a
+  cursor on a member declaration line, external/Roblox members and inherited
+  members are not answered yet.
+- Fixed three pre-existing clippy lints in `mint-core/src/rojo_sourcemap.rs`
+  (`question_mark`, `unnecessary_option_map_or_else`, `expect_used`).
+- Checks run (2026-12-24, cloud VM, headless): `cargo test -p mint-cli
+  --features internal-luau --bin mint lsp::analysis` (6 passed); `--test
+  lsp_internal` (4 passed); default `lsp_navigation` focused reference test
+  plus full `lsp_hints` (7), `lsp_body` (27), `lsp_diagnostics` (6),
+  `lsp_luau` (17); `mint-core rojo_sourcemap` library tests (14 + ignored
+  parity test passes with installed rojo); `cargo clippy -j1 -p mint-cli
+  --features internal-luau --bin mint -- -D warnings` and without the
+  feature both pass; `cargo fmt --all -- --check` passes; extension `npm ci`,
+  `npm test` (47 pass) and `npm run package` pass; Zed checks all 20 pass
+  (fetch needed a temporary `GIT_CONFIG_GLOBAL` with `safe.directory` for
+  the cloud worktree; sitting checks used `MINT_BIN` to the built mint).
+- Still open: cross-file member references/rename and declaration-line
+  member targets; engine definitions into other modules/definitions file;
+  M5 incremental Mint index; formatting, code actions, Roblox docs, semantic
+  tokens and extension formatting/code action wiring.
+
 ### 4.1 Zed (first)
 
 Current extension already has grammar, highlighting, outline, brackets,

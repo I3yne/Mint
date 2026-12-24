@@ -236,6 +236,120 @@ fn internal_engine_answers_local_references_and_rename() {
         edits.iter().all(|edit| edit["newText"] == "total"),
         "{rename}"
     );
+
+    // A class member declared in this module: bare `hp` uses, the declaration
+    // in the class body included.
+    let refs = ask(
+        &mut client,
+        "textDocument/references",
+        &hero,
+        position(HERO, "local left = hp - amount", "hp - amount", 0),
+        json!({"context": {"includeDeclaration": true}}),
+    );
+    let entries = refs.as_array().cloned().unwrap_or_default();
+    let member_ranges = [
+        word_range(HERO, "var hp: number = 100", "hp"),
+        word_range(HERO, "local left = hp - amount", "hp"),
+        word_range(HERO, "return hp + amount", "hp"),
+    ];
+    assert_eq!(entries.len(), member_ranges.len(), "{refs}");
+    for range in &member_ranges {
+        assert!(
+            entries.iter().any(|entry| &entry["range"] == range),
+            "missing {range}: {refs}"
+        );
+    }
+    let rename = client.result(
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri(&hero)},
+            "position": position(HERO, "local left = hp - amount", "hp - amount", 0),
+            "newName": "health",
+        }),
+    );
+    let edits = rename["changes"][uri(&hero)]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(edits.len(), member_ranges.len(), "{rename}");
+    for range in &member_ranges {
+        assert!(
+            edits
+                .iter()
+                .any(|edit| &edit["range"] == range && edit["newText"] == "health"),
+            "missing {range}: {rename}"
+        );
+    }
+    let prepared = ask(
+        &mut client,
+        "textDocument/prepareRename",
+        &hero,
+        position(HERO, "local left = hp - amount", "hp - amount", 0),
+        json!({}),
+    );
+    assert_eq!(prepared["placeholder"], "hp", "{prepared}");
+    assert_eq!(
+        prepared["range"],
+        word_range(HERO, "local left = hp - amount", "hp"),
+        "{prepared}"
+    );
+
+    // A method call `Heal(left)` (generated `self:Heal(left)`).
+    let refs = ask(
+        &mut client,
+        "textDocument/references",
+        &hero,
+        position(HERO, "local healed = Heal(left)", "Heal(left)", 1),
+        json!({"context": {"includeDeclaration": true}}),
+    );
+    let entries = refs.as_array().cloned().unwrap_or_default();
+    let method_ranges = [
+        word_range(HERO, "func Heal(amount: number): number", "Heal"),
+        word_range(HERO, "local healed = Heal(left)", "Heal"),
+    ];
+    assert_eq!(entries.len(), method_ranges.len(), "{refs}");
+    for range in &method_ranges {
+        assert!(
+            entries.iter().any(|entry| &entry["range"] == range),
+            "missing {range}: {refs}"
+        );
+    }
+
+    // A field of a local table: declaration inside the table and the use.
+    let refs = ask(
+        &mut client,
+        "textDocument/references",
+        &hero,
+        position(HERO, "local pick = values.a", "values.a", 7),
+        json!({"context": {"includeDeclaration": true}}),
+    );
+    let entries = refs.as_array().cloned().unwrap_or_default();
+    let table_declaration = json!({
+        "start": position(HERO, "local values = { a = 1, b = 2 }", "a = 1", 0),
+        "end": {
+            "line": position(HERO, "local values = { a = 1, b = 2 }", "a = 1", 0)["line"],
+            "character": position(HERO, "local values = { a = 1, b = 2 }", "a = 1", 0)["character"].as_u64().unwrap() + 1,
+        },
+    });
+    let use_start = position(HERO, "local pick = values.a", "values.a", 7);
+    let table_use = json!({
+        "start": use_start,
+        "end": {
+            "line": use_start["line"],
+            "character": use_start["character"].as_u64().unwrap() + 1,
+        },
+    });
+    assert_eq!(entries.len(), 2, "{refs}");
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry["range"] == table_declaration),
+        "missing {table_declaration}: {refs}"
+    );
+    assert!(
+        entries.iter().any(|entry| entry["range"] == table_use),
+        "missing {table_use}: {refs}"
+    );
     assert_eq!(client.shutdown(), 0);
 }
 
