@@ -330,8 +330,16 @@ mod tests {
     fn required_summary_counts_are_right() {
         let mut detections = synthetic();
         assert!(required_ok(&detections));
+        // Rojo is optional since checking and the LSP use Mint's internal
+        // sourcemap; luau-lsp is still required for type checking.
         for detection in &mut detections {
             if detection.spec.name == "rojo" {
+                detection.status = Status::Missing;
+            }
+        }
+        assert!(required_ok(&detections));
+        for detection in &mut detections {
+            if detection.spec.name == "luau-lsp" {
                 detection.status = Status::Missing;
             }
         }
