@@ -434,6 +434,62 @@ fn internal_engine_answers_member_references_across_files() {
             "missing {wanted_range} in {wanted_uri}: {rename}"
         );
     }
+
+    // The same references and rename from the member declaration line in
+    // Shop.mint (matched by class and member name).
+    let refs = ask(
+        &mut client,
+        "textDocument/references",
+        &shop,
+        position(SHOP, "var hp: number = 100", "hp", 1),
+        json!({"context": {"includeDeclaration": true}}),
+    );
+    let entries = refs.as_array().cloned().unwrap_or_default();
+    assert_eq!(entries.len(), expected.len(), "{refs}");
+    for (wanted_uri, wanted_range) in &expected {
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry["uri"].as_str() == Some(wanted_uri.as_str())
+                    && &entry["range"] == wanted_range),
+            "missing {wanted_uri} {wanted_range}: {refs}"
+        );
+    }
+    let prepared = ask(
+        &mut client,
+        "textDocument/prepareRename",
+        &shop,
+        position(SHOP, "var hp: number = 100", "hp", 1),
+        json!({}),
+    );
+    assert_eq!(prepared["placeholder"], "hp", "{prepared}");
+    assert_eq!(
+        prepared["range"],
+        word_range(SHOP, "var hp: number = 100", "hp"),
+        "{prepared}"
+    );
+    let rename = client.result(
+        "textDocument/rename",
+        json!({
+            "textDocument": {"uri": uri(&shop)},
+            "position": position(SHOP, "var hp: number = 100", "hp", 1),
+            "newName": "health",
+        }),
+    );
+    let changes = rename["changes"].as_object().cloned().unwrap_or_default();
+    assert_eq!(changes.len(), 2, "{rename}");
+    for (wanted_uri, wanted_range) in &expected {
+        let file = changes
+            .get(wanted_uri)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            file.iter()
+                .any(|edit| &edit["range"] == wanted_range && edit["newText"] == "health"),
+            "missing {wanted_range} in {wanted_uri}: {rename}"
+        );
+    }
     assert_eq!(client.shutdown(), 0);
 }
 

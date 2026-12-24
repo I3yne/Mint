@@ -56,6 +56,11 @@ unsafe extern "C" {
         line: c_int,
         column: c_int,
     ) -> *mut c_char;
+    fn mint_analysis_class_member_references(
+        handle: *mut c_void,
+        owner: *const c_char,
+        member: *const c_char,
+    ) -> *mut c_char;
     fn mint_analysis_completion(
         handle: *mut c_void,
         name: *const c_char,
@@ -297,23 +302,19 @@ impl Engine {
                 c_int::try_from(column).ok()?,
             )
         };
-        let value: Value = serde_json::from_str(&take(raw)).ok()?;
-        if value.is_null() {
-            return None;
-        }
-        let owner = value["owner"].as_str().unwrap_or("").to_owned();
-        let ranges = value["ranges"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| {
-                Some(MemberReference {
-                    module: entry["module"].as_str()?.to_owned(),
-                    range: GeneratedRange::from_json(entry)?,
-                })
-            })
-            .collect();
-        Some(MemberReferences { owner, ranges })
+        parse_member_references(&take(raw))
+    }
+
+    /// Uses of a class member by owning class name, across every loaded
+    /// module, for a cursor on the member's declaration line. There is no
+    /// declaration range in the result; the caller has it from the schema.
+    pub fn class_member_references(&self, owner: &str, member: &str) -> Option<MemberReferences> {
+        let owner = CString::new(owner).ok()?;
+        let member = CString::new(member).ok()?;
+        let raw = unsafe {
+            mint_analysis_class_member_references(self.raw, owner.as_ptr(), member.as_ptr())
+        };
+        parse_member_references(&take(raw))
     }
 
     /// Completion entries at a generated position.
@@ -378,6 +379,26 @@ impl Drop for Engine {
     fn drop(&mut self) {
         unsafe { mint_analysis_destroy(self.raw) };
     }
+}
+
+fn parse_member_references(text: &str) -> Option<MemberReferences> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    if value.is_null() {
+        return None;
+    }
+    let owner = value["owner"].as_str().unwrap_or("").to_owned();
+    let ranges = value["ranges"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            Some(MemberReference {
+                module: entry["module"].as_str()?.to_owned(),
+                range: GeneratedRange::from_json(entry)?,
+            })
+        })
+        .collect();
+    Some(MemberReferences { owner, ranges })
 }
 
 fn parse(text: &str) -> Vec<Diagnostic> {

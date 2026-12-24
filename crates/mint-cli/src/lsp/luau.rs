@@ -1514,6 +1514,29 @@ impl Server {
         (!locations.is_empty()).then_some(Value::Array(locations))
     }
 
+    /// Map one generated range of a checked module back to its `.mint` file
+    /// and range, with the editor URI and encoding.
+    fn map_generated_range(
+        &self,
+        check: &Check,
+        module: &str,
+        range: &super::analysis::GeneratedRange,
+    ) -> Option<(String, Value)> {
+        let source = check
+            .sources
+            .iter()
+            .find(|source| source.output.to_string_lossy() == module)?;
+        let map = check.map(&source.output)?;
+        let generated = std::str::from_utf8(check.output(&source.output)?).ok()?;
+        let pair = Pair::new(&map, &source.text, generated);
+        let raw = json!({
+            "start": {"line": range.start_line, "character": range.start_column},
+            "end": {"line": range.end_line, "character": range.end_column},
+        });
+        let mapped = exact_range(&pair, &raw, Encoding::Utf8, self.encoding)?;
+        Some((self.uri_of(&source.path), mapped))
+    }
+
     /// References of the local variable or parameter at a `.mint` position, or
     /// of a member declared in a project module (across loaded modules): the
     /// declaration when it maps to `.mint`, and the mapped uses with their
@@ -1527,27 +1550,13 @@ impl Server {
         let project = self.projects.get(&at.root)?;
         let engine = &project.internal.as_ref()?.engine;
         let line = u32::try_from(place.line.saturating_sub(1)).ok()?;
-        let map_range = |module: &str, range: &super::analysis::GeneratedRange| {
-            let source = place
-                .check
-                .sources
-                .iter()
-                .find(|source| source.output.to_string_lossy() == module)?;
-            let map = place.check.map(&source.output)?;
-            let generated = std::str::from_utf8(place.check.output(&source.output)?).ok()?;
-            let pair = Pair::new(&map, &source.text, generated);
-            let raw = json!({
-                "start": {"line": range.start_line, "character": range.start_column},
-                "end": {"line": range.end_line, "character": range.end_column},
-            });
-            let mapped = exact_range(&pair, &raw, Encoding::Utf8, self.encoding)?;
-            Some((self.uri_of(&source.path), mapped))
-        };
         if let Some(member) = engine.member_references(&place.module, line, place.byte_column) {
             let mut declaration = None;
             let mut uses: Vec<(String, Value)> = Vec::new();
             for (index, entry) in member.ranges.iter().enumerate() {
-                let Some(mapped) = map_range(&entry.module, &entry.range) else {
+                let Some(mapped) =
+                    self.map_generated_range(&place.check, &entry.module, &entry.range)
+                else {
                     continue;
                 };
                 if index == 0 {
@@ -1572,7 +1581,7 @@ impl Server {
         let mut declaration = None;
         let mut uses: Vec<(String, Value)> = Vec::new();
         for (index, range) in ranges.iter().enumerate() {
-            let Some(mapped) = map_range(&place.module, range) else {
+            let Some(mapped) = self.map_generated_range(&place.check, &place.module, range) else {
                 continue;
             };
             if index == 0 {
@@ -1587,6 +1596,34 @@ impl Server {
         (declaration.is_some() || !uses.is_empty()).then_some(SymbolReferences {
             owner: None,
             declaration,
+            uses,
+        })
+    }
+
+    /// Uses of a class member named `member` across every loaded module, for
+    /// a cursor on its declaration line (where no generated position exists).
+    /// The declaration range is left for the caller to fill from the schema.
+    pub(super) fn internal_declaration_references(
+        &self,
+        at: &super::features::At,
+        class: &str,
+        member: &str,
+    ) -> Option<SymbolReferences> {
+        let project = self.projects.get(&at.root)?;
+        let check = project.compiled.clone()?;
+        let engine = &project.internal.as_ref()?.engine;
+        let found = engine.class_member_references(class, member)?;
+        let mut uses: Vec<(String, Value)> = Vec::new();
+        for entry in &found.ranges {
+            if let Some(mapped) = self.map_generated_range(&check, &entry.module, &entry.range)
+                && !uses.contains(&mapped)
+            {
+                uses.push(mapped);
+            }
+        }
+        Some(SymbolReferences {
+            owner: Some(found.owner),
+            declaration: None,
             uses,
         })
     }

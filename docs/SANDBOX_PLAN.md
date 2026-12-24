@@ -353,6 +353,12 @@ what was not seen in an editor.
   `npm test` (47 pass) and `npm run package` pass; Zed checks all 20 pass
   (fetch needed a temporary `GIT_CONFIG_GLOBAL` with `safe.directory` for
   the cloud worktree; sitting checks used `MINT_BIN` to the built mint).
+- Declaration-line member references: a cursor on a class member declaration
+  line (`var hp`, `func Heal`) resolves the owning class and member name
+  through the Mint schema and asks the engine for uses of that named member
+  of that class across all loaded modules (`mint_analysis_class_member_references`);
+  references/rename from `var hp` in Shop.mint now include the use in
+  Buyer.mint too (tested).
 - Cross-file member references: the engine scans every loaded module for
   uses of the member's owning table type (matching pointer, or defining
   module + table name when the type graph was copied), and a class member
@@ -370,10 +376,10 @@ what was not seen in an editor.
   output list was `Unknown require`; all modules are now added before any is
   checked. `type Shop = Shop.Shop` imports now check cleanly across files
   (verified the same project passes `mint check` with luau-lsp 1.70.1).
-- Still open: declaration-line member targets; engine definitions into other
-  modules/definitions file; M5 incremental Mint index; formatting, code
-  actions, Roblox docs, semantic tokens and extension formatting/code action
-  wiring.
+- Still open: engine definitions into other modules/definitions file;
+  external inherited-member references; M5 incremental Mint index;
+  formatting, code actions, Roblox docs, semantic tokens and extension
+  formatting/code action wiring.
 
 ### 4.1 Zed (first)
 

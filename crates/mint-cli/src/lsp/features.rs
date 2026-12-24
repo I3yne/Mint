@@ -1200,7 +1200,7 @@ impl Server {
         }
         #[cfg(feature = "internal-luau")]
         if self.options.internal_engine
-            && let Some(refs) = self.internal_symbol_references(&at)
+            && let Some(refs) = self.internal_references_for(&at)
         {
             let super::luau::SymbolReferences {
                 owner,
@@ -1232,6 +1232,52 @@ impl Server {
             return json!(locations);
         }
         Value::Null
+    }
+
+    /// References for the in-process engine: a local/parameter or member use,
+    /// or a cursor on a class member declaration line (matched by class and
+    /// member name).
+    #[cfg(feature = "internal-luau")]
+    fn internal_references_for(&self, at: &At) -> Option<super::luau::SymbolReferences> {
+        if let Some(refs) = self.internal_symbol_references(at) {
+            return Some(refs);
+        }
+        let starts = text::line_starts(&at.text);
+        let content = text::line_text(&at.text, &starts, at.line - 1);
+        let (word, _, _) = word_and_qualifier(content, at.column)?;
+        let (class, declaration) = self.own_member_at(at, &word)?;
+        let mut refs = self.internal_declaration_references(at, &class, &word)?;
+        refs.declaration = Some(declaration);
+        Some(refs)
+    }
+
+    /// The class name and declaration URI/range of a member declared on the
+    /// cursor's line in the current file.
+    #[cfg(feature = "internal-luau")]
+    fn own_member_at(&self, at: &At, word: &str) -> Option<(String, (String, Value))> {
+        let check = self
+            .projects
+            .get(&at.root)
+            .and_then(|project| project.last.as_deref().or(project.compiled.as_deref()));
+        let index = self.index(check, at);
+        let own = index.iter().find(|entry| entry.path == at.path)?;
+        if member_line(&own.schema, word) != Some(at.line) {
+            return None;
+        }
+        let class = own
+            .schema
+            .class_name
+            .clone()
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| own.schema.name.clone());
+        let location = self.location(own, at.line, word);
+        Some((
+            class,
+            (
+                location["uri"].as_str()?.to_owned(),
+                location["range"].clone(),
+            ),
+        ))
     }
 
     /// The declaration URI and range of a member whose generated property
@@ -1279,7 +1325,7 @@ impl Server {
             name
         } else {
             #[cfg(feature = "internal-luau")]
-            if self.options.internal_engine && self.internal_symbol_references(&at).is_some() {
+            if self.options.internal_engine && self.internal_references_for(&at).is_some() {
                 word
             } else {
                 return None;
@@ -1340,7 +1386,7 @@ impl Server {
         }
         #[cfg(feature = "internal-luau")]
         if self.options.internal_engine
-            && let Some(refs) = self.internal_symbol_references(&at)
+            && let Some(refs) = self.internal_references_for(&at)
         {
             let super::luau::SymbolReferences {
                 owner,

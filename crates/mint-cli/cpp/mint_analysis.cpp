@@ -474,6 +474,38 @@ std::optional<MemberTarget> memberTargetAt(
     return MemberTarget{index->index.value, *location, hit->owner, ownerName, ownerModule};
 }
 
+/// Uses of a named member of a class in a module, matched by the owning
+/// table type's name (for a cursor on the member declaration line, where no
+/// generated position exists).
+struct NamedMemberUses : Luau::AstVisitor
+{
+    Luau::Module* mod = nullptr;
+    std::string name;
+    std::string ownerName;
+    std::vector<Luau::Location> uses;
+
+    bool visit(Luau::AstExprIndexName* node) override
+    {
+        if (node->index.value && name == node->index.value && !ownerName.empty())
+        {
+            const Luau::TypeId* base = mod->astTypes.find(node->expr);
+            if (base)
+            {
+                auto hit = lookupProperty(*base, name);
+                if (hit)
+                {
+                    std::string hitName;
+                    std::string hitModule;
+                    ownerInfo(hit->owner, hitName, hitModule);
+                    if (hitName == ownerName)
+                        uses.push_back(node->indexLocation);
+                }
+            }
+        }
+        return true;
+    }
+};
+
 /// Uses of one property in a module: another `obj.name` / `self:name` whose
 /// base type has the same owning table type.
 struct MemberUses : Luau::AstVisitor
@@ -1188,6 +1220,63 @@ char* mint_analysis_member_references(void* handle, const char* name, int line, 
             MemberUses uses;
             uses.mod = otherMod.get();
             uses.target = &*target;
+            otherSource->root->visit(&uses);
+            std::sort(uses.uses.begin(), uses.uses.end(), [](const Luau::Location& a, const Luau::Location& b) {
+                return a.begin < b.begin || (a.begin == b.begin && a.end < b.end);
+            });
+            uses.uses.erase(std::unique(uses.uses.begin(), uses.uses.end(), sameLocation), uses.uses.end());
+            for (const Luau::Location& use : uses.uses)
+                appendRange(other, use);
+        }
+        out += "]}";
+        return duplicate(out);
+    }
+    catch (...)
+    {
+        return duplicate("null");
+    }
+}
+
+/// Uses of a class member named `member` across every loaded module, matched
+/// through the owning table type name `owner` (the class name). Returns the
+/// same shape as `mint_analysis_member_references` with no declaration entry:
+/// `{"owner":"Hero","ranges":[...]}`.
+char* mint_analysis_class_member_references(void* handle, const char* owner, const char* member)
+{
+    auto* analysis = static_cast<MintAnalysis*>(handle);
+    if (!analysis || !owner || !member || !owner[0] || !member[0])
+        return duplicate("null");
+    try
+    {
+        std::vector<std::string> modules;
+        modules.reserve(analysis->sources.size());
+        for (const auto& entry : analysis->sources)
+            modules.push_back(entry.first);
+        std::string out = "{\"owner\":";
+        appendEscaped(out, owner);
+        out += ",\"ranges\":[";
+        bool first = true;
+        auto appendRange = [&](const std::string& from, const Luau::Location& location) {
+            if (!first)
+                out += ",";
+            first = false;
+            out += "{\"module\":";
+            appendEscaped(out, from);
+            out += ",\"startLine\":" + std::to_string(location.begin.line);
+            out += ",\"startColumn\":" + std::to_string(location.begin.column);
+            out += ",\"endLine\":" + std::to_string(location.end.line);
+            out += ",\"endColumn\":" + std::to_string(location.end.column) + "}";
+        };
+        for (const std::string& other : modules)
+        {
+            Luau::ModulePtr otherMod;
+            const Luau::SourceModule* otherSource = nullptr;
+            if (!moduleSource(analysis, other, otherMod, otherSource) || !otherSource->root)
+                continue;
+            NamedMemberUses uses;
+            uses.mod = otherMod.get();
+            uses.name = member;
+            uses.ownerName = owner;
             otherSource->root->visit(&uses);
             std::sort(uses.uses.begin(), uses.uses.end(), [](const Luau::Location& a, const Luau::Location& b) {
                 return a.begin < b.begin || (a.begin == b.begin && a.end < b.end);
