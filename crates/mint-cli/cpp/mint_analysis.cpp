@@ -1,5 +1,8 @@
 // C ABI wrapper around Luau's Analysis library for Mint's language server.
 // MIT-licensed Luau source is vendored under vendor/luau.
+#include "Luau/Ast.h"
+#include "Luau/AstQuery.h"
+#include "Luau/Autocomplete.h"
 #include "Luau/BuiltinDefinitions.h"
 #include "Luau/Config.h"
 #include "Luau/ConfigResolver.h"
@@ -9,6 +12,15 @@
 #include "Luau/Linter.h"
 #include "Luau/LinterConfig.h"
 #include "Luau/Common.h"
+#include "Luau/Module.h"
+#include "Luau/Scope.h"
+#include "Luau/ToString.h"
+#include "Luau/Type.h"
+#include "Luau/TypePack.h"
+#include "Luau/Location.h"
+
+#include <algorithm>
+#include <vector>
 
 LUAU_FASTINT(LuauTarjanChildLimit)
 LUAU_FASTINT(LuauTableTypeMaximumStringifierLength)
@@ -233,6 +245,347 @@ char* duplicate(const std::string& value)
     return result;
 }
 
+Luau::Position positionOf(int line, int column)
+{
+    return Luau::Position{static_cast<unsigned>(line < 0 ? 0 : line), static_cast<unsigned>(column < 0 ? 0 : column)};
+}
+
+bool moduleSource(MintAnalysis* analysis, const std::string& module, Luau::ModulePtr& mod, const Luau::SourceModule*& source)
+{
+    if (!analysis || !analysis->frontend)
+        return false;
+    analysis->frontend->check(module);
+    mod = analysis->frontend->moduleResolver.getModule(module);
+    source = analysis->frontend->getSourceModule(module);
+    return mod && source;
+}
+
+void appendLocation(std::string& out, const Luau::Location& location)
+{
+    out += "{\"startLine\":" + std::to_string(location.begin.line);
+    out += ",\"startColumn\":" + std::to_string(location.begin.column);
+    out += ",\"endLine\":" + std::to_string(location.end.line);
+    out += ",\"endColumn\":" + std::to_string(location.end.column) + "}";
+}
+
+bool within(const Luau::Location& outer, const Luau::Location& inner)
+{
+    return outer.begin <= inner.begin && inner.end <= outer.end;
+}
+
+/// The location of the innermost AST node at a position, narrowed to the
+/// member name for `a.b` / `a:b`.
+std::optional<Luau::Location> nodeRangeAt(const Luau::SourceModule& source, Luau::Position pos)
+{
+    std::vector<Luau::AstNode*> ancestry = Luau::findAstAncestryOfPosition(source, pos);
+    if (ancestry.empty())
+        return std::nullopt;
+    Luau::AstNode* node = ancestry.back();
+    if (Luau::AstExpr* expr = node->asExpr())
+    {
+        if (auto* index = expr->as<Luau::AstExprIndexName>())
+            return index->indexLocation;
+        return expr->location;
+    }
+    return node->location;
+}
+
+std::string typeText(Luau::TypeId type, bool forHover)
+{
+    Luau::ToStringOptions opts;
+    opts.functionTypeArguments = true;
+    opts.useLineBreaks = false;
+    if (forHover)
+        opts.maxTypeLength = 0;
+    return Luau::toString(Luau::follow(type), opts);
+}
+
+std::string signatureParamText(Luau::TypeId type)
+{
+    Luau::ToStringOptions opts;
+    opts.functionTypeArguments = true;
+    return Luau::toString(Luau::follow(type), opts);
+}
+
+std::string signaturePackText(Luau::TypePackId pack)
+{
+    Luau::ToStringOptions opts;
+    opts.functionTypeArguments = true;
+    return Luau::toString(pack, opts);
+}
+
+std::string simpleExprName(Luau::AstExpr* expr)
+{
+    if (!expr)
+        return "";
+    if (auto* index = expr->as<Luau::AstExprIndexName>())
+        return index->index.value ? index->index.value : "";
+    if (auto* local = expr->as<Luau::AstExprLocal>())
+        return local->local && local->local->name.value ? local->local->name.value : "";
+    if (auto* global = expr->as<Luau::AstExprGlobal>())
+        return global->name.value ? global->name.value : "";
+    return "";
+}
+
+void appendSignature(std::string& out, bool& first, const std::string& name, const Luau::FunctionType& function)
+{
+    Luau::ToStringOptions opts;
+    opts.functionTypeArguments = true;
+    std::string label = Luau::toStringNamedFunction(name.empty() ? "function" : "function " + name, function, opts);
+
+    std::vector<std::string> parameters;
+    Luau::TypePackId args = Luau::follow(function.argTypes);
+    if (const Luau::TypePack* pack = Luau::get<Luau::TypePack>(args))
+    {
+        for (size_t i = 0; i < pack->head.size(); ++i)
+        {
+            std::string type = signatureParamText(pack->head[i]);
+            if (i < function.argNames.size() && function.argNames[i])
+                parameters.push_back(function.argNames[i]->name + ": " + type);
+            else
+                parameters.push_back(type);
+        }
+        if (pack->tail)
+        {
+            if (const Luau::VariadicTypePack* variadic = Luau::get<Luau::VariadicTypePack>(Luau::follow(*pack->tail)))
+            {
+                if (!variadic->hidden)
+                    parameters.push_back("..." + signatureParamText(variadic->ty));
+            }
+            else
+                parameters.push_back("..." + signaturePackText(*pack->tail));
+        }
+    }
+
+    if (!first)
+        out += ',';
+    first = false;
+    out += "{\"label\":";
+    appendEscaped(out, label);
+    out += ",\"parameters\":[";
+    bool firstParam = true;
+    for (const auto& parameter : parameters)
+    {
+        if (!firstParam)
+            out += ',';
+        firstParam = false;
+        out += "{\"label\":";
+        appendEscaped(out, parameter);
+        out += "}";
+    }
+    out += "]}";
+}
+
+void appendFunctionTypeSignatures(std::string& out, bool& first, const std::string& name, Luau::TypeId type)
+{
+    type = Luau::follow(type);
+    if (const Luau::FunctionType* function = Luau::get<Luau::FunctionType>(type))
+    {
+        appendSignature(out, first, name, *function);
+        return;
+    }
+    if (const Luau::IntersectionType* intersection = Luau::get<Luau::IntersectionType>(type))
+    {
+        for (Luau::TypeId part : intersection->parts)
+        {
+            part = Luau::follow(part);
+            if (const Luau::FunctionType* function = Luau::get<Luau::FunctionType>(part))
+                appendSignature(out, first, name, *function);
+        }
+    }
+}
+
+/// Byte offset of a Luau position in the module's source text.
+size_t offsetOf(const std::string& text, Luau::Position pos)
+{
+    size_t offset = 0;
+    unsigned line = 0;
+    while (line < pos.line && offset < text.size())
+    {
+        if (text[offset] == '\n')
+            ++line;
+        ++offset;
+    }
+    return std::min(text.size(), offset + pos.column);
+}
+
+/// Count top-level commas between two byte offsets (strings and comments are
+/// skipped; nested brackets are ignored).
+bool usefulHintType(Luau::TypeId type)
+{
+    type = Luau::follow(type);
+    if (Luau::get<Luau::AnyType>(type) || Luau::get<Luau::UnknownType>(type) || Luau::get<Luau::ErrorType>(type) ||
+        Luau::get<Luau::NeverType>(type) || Luau::get<Luau::FreeType>(type) || Luau::get<Luau::BlockedType>(type))
+        return false;
+    if (const Luau::PrimitiveType* primitive = Luau::get<Luau::PrimitiveType>(type))
+        if (primitive->type == Luau::PrimitiveType::NilType)
+            return false;
+    if (const Luau::TableType* table = Luau::get<Luau::TableType>(type))
+    {
+        if (table->props.empty() && !table->indexer)
+            return false;
+    }
+    return true;
+}
+
+struct HintCollector : Luau::AstVisitor
+{
+    const Luau::Module& module;
+    const Luau::SourceModule& source;
+    std::vector<std::string> entries;
+
+    HintCollector(const Luau::Module& module, const Luau::SourceModule& source)
+        : module(module)
+        , source(source)
+    {
+    }
+
+    void add(Luau::Position position, const std::string& label, int kind, bool padRight)
+    {
+        std::string out = "{\"position\":{\"line\":" + std::to_string(position.line);
+        out += ",\"character\":" + std::to_string(position.column);
+        out += "},\"label\":";
+        appendEscaped(out, label);
+        out += ",\"kind\":" + std::to_string(kind);
+        out += ",\"paddingLeft\":false,\"paddingRight\":";
+        out += padRight ? "true}" : "false}";
+        entries.push_back(std::move(out));
+    }
+
+    void addType(Luau::Position position, Luau::TypeId type)
+    {
+        if (!usefulHintType(type))
+            return;
+        std::string text = typeText(type, false);
+        if (text.empty() || text == "any" || text == "nil" || text == "{}" || text.find("*unknown*") != std::string::npos ||
+            text.find("*error*") != std::string::npos)
+            return;
+        add(position, ": " + text, 1, false);
+    }
+
+    bool visit(Luau::AstStatLocal* node) override
+    {
+        for (size_t i = 0; i < node->vars.size && i < node->values.size; ++i)
+        {
+            Luau::AstLocal* var = node->vars.data[i];
+            if (!var || var->annotation)
+                continue;
+            if (const Luau::TypeId* type = module.astTypes.find(node->values.data[i]))
+                addType(var->location.end, *type);
+        }
+        return true;
+    }
+
+    bool visit(Luau::AstStatFor* node) override
+    {
+        if (node->var && !node->var->annotation)
+        {
+            if (const Luau::TypeId* type = module.astTypes.find(node->from))
+                addType(node->var->location.end, *type);
+        }
+        return true;
+    }
+
+    bool visit(Luau::AstExprFunction* node) override
+    {
+        for (size_t i = 0; i < node->args.size; ++i)
+        {
+            Luau::AstLocal* arg = node->args.data[i];
+            if (!arg || arg->annotation)
+                continue;
+            if (auto binding = Luau::findBindingAtPosition(module, source, arg->location.begin))
+                addType(arg->location.end, binding->typeId);
+        }
+        return true;
+    }
+
+    bool visit(Luau::AstExprCall* node) override
+    {
+        if (!node->func)
+            return true;
+        std::optional<Luau::TypeId> type;
+        if (const Luau::TypeId* original = module.astOriginalCallTypes.find(node->func))
+            type = *original;
+        if (!type)
+        {
+            if (const Luau::TypeId* inferred = module.astTypes.find(node->func))
+                type = *inferred;
+        }
+        if (!type)
+        {
+            if (const Luau::TypeId* resolved = module.astOverloadResolvedTypes.find(node))
+                type = *resolved;
+        }
+        if (!type)
+            return true;
+        const Luau::FunctionType* function = Luau::get<Luau::FunctionType>(Luau::follow(*type));
+        if (!function)
+            return true;
+        size_t offset = 0;
+        if (function->argNames.size() > node->args.size && (function->hasSelf || node->self))
+            offset = 1;
+        for (size_t i = 0; i < node->args.size; ++i)
+        {
+            size_t param = i + offset;
+            if (param >= function->argNames.size() || !function->argNames[param])
+                continue;
+            std::string name = function->argNames[param]->name;
+            if (name.empty() || name == "self")
+                continue;
+            Luau::AstExpr* arg = node->args.data[i];
+            if (!arg || arg->is<Luau::AstExprVarargs>())
+                continue;
+            add(arg->location.begin, name + ":", 2, true);
+        }
+        return true;
+    }
+};
+
+int topLevelCommas(const std::string& text, size_t from, size_t to)
+{
+    if (to <= from || to > text.size())
+        return 0;
+    int depth = 0;
+    int count = 0;
+    size_t at = from;
+    while (at < to)
+    {
+        char ch = text[at];
+        if (ch == '-' && at + 1 < to && text[at + 1] == '-')
+        {
+            while (at < to && text[at] != '\n')
+                ++at;
+            continue;
+        }
+        if (ch == '"' || ch == '\'' || ch == '`')
+        {
+            char quote = ch;
+            ++at;
+            while (at < to)
+            {
+                if (text[at] == '\\')
+                    at += 2;
+                else if (text[at] == quote)
+                {
+                    ++at;
+                    break;
+                }
+                else
+                    ++at;
+            }
+            continue;
+        }
+        if (ch == '(' || ch == '[' || ch == '{')
+            ++depth;
+        else if (ch == ')' || ch == ']' || ch == '}')
+            --depth;
+        else if (ch == ',' && depth <= 0)
+            ++count;
+        ++at;
+    }
+    return count;
+}
+
 } // namespace
 
 extern "C" {
@@ -374,6 +727,321 @@ char* mint_analysis_check(void* handle, const char* name)
     }
     out += "]";
     return duplicate(out);
+}
+
+/// Hover for one position of a checked module: JSON `{"type": "...",
+/// "range": {...}}` or `null`. Lines and columns are 0-based and columns are
+/// UTF-8 byte offsets.
+char* mint_analysis_hover(void* handle, const char* name, int line, int column)
+{
+    auto* analysis = static_cast<MintAnalysis*>(handle);
+    if (!analysis || !name)
+        return duplicate("null");
+    std::string module = name;
+    try
+    {
+        Luau::ModulePtr mod;
+        const Luau::SourceModule* source = nullptr;
+        if (!moduleSource(analysis, module, mod, source))
+            return duplicate("null");
+        Luau::Position pos = positionOf(line, column);
+        std::optional<Luau::TypeId> type;
+        if (auto binding = Luau::findBindingAtPosition(*mod, *source, pos))
+            type = binding->typeId;
+        if (!type)
+            type = Luau::findTypeAtPosition(*mod, *source, pos);
+        if (!type)
+            return duplicate("null");
+        std::string text = typeText(*type, true);
+        if (text.empty())
+            return duplicate("null");
+        std::string out = "{\"type\":";
+        appendEscaped(out, text);
+        if (auto range = nodeRangeAt(*source, pos))
+        {
+            out += ",\"range\":";
+            appendLocation(out, *range);
+        }
+        out += "}";
+        return duplicate(out);
+    }
+    catch (...)
+    {
+        return duplicate("null");
+    }
+}
+
+/// Go-to-definition targets of one position in a generated module: a JSON
+/// array of generated ranges in the same module. A target in another module
+/// (a definition file, a required package) is left out.
+char* mint_analysis_definition(void* handle, const char* name, int line, int column)
+{
+    auto* analysis = static_cast<MintAnalysis*>(handle);
+    if (!analysis || !name)
+        return duplicate("[]");
+    std::string module = name;
+    try
+    {
+        Luau::ModulePtr mod;
+        const Luau::SourceModule* source = nullptr;
+        if (!moduleSource(analysis, module, mod, source) || !source->root)
+            return duplicate("[]");
+        Luau::Position pos = positionOf(line, column);
+        const Luau::Location moduleRange = source->root->location;
+        auto inModule = [&](const std::optional<Luau::Location>& location) {
+            return location && within(moduleRange, *location);
+        };
+        std::optional<Luau::Location> found;
+        if (auto binding = Luau::findBindingAtPosition(*mod, *source, pos))
+        {
+            if (inModule(binding->location))
+                found = binding->location;
+        }
+        if (!found)
+        {
+            if (auto* expr = Luau::findExprAtPosition(*source, pos))
+            {
+                if (auto* index = expr->as<Luau::AstExprIndexName>())
+                {
+                    if (const Luau::TypeId* base = mod->astTypes.find(index->expr))
+                    {
+                        Luau::TypeId type = Luau::follow(*base);
+                        const auto look = [&](const auto& props) {
+                            auto prop = props.find(index->index.value);
+                            if (prop == props.end())
+                                return;
+                            std::optional<Luau::Location> location = prop->second.location;
+                            if (!location)
+                                location = prop->second.typeLocation;
+                            if (inModule(location))
+                                found = location;
+                        };
+                        if (const Luau::TableType* table = Luau::get<Luau::TableType>(type))
+                            look(table->props);
+                        else if (const Luau::ExternType* ext = Luau::get<Luau::ExternType>(type))
+                            look(ext->props);
+                    }
+                }
+                else if (auto* local = expr->as<Luau::AstExprLocal>())
+                {
+                    if (local->local && inModule(local->local->location))
+                        found = local->local->location;
+                }
+            }
+        }
+        if (!found)
+            return duplicate("[]");
+        std::string out = "[";
+        appendLocation(out, *found);
+        out += "]";
+        return duplicate(out);
+    }
+    catch (...)
+    {
+        return duplicate("[]");
+    }
+}
+
+/// Autocomplete entries for one position of a checked module: a JSON array
+/// of `{"label","kind","insertText","type","deprecated"}`, sorted so that
+/// type-correct entries come first and names follow alphabetically.
+char* mint_analysis_completion(void* handle, const char* name, int line, int column)
+{
+    auto* analysis = static_cast<MintAnalysis*>(handle);
+    if (!analysis || !name)
+        return duplicate("[]");
+    std::string module = name;
+    try
+    {
+        if (analysis->frontend->getLuauSolverMode() == Luau::SolverMode::Old)
+        {
+            Luau::FrontendOptions options = analysis->frontend->options;
+            options.forAutocomplete = true;
+            analysis->frontend->check(module, options);
+        }
+        else
+            analysis->frontend->check(module);
+        Luau::AutocompleteResult result = Luau::autocomplete(*analysis->frontend, module, positionOf(line, column),
+            [](std::string, std::optional<const Luau::ExternType*>, std::optional<std::string>) -> std::optional<Luau::AutocompleteEntryMap>
+            {
+                return std::nullopt;
+            });
+        struct Entry
+        {
+            std::string label;
+            Luau::AutocompleteEntryKind kind;
+            bool typeCorrect = false;
+            std::string insertText;
+            std::string type;
+            bool deprecated = false;
+        };
+        std::vector<Entry> entries;
+        for (const auto& [label, entry] : result.entryMap)
+        {
+            if (label.empty() || label.rfind("__", 0) == 0)
+                continue;
+            Entry item;
+            item.label = label;
+            item.kind = entry.kind;
+            item.typeCorrect = entry.typeCorrect != Luau::TypeCorrectKind::None;
+            item.insertText = entry.insertText ? *entry.insertText : label;
+            item.deprecated = entry.deprecated;
+            if (entry.type)
+                item.type = typeText(*entry.type, false);
+            entries.push_back(std::move(item));
+        }
+        std::sort(entries.begin(), entries.end(), [](const Entry& left, const Entry& right) {
+            if (left.typeCorrect != right.typeCorrect)
+                return left.typeCorrect;
+            return left.label < right.label;
+        });
+        std::string out = "[";
+        bool first = true;
+        for (const auto& item : entries)
+        {
+            if (!first)
+                out += ',';
+            first = false;
+            const char* kind = "property";
+            switch (item.kind)
+            {
+            case Luau::AutocompleteEntryKind::Property: kind = "property"; break;
+            case Luau::AutocompleteEntryKind::Binding: kind = "binding"; break;
+            case Luau::AutocompleteEntryKind::Keyword: kind = "keyword"; break;
+            case Luau::AutocompleteEntryKind::String: kind = "string"; break;
+            case Luau::AutocompleteEntryKind::Type: kind = "type"; break;
+            case Luau::AutocompleteEntryKind::Module: kind = "module"; break;
+            case Luau::AutocompleteEntryKind::GeneratedFunction: kind = "generated"; break;
+            case Luau::AutocompleteEntryKind::RequirePath: kind = "require"; break;
+            case Luau::AutocompleteEntryKind::HotComment: kind = "hotcomment"; break;
+            default: kind = "property"; break;
+            }
+            out += "{\"label\":";
+            appendEscaped(out, item.label);
+            out += ",\"kind\":";
+            appendEscaped(out, kind);
+            out += ",\"insertText\":";
+            appendEscaped(out, item.insertText);
+            out += ",\"type\":";
+            appendEscaped(out, item.type);
+            out += ",\"deprecated\":";
+            out += item.deprecated ? "true" : "false";
+            out += "}";
+        }
+        out += "]";
+        return duplicate(out);
+    }
+    catch (...)
+    {
+        return duplicate("[]");
+    }
+}
+
+/// Signature help for a call at one position: an LSP-shaped
+/// `{"signatures":[...],"activeSignature":0,"activeParameter":n}`, or
+/// `null` when no call with a known signature is open there.
+char* mint_analysis_signature_help(void* handle, const char* name, int line, int column)
+{
+    auto* analysis = static_cast<MintAnalysis*>(handle);
+    if (!analysis || !name)
+        return duplicate("null");
+    std::string module = name;
+    try
+    {
+        Luau::ModulePtr mod;
+        const Luau::SourceModule* source = nullptr;
+        if (!moduleSource(analysis, module, mod, source))
+            return duplicate("null");
+        Luau::Position pos = positionOf(line, column);
+        std::vector<Luau::AstNode*> ancestry = Luau::findAstAncestryOfPosition(*source, pos);
+        Luau::AstExprCall* call = nullptr;
+        for (auto it = ancestry.rbegin(); it != ancestry.rend(); ++it)
+        {
+            Luau::AstExprCall* candidate = (*it)->asExpr() ? (*it)->asExpr()->as<Luau::AstExprCall>() : nullptr;
+            if (!candidate)
+                continue;
+            if (candidate->argLocation.begin <= pos && pos <= candidate->location.end)
+            {
+                call = candidate;
+                break;
+            }
+        }
+        if (!call)
+            return duplicate("null");
+        std::optional<Luau::TypeId> type;
+        if (const Luau::TypeId* original = mod->astOriginalCallTypes.find(call->func))
+            type = *original;
+        if (!type && call->func)
+        {
+            if (const Luau::TypeId* inferred = mod->astTypes.find(call->func))
+                type = *inferred;
+        }
+        if (!type)
+        {
+            if (const Luau::TypeId* resolved = mod->astOverloadResolvedTypes.find(call))
+                type = *resolved;
+        }
+        if (!type)
+            return duplicate("null");
+        std::string nameText = simpleExprName(call->func);
+        std::string out = "{\"signatures\":[";
+        bool first = true;
+        appendFunctionTypeSignatures(out, first, nameText, *type);
+        if (first)
+            return duplicate("null");
+        out += "],\"activeSignature\":0,\"activeParameter\":";
+        int active = 0;
+        auto text = analysis->sources.find(module);
+        if (text != analysis->sources.end())
+        {
+            size_t from = offsetOf(text->second, call->argLocation.begin);
+            size_t to = offsetOf(text->second, pos);
+            active = topLevelCommas(text->second, from, to);
+        }
+        out += std::to_string(active < 0 ? 0 : active);
+        out += "}";
+        return duplicate(out);
+    }
+    catch (...)
+    {
+        return duplicate("null");
+    }
+}
+
+/// Inlay hints Luau can give for a module: types of unannotated `local` and
+/// numeric `for` bindings, unannotated function-value parameters, and
+/// parameter names at call arguments. Positions are in the generated module
+/// (0-based line, UTF-8 byte column); kind 1 is a type, 2 a parameter name.
+char* mint_analysis_inlay_hints(void* handle, const char* name)
+{
+    auto* analysis = static_cast<MintAnalysis*>(handle);
+    if (!analysis || !name)
+        return duplicate("[]");
+    std::string module = name;
+    try
+    {
+        Luau::ModulePtr mod;
+        const Luau::SourceModule* source = nullptr;
+        if (!moduleSource(analysis, module, mod, source) || !source->root)
+            return duplicate("[]");
+        HintCollector collector(*mod, *source);
+        source->root->visit(&collector);
+        std::string out = "[";
+        bool first = true;
+        for (const auto& entry : collector.entries)
+        {
+            if (!first)
+                out += ',';
+            first = false;
+            out += entry;
+        }
+        out += "]";
+        return duplicate(out);
+    }
+    catch (...)
+    {
+        return duplicate("[]");
+    }
 }
 
 void mint_analysis_free(char* value)

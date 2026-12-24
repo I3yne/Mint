@@ -537,7 +537,7 @@ impl Server {
 
     /// The range of `name` where it is written as a whole word on a 1-based
     /// line of `text`.
-    fn find_name(&self, text: &str, line: usize, name: &str) -> Option<Value> {
+    pub(super) fn find_name(&self, text: &str, line: usize, name: &str) -> Option<Value> {
         let starts = text::line_starts(text);
         let content = text::line_text(text, &starts, line.checked_sub(1)?);
         let chars: Vec<char> = content.chars().collect();
@@ -1101,6 +1101,15 @@ impl Server {
         if let Some(location) = certain {
             return Some(rpc::response(id, location));
         }
+        #[cfg(feature = "internal-luau")]
+        if self.options.internal_engine {
+            let starts = text::line_starts(&at.text);
+            let content = text::line_text(&at.text, &starts, at.line - 1);
+            let found = word_and_qualifier(content, at.column)
+                .and_then(|(word, _, _)| self.internal_definition(&at, &word));
+            let answer = found.or(member);
+            return Some(rpc::response(id, answer.unwrap_or(Value::Null)));
+        }
         match self.forward(id, "textDocument/definition", Kind::Definition, &at, member) {
             Ok(()) => None,
             Err(fallback) => Some(rpc::response(id, fallback.unwrap_or(Value::Null))),
@@ -1404,6 +1413,11 @@ impl Server {
         }
         if let Some(hover) = self.mint_hover(&at, line) {
             return Some(rpc::response(id, hover));
+        }
+        #[cfg(feature = "internal-luau")]
+        if self.options.internal_engine {
+            let answer = self.internal_hover(&at);
+            return Some(rpc::response(id, answer.unwrap_or(Value::Null)));
         }
         match self.forward(id, "textDocument/hover", Kind::Hover, &at, None) {
             Ok(()) => None,

@@ -583,17 +583,177 @@ fn keep_item(
 }
 
 impl Server {
-    /// Whether completion in a body may ask luau-lsp at all in this project.
+    /// Whether completion in a body may ask an analyzer at all in this
+    /// project.
     fn body_possible(&self, root: &Path) -> bool {
-        self.options.luau
-            && self.options.body_completion
-            && self.projects.get(root).is_some_and(|project| {
-                !project.luau.unavailable()
-                    && !matches!(
-                        project.body.state,
-                        State::Missing | State::GaveUp | State::Stopped
-                    )
-            })
+        if !(self.options.luau && self.options.body_completion) {
+            return false;
+        }
+        let Some(project) = self.projects.get(root) else {
+            return false;
+        };
+        #[cfg(feature = "internal-luau")]
+        if self.options.internal_engine {
+            return project.internal.is_some();
+        }
+        !project.luau.unavailable()
+            && !matches!(
+                project.body.state,
+                State::Missing | State::GaveUp | State::Stopped
+            )
+    }
+
+    /// Whether the in-process engine answers requests in this build.
+    fn internal_answers(&self) -> bool {
+        self.options.internal_engine && cfg!(feature = "internal-luau")
+    }
+
+    /// Completion or signature help in a body from the in-process engine
+    /// (`luauEngine: "internal"`): give it the probe's generated module, ask
+    /// at the cursor, and restore the module the last check produced.
+    #[cfg(feature = "internal-luau")]
+    fn body_internal(&mut self, root: &Path, number: u64, prepared: Prepared) {
+        let output = prepared.output.clone();
+        let name = output.to_string_lossy().into_owned();
+        let original = prepared
+            .check
+            .output(&output)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .unwrap_or("")
+            .to_owned();
+        let line0 = (prepared.place.line.saturating_sub(1)) as u32;
+        let starts = text::line_starts(&prepared.place.text);
+        let generated_line = text::line_text(
+            &prepared.place.text,
+            &starts,
+            prepared.place.line.saturating_sub(1),
+        )
+        .to_owned();
+        let byte_column = u32::try_from(text::character(
+            &generated_line,
+            prepared.place.column,
+            Encoding::Utf8,
+        ))
+        .unwrap_or(0);
+        let Some((want, word, typed)) = self.projects.get(root).and_then(|project| {
+            project
+                .body
+                .asks
+                .iter()
+                .find(|ask| ask.number == number)
+                .map(|ask| (ask.want, ask.probe.word.clone(), ask.probe.typed))
+        }) else {
+            return;
+        };
+        let mut items = Vec::new();
+        let mut signature = None;
+        if !self
+            .projects
+            .get(root)
+            .is_some_and(|project| project.internal.is_some())
+        {
+            self.body_finish(root, number, None, false);
+            return;
+        }
+        {
+            let Some(project) = self.projects.get_mut(root) else {
+                return;
+            };
+            let Some(state) = project.internal.as_mut() else {
+                return;
+            };
+            for (path, bytes) in &prepared.check.outputs {
+                if !luau::is_module(path) {
+                    continue;
+                }
+                let module = path.to_string_lossy().into_owned();
+                let text = if *path == output {
+                    prepared.place.text.as_str()
+                } else {
+                    std::str::from_utf8(bytes).unwrap_or("")
+                };
+                let node = state.nodes.get(&module).cloned().unwrap_or_default();
+                state.engine.set_module(&module, text, &node);
+            }
+            match want {
+                Want::Signature => {
+                    signature = state.engine.signature_help(&name, line0, byte_column);
+                }
+                Want::Completion => {
+                    let entries = state.engine.completion(&name, line0, byte_column);
+                    let start_char = prepared.place.column.saturating_sub(typed);
+                    let end_char = start_char + word.chars().count();
+                    let start_units = text::character(&generated_line, start_char, Encoding::Utf8);
+                    let end_units = text::character(&generated_line, end_char, Encoding::Utf8);
+                    let edit = json!({
+                        "range": {
+                            "start": {"line": line0, "character": start_units},
+                            "end": {"line": line0, "character": end_units},
+                        },
+                        "newText": "",
+                    });
+                    for (index, entry) in entries.iter().enumerate() {
+                        let kind = match entry.kind.as_str() {
+                            "property"
+                                if entry.detail.starts_with('(') || entry.detail.contains("->") =>
+                            {
+                                2
+                            }
+                            "property" => 5,
+                            "binding" => 6,
+                            "keyword" => 14,
+                            "string" => 12,
+                            "type" => 25,
+                            "module" | "require" => 9,
+                            "generated" => 3,
+                            _ => 5,
+                        };
+                        let mut item = json!({
+                            "label": entry.label,
+                            "kind": kind,
+                            "detail": entry.detail,
+                            "sortText": format!("{index:04}"),
+                            "filterText": entry.label,
+                            "insertTextFormat": 1,
+                            "textEdit": edit,
+                        });
+                        item["textEdit"]["newText"] = json!(entry.insert_text);
+                        if entry.deprecated {
+                            item["tags"] = json!([1]);
+                        }
+                        items.push(item);
+                    }
+                }
+            }
+            let node = state.nodes.get(&name).cloned().unwrap_or_default();
+            state.engine.set_module(&name, &original, &node);
+        }
+        let asked = (want == Want::Signature && signature.is_some()) || (want == Want::Completion);
+        if asked {
+            if let Some(project) = self.projects.get_mut(root)
+                && let Some(ask) = project
+                    .body
+                    .asks
+                    .iter_mut()
+                    .find(|ask| ask.number == number)
+            {
+                ask.asked = Some(Asked {
+                    id: 0,
+                    line: line0 as usize,
+                    generated_line,
+                    column: prepared.place.column,
+                });
+            }
+        }
+        match want {
+            Want::Completion => {
+                let result = Value::Array(items);
+                self.body_finish(root, number, Some(&result), false);
+            }
+            Want::Signature => {
+                self.body_finish(root, number, signature.as_ref(), false);
+            }
+        }
     }
 
     /// A completion request in a function body: have the compiler thread
@@ -690,6 +850,7 @@ impl Server {
     /// to ask again at the next keystroke.
     fn body_finish(&mut self, root: &Path, number: u64, result: Option<&Value>, incomplete: bool) {
         let editor = self.encoding;
+        let internal = self.internal_answers();
         let Some(project) = self.projects.get_mut(root) else {
             return;
         };
@@ -726,9 +887,14 @@ impl Server {
                     .as_array()
                     .or_else(|| result["items"].as_array())
                     .map_or(&[], Vec::as_slice);
+                let luau_encoding = if internal {
+                    Encoding::Utf8
+                } else {
+                    body.encoding
+                };
                 let mut luau_kept = Vec::new();
                 for item in received {
-                    if let Some(kept) = keep_item(item, &ask, asked, body.encoding, editor) {
+                    if let Some(kept) = keep_item(item, &ask, asked, luau_encoding, editor) {
                         luau_kept.push(kept);
                     }
                 }
@@ -841,6 +1007,11 @@ impl Server {
             self.body_finish(&root, probed.number, None, false);
             return;
         };
+        #[cfg(feature = "internal-luau")]
+        if self.options.internal_engine {
+            self.body_internal(&root, probed.number, prepared);
+            return;
+        }
         // The character that brought the request, when nothing is typed
         // after it yet.
         let member = ask

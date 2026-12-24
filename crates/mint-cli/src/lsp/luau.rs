@@ -98,7 +98,7 @@ pub struct Preparer {
     outputs_seen: BTreeSet<PathBuf>,
 }
 
-fn is_module(path: &Path) -> bool {
+pub(super) fn is_module(path: &Path) -> bool {
     path.extension()
         .is_some_and(|extension| extension == "luau" || extension == "lua")
 }
@@ -1276,12 +1276,29 @@ fn map_findings(
 /// currently holds.
 #[cfg(feature = "internal-luau")]
 pub struct InternalState {
-    engine: super::analysis::Engine,
-    modules: BTreeSet<String>,
+    pub(super) engine: super::analysis::Engine,
+    pub(super) modules: BTreeSet<String>,
+    /// Module name (the output path) to the node path used by the resolver,
+    /// for example `game/ServerScriptService/ServerCode/Shop`.
+    pub(super) nodes: BTreeMap<String, String>,
     key: String,
     /// The findings of the last check that compiled, each with the `.mint`
     /// file and the hash of the source text it was mapped for.
     mapped: Vec<(PathBuf, Vec<Value>, u64)>,
+}
+
+/// A `.mint` position mapped to the generated module the in-process engine
+/// holds.
+#[cfg(feature = "internal-luau")]
+struct InternalPlace {
+    check: Arc<Check>,
+    output: PathBuf,
+    source_text: String,
+    module: String,
+    /// 1-based generated line.
+    line: usize,
+    /// The cursor's 0-based UTF-8 byte column on that line.
+    byte_column: u32,
 }
 
 /// Map each Rojo sourcemap file path (relative to the project root) to the
@@ -1316,6 +1333,126 @@ fn sourcemap_node_paths(root: &Path, project: &Path) -> BTreeMap<String, String>
         walk(&value, "", &mut out);
     }
     out
+}
+
+#[cfg(feature = "internal-luau")]
+impl Server {
+    /// The generated place of a `.mint` position, when the in-process engine
+    /// holds the module of the text the buffer has.
+    fn internal_place(&self, at: &super::features::At) -> Option<InternalPlace> {
+        let project = self.projects.get(&at.root)?;
+        let state = project.internal.as_ref()?;
+        let check = project.compiled.clone()?;
+        let source = check.sources.iter().find(|source| source.path == at.path)?;
+        if source.text != at.text {
+            return None;
+        }
+        let module = source.output.to_string_lossy().into_owned();
+        if !state.modules.contains(&module) {
+            return None;
+        }
+        let map = check.map(&source.output)?;
+        let generated = std::str::from_utf8(check.output(&source.output)?).ok()?;
+        let pair = Pair::new(&map, &source.text, generated);
+        let (line, column) = pair
+            .to_generated(at.line, at.column)
+            .or_else(|| pair.parameter_to_generated(at.line, at.column))?;
+        let generated_line = pair.generated_line(line).to_owned();
+        let byte_column =
+            u32::try_from(text::character(&generated_line, column, Encoding::Utf8)).ok()?;
+        Some(InternalPlace {
+            check: check.clone(),
+            output: source.output.clone(),
+            source_text: source.text.clone(),
+            module,
+            line,
+            byte_column,
+        })
+    }
+
+    fn place_pair<'a>(
+        place: &'a InternalPlace,
+        map: &'a mint_core::sourcemap::SourceMap,
+        generated: &'a str,
+    ) -> Pair<'a> {
+        Pair::new(map, &place.source_text, generated)
+    }
+
+    /// Hover from the in-process engine, mapped back to `.mint` text.
+    pub(super) fn internal_hover(&self, at: &super::features::At) -> Option<Value> {
+        let place = self.internal_place(at)?;
+        let project = self.projects.get(&at.root)?;
+        let engine = &project.internal.as_ref()?.engine;
+        let hover = engine.hover(
+            &place.module,
+            u32::try_from(place.line.saturating_sub(1)).ok()?,
+            place.byte_column,
+        )?;
+        let contents = json!({
+            "kind": "markdown",
+            "value": format!("```luau\n{}\n```", hover.type_text),
+        });
+        let mut answer = json!({"contents": contents});
+        if let Some(range) = hover.range {
+            let raw = json!({
+                "start": {"line": range.start_line, "character": range.start_column},
+                "end": {"line": range.end_line, "character": range.end_column},
+            });
+            let map = place.check.map(&place.output)?;
+            let generated = std::str::from_utf8(place.check.output(&place.output)?).ok()?;
+            let pair = Self::place_pair(&place, &map, generated);
+            if let Some(mapped) = exact_range(&pair, &raw, Encoding::Utf8, self.encoding) {
+                answer["range"] = mapped;
+            }
+        }
+        Some(answer)
+    }
+
+    /// Go-to-definition from the in-process engine, mapped back to `.mint`
+    /// text. `word` is the name at the cursor, for a declaration line.
+    pub(super) fn internal_definition(
+        &self,
+        at: &super::features::At,
+        word: &str,
+    ) -> Option<Value> {
+        let place = self.internal_place(at)?;
+        let project = self.projects.get(&at.root)?;
+        let engine = &project.internal.as_ref()?.engine;
+        let ranges = engine.definition(
+            &place.module,
+            u32::try_from(place.line.saturating_sub(1)).ok()?,
+            place.byte_column,
+        );
+        if ranges.is_empty() {
+            return None;
+        }
+        let map = place.check.map(&place.output)?;
+        let generated = std::str::from_utf8(place.check.output(&place.output)?).ok()?;
+        let pair = Self::place_pair(&place, &map, generated);
+        let mut locations = Vec::new();
+        for range in ranges {
+            let raw = json!({
+                "start": {"line": range.start_line, "character": range.start_column},
+                "end": {"line": range.end_line, "character": range.end_column},
+            });
+            let mapped = match exact_range(&pair, &raw, Encoding::Utf8, self.encoding) {
+                Some(mapped) => Some(mapped),
+                None => {
+                    let line = range.start_line as usize + 1;
+                    match pair.to_source(line, 1) {
+                        Place::Exact(at_line, _) | Place::Declaration(at_line) => {
+                            self.find_name(&place.source_text, at_line, word)
+                        }
+                        Place::Nowhere => None,
+                    }
+                }
+            };
+            if let Some(mapped) = mapped {
+                locations.push(json!({"uri": text::path_to_uri(&at.path), "range": mapped}));
+            }
+        }
+        (!locations.is_empty()).then_some(Value::Array(locations))
+    }
 }
 
 impl Server {
@@ -1403,6 +1540,7 @@ impl Server {
                         project.internal = Some(InternalState {
                             engine,
                             modules: BTreeSet::new(),
+                            nodes: BTreeMap::new(),
                             key: key.clone(),
                             mapped: Vec::new(),
                         });
@@ -1419,6 +1557,7 @@ impl Server {
             if let Some(state) = project.internal.as_mut() {
                 for old in state.modules.difference(&current) {
                     state.engine.remove_module(old);
+                    state.nodes.remove(old);
                 }
                 for (path, bytes) in &check.outputs {
                     if !is_module(path) {
@@ -1430,6 +1569,7 @@ impl Server {
                         |relative| relative.to_string_lossy().replace('\\', "/"),
                     );
                     let node = node_paths.get(&relative).cloned().unwrap_or_default();
+                    state.nodes.insert(name.clone(), node.clone());
                     let text = std::str::from_utf8(bytes).unwrap_or("");
                     state.engine.set_module(&name, text, &node);
                     let diagnostics = state.engine.check(&name);

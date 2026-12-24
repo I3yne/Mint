@@ -715,6 +715,43 @@ impl Server {
         let path = document.path.clone();
         let text = mint_core::paths::normalise_text(&document.text);
         let span = Span::of(&text, &params["range"], self.encoding);
+        // With the in-process engine there are no Luau body hints yet; Mint's
+        // own declaration hints do not depend on the engine and are shown for
+        // the text of the last check that compiled.
+        #[cfg(feature = "internal-luau")]
+        if self.options.internal_engine {
+            let Some(project) = self.projects.get(&root) else {
+                return nothing;
+            };
+            let Some(check) = project.compiled.clone() else {
+                return nothing;
+            };
+            let Some(source) = check
+                .sources
+                .iter()
+                .find(|source| source.path == path && source.text == text)
+            else {
+                return nothing;
+            };
+            let output = source.output.clone();
+            let module = output.to_string_lossy().into_owned();
+            let internal_hints = project
+                .internal
+                .as_ref()
+                .filter(|state| state.modules.contains(&module))
+                .map(|state| state.engine.inlay_hints(&module))
+                .unwrap_or_else(|| json!([]));
+            let pending = Pending::new(
+                id.clone(),
+                Kind::Hints(span),
+                check,
+                output,
+                Some(json!([])),
+                String::new(),
+            );
+            let answer = self.hints_answer(&root, &pending, span, &internal_hints, Encoding::Utf8);
+            return Some(rpc::response(id, answer));
+        }
         let Some(project) = self.projects.get_mut(&root) else {
             return nothing;
         };

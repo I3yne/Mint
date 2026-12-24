@@ -233,10 +233,9 @@ what was not seen in an editor.
   in such a build and uses the in-process engine for type diagnostics
   (modules kept in memory, cross-module `require` resolution through node
   paths from the internal sourcemap, mapped to `.mint` files with the same
-  `luauDiagnostics` timing). Hover, body definition, completion, signature
-  help and luau-lsp inlay hints stay off in that mode; moving them into the
-  engine (M3 remainder) and the single-engine / incremental work (M4–M5) are
-  still open. No `luau-lsp` process is spawned in internal mode.
+  `luauDiagnostics` timing). No `luau-lsp` process is spawned in internal
+  mode. See section 4.0c for what round 4 moved into the engine and what is
+  still open (single-engine cleanup and the incremental index, M4–M5).
 - M3 foundation verified (2026-12-24): `cargo fmt --all -- --check` passes;
   `cargo check -j1 -p mint-cli --features internal-luau --bin mint` passes;
   `cargo test -p mint-cli --features internal-luau --bin mint lsp::analysis`
@@ -277,6 +276,41 @@ what was not seen in an editor.
   not be inspected visually from this session (the computer tool had no
   display environment); diagnostics, hover and rename were not clicked in
   the window.
+
+### 4.0c Sandbox round 4 (M3 remainder: hover, definition, completion, signature help, inlay hints in-process)
+
+- `cpp/mint_analysis.cpp` and `src/lsp/analysis.rs` now expose four more
+  operations of the Luau analysis engine: hover (`findBindingAtPosition` /
+  `findTypeAtPosition`, type text and expression range), definition inside the
+  same module (local/parameter bindings and table/class members through their
+  property locations), autocomplete (`Luau::autocomplete`, properties,
+  bindings, keywords, types, modules; sorted type-correct first), signature
+  help (`astOriginalCallTypes` / `astTypes`, function and intersection types,
+  active parameter from top-level commas) and inlay hints (types of
+  unannotated `local` and numeric `for` bindings, unannotated function-value
+  parameters, parameter names at call arguments). All positions are 0-based
+  lines and UTF-8 byte columns of the generated module, mapped back to
+  `.mint` with the existing `Pair`/`SourceMap` and `hints.rs` placement rules.
+- `mint lsp` with `luauEngine: "internal"` now answers hover, definition
+  (local/parameter/member in the same module), completion and signature help
+  in function bodies and declaration initializers (through the existing
+  `body.rs` probe path, with no second `luau-lsp` process), and inlay hints
+  (Mint's declaration hints plus the engine's Luau hints). `luau-lsp` is
+  still the default engine and the default build has no C++ dependency.
+- Verified in the cloud (2026-12-24): `cargo test -p mint-cli --features
+  internal-luau --bin mint lsp::analysis` (5 tests) and `--test lsp_internal`
+  (3 tests: diagnostics, hover/definition/completion/signature help, inlay
+  hints; no `luau-lsp start` line) pass; the default build passes
+  `lsp_navigation`, `lsp_session` and `lsp_completion`.
+- Still open: M4 single-engine cleanup (internal mode still runs `Preparer`
+  and writes missing modules to `out/` although the engine reads from memory);
+  engine definitions that point into another module (definitions file,
+  required package); hover markdown/definition-line polish; M5 incremental
+  Mint index; M6 member/local references and rename, formatting, code
+  actions, Roblox docs, semantic tokens and extension formatting/code action
+  wiring. Build note for this cloud VM: it had no `cmake`; a `cmake` binary
+  from PyPI (`pip install --target /tmp/cmake-pip cmake`) was linked as
+  `tools/cmake` for the feature build (not committed).
 
 ### 4.1 Zed (first)
 

@@ -32,7 +32,81 @@ unsafe extern "C" {
     ) -> c_int;
     fn mint_analysis_remove_module(handle: *mut c_void, name: *const c_char);
     fn mint_analysis_check(handle: *mut c_void, name: *const c_char) -> *mut c_char;
+    fn mint_analysis_hover(
+        handle: *mut c_void,
+        name: *const c_char,
+        line: c_int,
+        column: c_int,
+    ) -> *mut c_char;
+    fn mint_analysis_definition(
+        handle: *mut c_void,
+        name: *const c_char,
+        line: c_int,
+        column: c_int,
+    ) -> *mut c_char;
+    fn mint_analysis_completion(
+        handle: *mut c_void,
+        name: *const c_char,
+        line: c_int,
+        column: c_int,
+    ) -> *mut c_char;
+    fn mint_analysis_signature_help(
+        handle: *mut c_void,
+        name: *const c_char,
+        line: c_int,
+        column: c_int,
+    ) -> *mut c_char;
+    fn mint_analysis_inlay_hints(handle: *mut c_void, name: *const c_char) -> *mut c_char;
     fn mint_analysis_free(value: *mut c_char);
+}
+
+/// A range in a generated module: 0-based lines and UTF-8 byte columns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GeneratedRange {
+    pub start_line: u32,
+    pub start_column: u32,
+    pub end_line: u32,
+    pub end_column: u32,
+}
+
+impl GeneratedRange {
+    fn from_json(value: &Value) -> Option<Self> {
+        Some(Self {
+            start_line: u32::try_from(value["startLine"].as_u64()?).ok()?,
+            start_column: u32::try_from(value["startColumn"].as_u64()?).ok()?,
+            end_line: u32::try_from(value["endLine"].as_u64()?).ok()?,
+            end_column: u32::try_from(value["endColumn"].as_u64()?).ok()?,
+        })
+    }
+}
+
+/// What the engine knows about a position: the Luau type text and, when the
+/// position is on an expression, its range in the generated module.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hover {
+    pub type_text: String,
+    pub range: Option<GeneratedRange>,
+}
+
+/// One completion entry from the Luau autocomplete engine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompletionEntry {
+    pub label: String,
+    pub kind: String,
+    pub insert_text: String,
+    pub detail: String,
+    pub deprecated: bool,
+}
+
+fn take(raw: *mut c_char) -> String {
+    if raw.is_null() {
+        return String::new();
+    }
+    let text = unsafe { CStr::from_ptr(raw) }
+        .to_string_lossy()
+        .into_owned();
+    unsafe { mint_analysis_free(raw) };
+    text
 }
 
 /// One diagnostic from the internal engine, positions 0-based and in UTF-8
@@ -110,14 +184,105 @@ impl Engine {
             return Vec::new();
         };
         let raw = unsafe { mint_analysis_check(self.raw, name.as_ptr()) };
-        if raw.is_null() {
+        parse(&take(raw))
+    }
+
+    /// The type at a generated position (`line` 0-based, `column` a UTF-8 byte
+    /// offset).
+    pub fn hover(&self, name: &str, line: u32, column: u32) -> Option<Hover> {
+        let name = CString::new(name).ok()?;
+        let raw = unsafe {
+            mint_analysis_hover(
+                self.raw,
+                name.as_ptr(),
+                c_int::try_from(line).ok()?,
+                c_int::try_from(column).ok()?,
+            )
+        };
+        let value: Value = serde_json::from_str(&take(raw)).ok()?;
+        let type_text = value["type"].as_str()?.to_owned();
+        let range = value.get("range").and_then(GeneratedRange::from_json);
+        Some(Hover { type_text, range })
+    }
+
+    /// Generated ranges the symbol at a generated position is declared at.
+    pub fn definition(&self, name: &str, line: u32, column: u32) -> Vec<GeneratedRange> {
+        let Ok(name) = CString::new(name) else {
             return Vec::new();
-        }
-        let text = unsafe { CStr::from_ptr(raw) }
-            .to_string_lossy()
-            .into_owned();
-        unsafe { mint_analysis_free(raw) };
-        parse(&text)
+        };
+        let Ok(line) = c_int::try_from(line) else {
+            return Vec::new();
+        };
+        let Ok(column) = c_int::try_from(column) else {
+            return Vec::new();
+        };
+        let raw = unsafe { mint_analysis_definition(self.raw, name.as_ptr(), line, column) };
+        let Ok(value) = serde_json::from_str::<Value>(&take(raw)) else {
+            return Vec::new();
+        };
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(GeneratedRange::from_json)
+            .collect()
+    }
+
+    /// Completion entries at a generated position.
+    pub fn completion(&self, name: &str, line: u32, column: u32) -> Vec<CompletionEntry> {
+        let Ok(name) = CString::new(name) else {
+            return Vec::new();
+        };
+        let Ok(line) = c_int::try_from(line) else {
+            return Vec::new();
+        };
+        let Ok(column) = c_int::try_from(column) else {
+            return Vec::new();
+        };
+        let raw = unsafe { mint_analysis_completion(self.raw, name.as_ptr(), line, column) };
+        let Ok(value) = serde_json::from_str::<Value>(&take(raw)) else {
+            return Vec::new();
+        };
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| {
+                Some(CompletionEntry {
+                    label: entry["label"].as_str()?.to_owned(),
+                    kind: entry["kind"].as_str()?.to_owned(),
+                    insert_text: entry["insertText"].as_str()?.to_owned(),
+                    detail: entry["type"].as_str().unwrap_or("").to_owned(),
+                    deprecated: entry["deprecated"].as_bool().unwrap_or(false),
+                })
+            })
+            .collect()
+    }
+
+    /// Inlay hints Luau can give for a module, in LSP hint shape with
+    /// generated positions (0-based line, UTF-8 byte column).
+    pub fn inlay_hints(&self, name: &str) -> Value {
+        let Ok(name) = CString::new(name) else {
+            return Value::Array(Vec::new());
+        };
+        let raw = unsafe { mint_analysis_inlay_hints(self.raw, name.as_ptr()) };
+        serde_json::from_str(&take(raw)).unwrap_or_else(|_| Value::Array(Vec::new()))
+    }
+
+    /// Signature help at a generated position, already in LSP shape. `None`
+    /// when no call with a known signature is open there.
+    pub fn signature_help(&self, name: &str, line: u32, column: u32) -> Option<Value> {
+        let name = CString::new(name).ok()?;
+        let raw = unsafe {
+            mint_analysis_signature_help(
+                self.raw,
+                name.as_ptr(),
+                c_int::try_from(line).ok()?,
+                c_int::try_from(column).ok()?,
+            )
+        };
+        let value: Value = serde_json::from_str(&take(raw)).ok()?;
+        (!value.is_null()).then_some(value)
     }
 }
 
@@ -194,6 +359,93 @@ mod tests {
                 .iter()
                 .any(|finding| finding.start_line == 1 && finding.message.contains("'number'")),
             "cross-module type mismatch must be reported: {findings:?}"
+        );
+    }
+
+    fn at(source: &str, needle: &str, offset: usize) -> (u32, u32) {
+        source
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.contains(needle))
+            .map(|(index, line)| {
+                (
+                    u32::try_from(index).unwrap(),
+                    u32::try_from(line.find(needle).unwrap() + offset).unwrap(),
+                )
+            })
+            .expect("needle in source")
+    }
+
+    #[test]
+    fn hovers_types_and_finds_local_definitions() {
+        let engine = Engine::new("@test", DEFINITIONS, true, false, true).expect("engine");
+        let source = "local point = { x = 10, y = 20 }\n".to_owned()
+            + "local n: number = point.x\n"
+            + "local function twice(v: number): number\n"
+            + "    return v * 2\n"
+            + "end\n"
+            + "return twice(n)\n";
+        engine.set_module("A", &source, "game/ReplicatedStorage/A");
+        let (line, column) = at(&source, "point.x", 6);
+        let hover = engine.hover("A", line, column).expect("hover on x");
+        assert_eq!(hover.type_text, "number");
+        let range = hover.range.expect("range");
+        assert_eq!((range.start_line, range.start_column), (line, column));
+        let (line, column) = at(&source, "twice(n)", 0);
+        let hover = engine.hover("A", line, column).expect("hover on twice");
+        assert!(hover.type_text.contains("number"), "{}", hover.type_text);
+        let (line, column) = at(&source, "point.x", 0);
+        let definitions = engine.definition("A", line, column);
+        let first = definitions.first().expect("definition of point");
+        assert_eq!(
+            (first.start_line, first.start_column),
+            at(&source, "point =", 0)
+        );
+        assert_eq!(first.end_line, 0);
+        assert_eq!(first.end_column, 11);
+        let (line, column) = at(&source, "point.x", 6);
+        let member = engine.definition("A", line, column);
+        let member = member.first().expect("definition of the table member");
+        assert_eq!(
+            (member.start_line, member.start_column),
+            at(&source, "x = 10", 0)
+        );
+    }
+
+    #[test]
+    fn completes_members_at_a_position_and_gives_signatures() {
+        let engine = Engine::new("@test", DEFINITIONS, true, false, true).expect("engine");
+        let source = "local function heal(amount: number, label: string): boolean\n".to_owned()
+            + "    return true\n"
+            + "end\n"
+            + "local point = { x = 10, y = 20 }\n"
+            + "local value = point.x\n"
+            + "heal(1, \"a\")\n"
+            + "return value\n";
+        engine.set_module("A", &source, "game/ReplicatedStorage/A");
+        let (line, column) = at(&source, "point.x", 6);
+        let entries = engine.completion("A", line, column);
+        let labels: Vec<&str> = entries.iter().map(|entry| entry.label.as_str()).collect();
+        assert!(labels.contains(&"x"), "{labels:?}");
+        assert!(labels.contains(&"y"), "{labels:?}");
+        let x = entries.iter().find(|entry| entry.label == "x").unwrap();
+        assert_eq!(x.kind, "property");
+        assert_eq!(x.detail, "number");
+        let (line, column) = at(&source, "heal(1,", 7);
+        let help = engine
+            .signature_help("A", line, column)
+            .expect("signature help");
+        assert_eq!(help["activeParameter"], 1);
+        let label = help["signatures"][0]["label"].as_str().unwrap();
+        assert!(label.contains("heal"), "{label}");
+        assert!(label.contains("amount: number"), "{label}");
+        assert!(label.contains("label: string"), "{label}");
+        assert_eq!(
+            help["signatures"][0]["parameters"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
         );
     }
 

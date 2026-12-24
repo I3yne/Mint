@@ -5,8 +5,176 @@
 
 mod support;
 
-use serde_json::json;
-use support::{Client, TempProject};
+use serde_json::{Value, json};
+use std::path::Path;
+use support::{Client, TempProject, uri};
+
+const HERO: &str = "className Hero\n\nvar hp: number = 100\nvar score = 1\n\nfunc Damage(amount: number): number\n    local left = hp - amount\n    local doubled = left * 2\n    local values = { a = 1, b = 2 }\n    local pick = values.a\n    local combine = function(first: number, second: string): number\n        return first\n    end\n    local call = combine(left, \"x\")\n    return doubled + pick + call\nend\n";
+
+fn internal_client(tag: &str) -> (TempProject, Client, std::path::PathBuf) {
+    let project = TempProject::new(tag, "definitions = defs.d.luau\n", &[("Hero.mint", HERO)]);
+    std::fs::write(
+        project.0.join("defs.d.luau"),
+        "declare game: any\ndeclare workspace: any\ndeclare script: any\n",
+    )
+    .unwrap();
+    let mut client = Client::start();
+    client.initialize(
+        json!({}),
+        json!({
+            "luauEngine": "internal",
+            "luauDiagnostics": "live",
+            "debounceMs": 20,
+        }),
+    );
+    let hero = project.path("Hero.mint");
+    client.open(&hero, HERO);
+    client.settle();
+    (project, client, hero)
+}
+
+fn position(text: &str, line: &str, needle: &str, into: usize) -> Value {
+    let (number, content) = text
+        .lines()
+        .enumerate()
+        .find(|(_, content)| content.contains(line))
+        .unwrap_or_else(|| panic!("no line with {line:?}"));
+    let base = content.find(line).unwrap();
+    let at = base + content[base..].find(needle).unwrap() + into;
+    json!({"line": number, "character": content[..at].encode_utf16().count()})
+}
+
+fn word_range(text: &str, line: &str, word: &str) -> Value {
+    let start = position(text, line, word, 0);
+    let mut end = start.clone();
+    end["character"] =
+        json!(start["character"].as_u64().unwrap() + word.encode_utf16().count() as u64);
+    json!({"start": start, "end": end})
+}
+
+fn ask(client: &mut Client, method: &str, path: &Path, position: Value, extra: Value) -> Value {
+    let mut params = json!({"textDocument": {"uri": uri(path)}, "position": position});
+    for (key, value) in extra.as_object().into_iter().flatten() {
+        params[key] = value.clone();
+    }
+    client.result(method, params)
+}
+
+#[test]
+fn internal_engine_answers_hover_definition_completion_and_signature() {
+    let (_project, mut client, hero) = internal_client("internal-nav");
+    assert!(
+        client.all_codes().is_empty(),
+        "{:?}: {:?}",
+        client.all_codes(),
+        client.shown(&hero)
+    );
+
+    let hover = ask(
+        &mut client,
+        "textDocument/hover",
+        &hero,
+        position(HERO, "local doubled = left * 2", "left", 2),
+        json!({}),
+    );
+    let contents = hover["contents"]["value"].as_str().unwrap_or("");
+    assert!(contents.contains("number"), "hover: {hover}");
+    assert_eq!(
+        hover["range"],
+        word_range(HERO, "local doubled = left * 2", "left"),
+        "hover range maps back to the .mint word"
+    );
+
+    let definition = ask(
+        &mut client,
+        "textDocument/definition",
+        &hero,
+        position(HERO, "local doubled = left * 2", "left", 1),
+        json!({}),
+    );
+    assert_eq!(
+        definition,
+        json!([{"uri": uri(&hero), "range": word_range(HERO, "local left = hp - amount", "left")}]),
+        "definition of a local"
+    );
+
+    let completion = ask(
+        &mut client,
+        "textDocument/completion",
+        &hero,
+        position(HERO, "local pick = values.a", "values.a", 7),
+        json!({"context": {"triggerKind": 2, "triggerCharacter": "."}}),
+    );
+    let items = completion["items"].as_array().cloned().unwrap_or_default();
+    let has = |label: &str| {
+        items.iter().any(|item| {
+            item["label"] == label
+                && item["detail"].as_str() == Some("number")
+                && item["textEdit"]["newText"] == label
+        })
+    };
+    assert!(has("a"), "completion items: {completion:#?}");
+    assert!(has("b"), "completion items: {completion:#?}");
+
+    let help = ask(
+        &mut client,
+        "textDocument/signatureHelp",
+        &hero,
+        position(HERO, "local call = combine", "combine(left, \"x\")", 14),
+        json!({"context": {"triggerKind": 1}}),
+    );
+    assert_eq!(help["activeParameter"], 1, "signature help: {help}");
+    let label = help["signatures"][0]["label"].as_str().unwrap_or("");
+    assert!(label.contains("first: number"), "{label}");
+    assert!(label.contains("second: string"), "{label}");
+
+    assert!(
+        !client.log().contains("luau-lsp start"),
+        "internal engine must not start luau-lsp:\n{}",
+        client.log()
+    );
+    assert_eq!(client.shutdown(), 0);
+}
+
+#[test]
+fn internal_engine_shows_mint_declaration_hints() {
+    let (_project, mut client, hero) = internal_client("internal-hints");
+    let hints = client.result(
+        "textDocument/inlayHint",
+        json!({
+            "textDocument": {"uri": uri(&hero)},
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 100, "character": 0}},
+        }),
+    );
+    let list = hints.as_array().cloned().unwrap_or_default();
+    let line_of = |text: &str| json!(HERO.lines().position(|line| line == text).unwrap());
+    assert!(
+        list.iter().any(|hint| {
+            hint["label"] == ": number" && hint["position"]["line"] == line_of("var score = 1")
+        }),
+        "expected a declaration hint on `var score = 1`: {hints:#?}"
+    );
+    assert!(
+        list.iter().any(|hint| {
+            hint["label"] == ": number"
+                && hint["position"]["line"] == line_of("    local left = hp - amount")
+                && hint["position"]["character"] == json!(14)
+        }),
+        "expected a body type hint on `local left`: {hints:#?}"
+    );
+    let call_line = line_of("    local call = combine(left, \"x\")");
+    for label in ["first:", "second:"] {
+        assert!(
+            list.iter().any(|hint| {
+                hint["label"] == label
+                    && hint["kind"] == json!(2)
+                    && hint["position"]["line"] == call_line
+            }),
+            "expected a parameter-name hint {label:?} on the call: {hints:#?}"
+        );
+    }
+    assert_eq!(client.shutdown(), 0);
+}
 
 #[test]
 fn internal_engine_reports_luau_type_errors_without_luau_lsp() {
