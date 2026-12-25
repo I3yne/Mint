@@ -1103,6 +1103,17 @@ fn code_and_message(diagnostic: &Value) -> (String, String) {
     (code, message.to_owned())
 }
 
+/// The 1-based scalar column of a UTF-8 byte offset on a line (clamped to a
+/// character boundary).
+#[cfg(feature = "internal-luau")]
+fn scalar_column(line: &str, byte: usize) -> usize {
+    let mut byte = byte.min(line.len());
+    while byte > 0 && !line.is_char_boundary(byte) {
+        byte -= 1;
+    }
+    line[..byte].chars().count() + 1
+}
+
 /// A generated LSP position as a 1-based (line, scalar column).
 fn generated_position(pair: &Pair, position: &Value, encoding: Encoding) -> (usize, usize) {
     let line = position["line"].as_u64().unwrap_or(0) as usize + 1;
@@ -1469,7 +1480,11 @@ impl Server {
     }
 
     /// Go-to-definition from the in-process engine, mapped back to `.mint`
-    /// text. `word` is the name at the cursor, for a declaration line.
+    /// text. `word` is the name at the cursor, for a declaration line. A
+    /// target in another loaded module is mapped through that module's
+    /// sourcemap; a class member whose generated property lives in the type
+    /// header comes from the Mint schema; a target in the definitions file is
+    /// the definitions file itself.
     pub(super) fn internal_definition(
         &self,
         at: &super::features::At,
@@ -1478,40 +1493,103 @@ impl Server {
         let place = self.internal_place(at)?;
         let project = self.projects.get(&at.root)?;
         let engine = &project.internal.as_ref()?.engine;
-        let ranges = engine.definition(
+        let targets = engine.definition(
             &place.module,
             u32::try_from(place.line.saturating_sub(1)).ok()?,
             place.byte_column,
         );
-        if ranges.is_empty() {
+        if targets.is_empty() {
             return None;
         }
         let map = place.check.map(&place.output)?;
         let generated = std::str::from_utf8(place.check.output(&place.output)?).ok()?;
         let pair = Self::place_pair(&place, &map, generated);
-        let mut locations = Vec::new();
-        for range in ranges {
-            let raw = json!({
-                "start": {"line": range.start_line, "character": range.start_column},
-                "end": {"line": range.end_line, "character": range.end_column},
-            });
-            let mapped = match exact_range(&pair, &raw, Encoding::Utf8, self.encoding) {
-                Some(mapped) => Some(mapped),
-                None => {
-                    let line = range.start_line as usize + 1;
-                    match pair.to_source(line, 1) {
-                        Place::Exact(at_line, _) | Place::Declaration(at_line) => {
-                            self.find_name(&place.source_text, at_line, word)
+        let mut locations: Vec<Value> = Vec::new();
+        let mut push = |uri: String, range: Value| {
+            let location = json!({"uri": uri, "range": range});
+            if !locations.contains(&location) {
+                locations.push(location);
+            }
+        };
+        for target in &targets {
+            if target.module == place.module {
+                let raw = json!({
+                    "start": {"line": target.range.start_line, "character": target.range.start_column},
+                    "end": {"line": target.range.end_line, "character": target.range.end_column},
+                });
+                let mapped = match exact_range(&pair, &raw, Encoding::Utf8, self.encoding) {
+                    Some(mapped) => Some(mapped),
+                    None => {
+                        let line = target.range.start_line as usize + 1;
+                        match pair.to_source(line, 1) {
+                            Place::Exact(at_line, _) | Place::Declaration(at_line) => {
+                                self.find_name(&place.source_text, at_line, word)
+                            }
+                            Place::Nowhere => None,
                         }
-                        Place::Nowhere => None,
                     }
+                };
+                if let Some(mapped) = mapped {
+                    push(text::path_to_uri(&at.path), mapped);
+                    continue;
                 }
-            };
-            if let Some(mapped) = mapped {
-                locations.push(json!({"uri": text::path_to_uri(&at.path), "range": mapped}));
+            } else if target.module == super::analysis::DEFINITIONS_MODULE {
+                if let Some((uri, mapped)) =
+                    self.definitions_location(&at.root, &place.check, &target.range)
+                {
+                    push(uri, mapped);
+                    continue;
+                }
+            } else if let Some((uri, mapped)) =
+                self.map_generated_range(&place.check, &target.module, &target.range)
+            {
+                push(uri, mapped);
+                continue;
+            }
+            if !target.owner.is_empty()
+                && let Some((uri, mapped)) = self.symbol_declaration(at, Some(&target.owner), word)
+            {
+                push(uri, mapped);
             }
         }
         (!locations.is_empty()).then_some(Value::Array(locations))
+    }
+
+    /// A definition range inside the project's definitions file, whose Luau
+    /// locations are byte offsets in that file.
+    fn definitions_location(
+        &self,
+        root: &Path,
+        check: &Check,
+        range: &super::analysis::GeneratedRange,
+    ) -> Option<(String, Value)> {
+        let config = check.config.as_ref()?;
+        let path = root.join(&config.definitions);
+        let source = std::fs::read_to_string(&path).ok()?;
+        let starts = text::line_starts(&source);
+        let start_row = usize::try_from(range.start_line).ok()?;
+        let end_row = usize::try_from(range.end_line).ok()?;
+        let start_line = text::line_text(&source, &starts, start_row);
+        let end_line = text::line_text(&source, &starts, end_row);
+        let mapped = json!({
+            "start": text::position(
+                start_row,
+                text::character(
+                    start_line,
+                    scalar_column(start_line, range.start_column as usize),
+                    self.encoding,
+                ),
+            ),
+            "end": text::position(
+                end_row,
+                text::character(
+                    end_line,
+                    scalar_column(end_line, range.end_column as usize),
+                    self.encoding,
+                ),
+            ),
+        });
+        Some((self.uri_of(&path), mapped))
     }
 
     /// Map one generated range of a checked module back to its `.mint` file
@@ -1711,7 +1789,7 @@ impl Server {
                     .iter()
                     .any(|(name, value)| name == "LuauSolverV2" && value == "false");
                 match super::analysis::Engine::new(
-                    "@roblox",
+                    super::analysis::DEFINITIONS_MODULE,
                     &definitions,
                     config.type_strict,
                     false,

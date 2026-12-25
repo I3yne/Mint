@@ -200,6 +200,7 @@ export function activate(context: vscode.ExtensionContext): void {
               definition: {linkSupport: false},
               completion: {completionItem: {snippetSupport: true, documentationFormat: ['markdown', 'plaintext'], labelDetailsSupport: true}},
               documentSymbol: {hierarchicalDocumentSymbolSupport: true},
+              documentHighlight: {},
               inlayHint: {},
               signatureHelp: {}
             }
@@ -529,6 +530,23 @@ export function activate(context: vscode.ExtensionContext): void {
           if (uri && range) locations.push(new vscode.Location(vscode.Uri.parse(uri), lspRange(range)));
         }
         return locations.length ? locations : undefined;
+      } catch { return undefined; }
+    }
+  }));
+
+  context.subscriptions.push(vscode.languages.registerDocumentHighlightProvider({language: 'mint', scheme: 'file'}, {
+    async provideDocumentHighlights(document, position) {
+      const client = await ensureLsp(document.uri); if (!client) return undefined;
+      try {
+        const result = await client.request('textDocument/documentHighlight', {
+          textDocument: {uri: document.uri.toString()}, position: {line: position.line, character: position.character},
+        });
+        if (!Array.isArray(result)) return undefined;
+        return result.map(raw => {
+          const entry = raw as {range?: unknown; kind?: number};
+          const kind = entry.kind === 3 ? vscode.DocumentHighlightKind.Write : vscode.DocumentHighlightKind.Read;
+          return new vscode.DocumentHighlight(lspRange(entry.range), kind);
+        });
       } catch { return undefined; }
     }
   }));

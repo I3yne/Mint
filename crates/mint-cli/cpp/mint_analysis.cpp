@@ -45,6 +45,10 @@ struct MintAnalysis
     Luau::NullConfigResolver* config = nullptr;
     Luau::Frontend* frontend = nullptr;
     bool lints = false;
+    /// Name the definitions file is loaded under and the end position of its
+    /// text, for definitions that point into that file.
+    std::string definitionsName;
+    Luau::Position definitionsEnd{0, 0};
 };
 
 struct MintFileResolver : Luau::FileResolver
@@ -385,6 +389,12 @@ std::optional<PropertyHit> lookupProperty(Luau::TypeId base, const std::string& 
             if (found != table->props.end())
                 return PropertyHit{&found->second, type};
         }
+        else if (const Luau::ExternType* external = Luau::get<Luau::ExternType>(type))
+        {
+            auto found = external->props.find(name);
+            if (found != external->props.end())
+                return PropertyHit{&found->second, type};
+        }
         else if (const Luau::IntersectionType* intersection = Luau::get<Luau::IntersectionType>(type))
         {
             for (Luau::TypeId part : intersection->parts)
@@ -421,12 +431,51 @@ void ownerInfo(Luau::TypeId owner, std::string& name, std::string& module)
 {
     name.clear();
     module.clear();
-    const Luau::TableType* table = Luau::get<Luau::TableType>(Luau::follow(owner));
-    if (!table)
-        return;
-    if (table->name)
-        name = *table->name;
-    module = table->definitionModuleName;
+    Luau::TypeId followed = Luau::follow(owner);
+    if (const Luau::TableType* table = Luau::get<Luau::TableType>(followed))
+    {
+        if (table->name)
+            name = *table->name;
+        module = table->definitionModuleName;
+    }
+    else if (const Luau::ExternType* external = Luau::get<Luau::ExternType>(followed))
+    {
+        name = external->name;
+        module = external->definitionModuleName;
+    }
+}
+
+/// The module a definition location points into: the current module, the
+/// module that defined the owning type, another loaded module whose text
+/// contains the location, or the definitions file when the location lies
+/// inside its text (Luau keeps the definition coordinates there).
+std::string moduleForLocation(MintAnalysis* analysis, const std::string& current, const Luau::SourceModule& source,
+    Luau::TypeId owner, const Luau::Location& location)
+{
+    std::string ownerName;
+    std::string ownerModule;
+    if (owner)
+        ownerInfo(owner, ownerName, ownerModule);
+    if (!ownerModule.empty())
+        return ownerModule;
+    if (source.root && within(source.root->location, location))
+        return current;
+    if (analysis->frontend)
+    {
+        for (const auto& entry : analysis->sources)
+        {
+            if (entry.first == current)
+                continue;
+            const Luau::SourceModule* other = analysis->frontend->getSourceModule(entry.first);
+            if (other && other->root && within(other->root->location, location))
+                return entry.first;
+        }
+    }
+    if (!analysis->definitionsName.empty() &&
+        (location.end.line < analysis->definitionsEnd.line ||
+            (location.end.line == analysis->definitionsEnd.line && location.end.column <= analysis->definitionsEnd.column)))
+        return analysis->definitionsName;
+    return std::string();
 }
 
 /// The same table type, or a copy of it in another module's type graph: the
@@ -846,6 +895,24 @@ void* mint_analysis_create(const char* definitions_name, const char* definitions
         FInt::LuauTableTypeMaximumStringifierLength.value = 0;
     auto* analysis = new MintAnalysis();
     analysis->lints = lints != 0;
+    if (definitions_name && definitions_name[0])
+        analysis->definitionsName = definitions_name;
+    if (definitions_source && definitions_source[0])
+    {
+        unsigned line = 0;
+        unsigned column = 0;
+        for (const char* p = definitions_source; *p; ++p)
+        {
+            if (*p == '\n')
+            {
+                ++line;
+                column = 0;
+            }
+            else
+                ++column;
+        }
+        analysis->definitionsEnd = Luau::Position{line, column};
+    }
     analysis->resolver = new MintFileResolver();
     analysis->resolver->owner = analysis;
     analysis->config = new Luau::NullConfigResolver();
@@ -1019,9 +1086,19 @@ char* mint_analysis_hover(void* handle, const char* name, int line, int column)
     }
 }
 
+struct DefinitionTarget
+{
+    std::string module;
+    Luau::Location location;
+    std::string owner;
+};
+
 /// Go-to-definition targets of one position in a generated module: a JSON
-/// array of generated ranges in the same module. A target in another module
-/// (a definition file, a required package) is left out.
+/// array of `{"module":"...","owner":"...","startLine":...}` entries.
+/// A target can be in the same module, in another loaded module (a required
+/// package), or in the definitions file (`@roblox`), whose locations are
+/// coordinates in that file. `owner` is the owning type's name when the
+/// target is a member, for a `.mint` declaration fallback.
 char* mint_analysis_definition(void* handle, const char* name, int line, int column)
 {
     auto* analysis = static_cast<MintAnalysis*>(handle);
@@ -1036,16 +1113,28 @@ char* mint_analysis_definition(void* handle, const char* name, int line, int col
             return duplicate("[]");
         Luau::Position pos = positionOf(line, column);
         const Luau::Location moduleRange = source->root->location;
-        auto inModule = [&](const std::optional<Luau::Location>& location) {
-            return location && within(moduleRange, *location);
+        std::vector<DefinitionTarget> targets;
+        auto add = [&](const Luau::Location& location, Luau::TypeId owner) {
+            if (location.begin == location.end)
+                return;
+            std::string target = moduleForLocation(analysis, module, *source, owner, location);
+            if (target.empty())
+                return;
+            std::string ownerName;
+            std::string ownerModule;
+            if (owner)
+                ownerInfo(owner, ownerName, ownerModule);
+            for (const DefinitionTarget& known : targets)
+                if (known.module == target && sameLocation(known.location, location))
+                    return;
+            targets.push_back(DefinitionTarget{target, location, ownerName});
         };
-        std::optional<Luau::Location> found;
         if (auto binding = Luau::findBindingAtPosition(*mod, *source, pos))
         {
-            if (inModule(binding->location))
-                found = binding->location;
+            if (within(moduleRange, binding->location))
+                add(binding->location, nullptr);
         }
-        if (!found)
+        if (targets.empty())
         {
             if (auto* expr = Luau::findExprAtPosition(*source, pos))
             {
@@ -1053,34 +1142,36 @@ char* mint_analysis_definition(void* handle, const char* name, int line, int col
                 {
                     if (const Luau::TypeId* base = mod->astTypes.find(index->expr))
                     {
-                        Luau::TypeId type = Luau::follow(*base);
-                        const auto look = [&](const auto& props) {
-                            auto prop = props.find(index->index.value);
-                            if (prop == props.end())
-                                return;
-                            std::optional<Luau::Location> location = prop->second.location;
-                            if (!location)
-                                location = prop->second.typeLocation;
-                            if (inModule(location))
-                                found = location;
-                        };
-                        if (const Luau::TableType* table = Luau::get<Luau::TableType>(type))
-                            look(table->props);
-                        else if (const Luau::ExternType* ext = Luau::get<Luau::ExternType>(type))
-                            look(ext->props);
+                        if (auto hit = lookupProperty(*base, index->index.value))
+                            if (auto location = propertyLocation(*hit->property))
+                                add(*location, hit->owner);
                     }
                 }
                 else if (auto* local = expr->as<Luau::AstExprLocal>())
                 {
-                    if (local->local && inModule(local->local->location))
-                        found = local->local->location;
+                    if (local->local && within(moduleRange, local->local->location))
+                        add(local->local->location, nullptr);
                 }
             }
         }
-        if (!found)
+        if (targets.empty())
             return duplicate("[]");
         std::string out = "[";
-        appendLocation(out, *found);
+        bool first = true;
+        for (const DefinitionTarget& target : targets)
+        {
+            if (!first)
+                out += ",";
+            first = false;
+            out += "{\"module\":";
+            appendEscaped(out, target.module);
+            out += ",\"owner\":";
+            appendEscaped(out, target.owner);
+            out += ",\"startLine\":" + std::to_string(target.location.begin.line);
+            out += ",\"startColumn\":" + std::to_string(target.location.begin.column);
+            out += ",\"endLine\":" + std::to_string(target.location.end.line);
+            out += ",\"endColumn\":" + std::to_string(target.location.end.column) + "}";
+        }
         out += "]";
         return duplicate(out);
     }

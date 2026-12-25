@@ -388,6 +388,19 @@ fn internal_engine_answers_member_references_across_files() {
         client.shown(&buyer)
     );
 
+    let definition = ask(
+        &mut client,
+        "textDocument/definition",
+        &buyer,
+        position(BUYER, "return shop.hp", "shop.hp", 6),
+        json!({}),
+    );
+    assert_eq!(
+        definition,
+        json!([{"uri": uri(&shop), "range": word_range(SHOP, "var hp: number = 100", "hp")}]),
+        "definition of a member declared in another class file"
+    );
+
     let refs = ask(
         &mut client,
         "textDocument/references",
@@ -490,6 +503,93 @@ fn internal_engine_answers_member_references_across_files() {
             "missing {wanted_range} in {wanted_uri}: {rename}"
         );
     }
+    assert_eq!(client.shutdown(), 0);
+}
+
+#[test]
+fn internal_engine_highlights_locals_and_members() {
+    let (_project, mut client, hero) = internal_client("internal-highlight");
+    let highlights = ask(
+        &mut client,
+        "textDocument/documentHighlight",
+        &hero,
+        position(HERO, "local doubled = left * 2", "left", 1),
+        json!({}),
+    );
+    let expected = [
+        (word_range(HERO, "local left = hp - amount", "left"), 3),
+        (word_range(HERO, "local doubled = left * 2", "left"), 2),
+        (
+            word_range(HERO, "local call = combine(left, \"x\")", "left"),
+            2,
+        ),
+        (word_range(HERO, "local healed = Heal(left)", "left"), 2),
+    ];
+    let entries = highlights.as_array().cloned().unwrap_or_default();
+    assert_eq!(entries.len(), expected.len(), "{highlights}");
+    for (range, kind) in &expected {
+        assert!(
+            entries
+                .iter()
+                .any(|entry| &entry["range"] == range && entry["kind"] == json!(kind)),
+            "missing {range} kind {kind}: {highlights}"
+        );
+    }
+    let member = ask(
+        &mut client,
+        "textDocument/documentHighlight",
+        &hero,
+        position(HERO, "local left = hp - amount", "hp - amount", 0),
+        json!({}),
+    );
+    let member_entries = member.as_array().cloned().unwrap_or_default();
+    assert_eq!(member_entries.len(), 3, "{member}");
+    assert_eq!(client.shutdown(), 0);
+}
+
+#[test]
+fn internal_engine_finds_definitions_in_the_definitions_file() {
+    const SOURCE: &str =
+        "className BagUser\n\nfunc Run(): number\n    return workspace.gravity\nend\n";
+    const DEFS: &str =
+        "declare game: any\ndeclare script: any\ndeclare workspace: { gravity: number }\n";
+    let project = TempProject::new(
+        "internal-defs-definition",
+        "definitions = defs.d.luau\n",
+        &[("BagUser.mint", SOURCE)],
+    );
+    let defs = project.0.join("defs.d.luau");
+    std::fs::write(&defs, DEFS).unwrap();
+    let mut client = Client::start();
+    client.initialize(
+        json!({}),
+        json!({
+            "luauEngine": "internal",
+            "luauDiagnostics": "live",
+            "debounceMs": 20,
+        }),
+    );
+    let user = project.path("BagUser.mint");
+    client.open(&user, SOURCE);
+    client.settle();
+    assert!(
+        client.all_codes().is_empty(),
+        "{:?}: {:?}",
+        client.all_codes(),
+        client.shown(&user)
+    );
+    let definition = ask(
+        &mut client,
+        "textDocument/definition",
+        &user,
+        position(SOURCE, "return workspace.gravity", "workspace.gravity", 10),
+        json!({}),
+    );
+    assert_eq!(
+        definition,
+        json!([{"uri": uri(&defs), "range": word_range(DEFS, "declare workspace", "gravity")}]),
+        "definition of a property declared in the definitions file"
+    );
     assert_eq!(client.shutdown(), 0);
 }
 

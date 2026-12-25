@@ -385,6 +385,40 @@ what was not seen in an editor.
   formatting, code actions, Roblox docs, semantic tokens and extension
   formatting/code action wiring.
 
+### 4.0e Sandbox round 6 (definitions across modules, document highlights)
+
+- Engine go-to-definition now resolves targets in other loaded modules and in
+  the project's definitions file: `mint_analysis_definition` returns
+  `{"module","owner","startLine",...}` entries. A property's owning table
+  (`TableType` or `ExternType`) names its module through
+  `definitionModuleName`; without one, a location is matched against loaded
+  modules' source ranges and finally the definitions file's extent. The
+  wrapper keeps `definitionsName`/`definitionsEnd` for that. `lookupProperty`
+  and `ownerInfo` now also handle `ExternType` properties (Roblox classes).
+- `internal_definition` maps a same-module target as before, a target in
+  another loaded module through `map_generated_range`, a definition in the
+  definitions file to `<root>/<config.definitions>` (UTF-8 byte column to the
+  negotiated encoding), and falls back to the Mint schema
+  (`symbol_declaration`) for class members whose generated property lives in
+  a type header (`shop.hp` → `var hp` in `Shop.mint`). A subtle defect found
+  and fixed: a definition location was first attributed to the current module
+  because positions from two modules overlap; the owning type's module is now
+  checked first.
+- M6: `textDocument/documentHighlight` (`documentHighlightProvider`) returns
+  the symbol's ranges in the current file only — class/struct/enum/interface
+  names in every build, and locals, parameters and project members with
+  `luauEngine: "internal"`. The declaration is kind 3 (write), uses kind 2
+  (read). The VS Code extension registers a highlight provider for that
+  request (`extension/src/extension.ts`).
+- Tests: `lsp::analysis` 7 passed (new cross-module and definitions-file
+  engine test), `lsp_internal` 7 passed (new definitions-file definition and
+  local/member highlight tests, plus member definition across files),
+  default `lsp_navigation::references_and_rename_cover_class_declarations_and_uses`
+  now also checks document highlights.
+- Still open: M5 incremental Mint index; formatting, code actions, Roblox
+  docs, semantic tokens; extension wiring for formatting/code actions;
+  external inherited-member references; go-to-definition on `require(...)`.
+
 ### 4.1 Zed (first)
 
 Current extension already has grammar, highlighting, outline, brackets,

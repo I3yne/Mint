@@ -77,6 +77,10 @@ unsafe extern "C" {
     fn mint_analysis_free(value: *mut c_char);
 }
 
+/// Module name under which the engine loads the definitions file. Definition
+/// targets inside that file are returned with this module name.
+pub const DEFINITIONS_MODULE: &str = "@roblox";
+
 /// A range in a generated module: 0-based lines and UTF-8 byte columns.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GeneratedRange {
@@ -95,6 +99,16 @@ impl GeneratedRange {
             end_column: u32::try_from(value["endColumn"].as_u64()?).ok()?,
         })
     }
+}
+
+/// One go-to-definition target from the engine: a generated module (or
+/// [`DEFINITIONS_MODULE`] for the definitions file), a range in it, and the
+/// owning type's name when the target is a member.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Definition {
+    pub module: String,
+    pub range: GeneratedRange,
+    pub owner: String,
 }
 
 /// What the engine knows about a position: the Luau type text and, when the
@@ -237,8 +251,9 @@ impl Engine {
         Some(Hover { type_text, range })
     }
 
-    /// Generated ranges the symbol at a generated position is declared at.
-    pub fn definition(&self, name: &str, line: u32, column: u32) -> Vec<GeneratedRange> {
+    /// Go-to-definition targets of the symbol at a generated position, in this
+    /// module, another loaded module, or the definitions file.
+    pub fn definition(&self, name: &str, line: u32, column: u32) -> Vec<Definition> {
         let Ok(name) = CString::new(name) else {
             return Vec::new();
         };
@@ -256,7 +271,13 @@ impl Engine {
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(GeneratedRange::from_json)
+            .filter_map(|entry| {
+                Some(Definition {
+                    module: entry["module"].as_str()?.to_owned(),
+                    range: GeneratedRange::from_json(entry)?,
+                    owner: entry["owner"].as_str().unwrap_or("").to_owned(),
+                })
+            })
             .collect()
     }
 
@@ -506,18 +527,50 @@ mod tests {
         let (line, column) = at(&source, "point.x", 0);
         let definitions = engine.definition("A", line, column);
         let first = definitions.first().expect("definition of point");
+        assert_eq!(first.module, "A");
         assert_eq!(
-            (first.start_line, first.start_column),
+            (first.range.start_line, first.range.start_column),
             at(&source, "point =", 0)
         );
-        assert_eq!(first.end_line, 0);
-        assert_eq!(first.end_column, 11);
+        assert_eq!(first.range.end_line, 0);
+        assert_eq!(first.range.end_column, 11);
         let (line, column) = at(&source, "point.x", 6);
         let member = engine.definition("A", line, column);
         let member = member.first().expect("definition of the table member");
+        assert_eq!(member.module, "A");
         assert_eq!(
-            (member.start_line, member.start_column),
+            (member.range.start_line, member.range.start_column),
             at(&source, "x = 10", 0)
+        );
+    }
+
+    #[test]
+    fn finds_definitions_in_other_modules_and_the_definitions_file() {
+        const DEFS: &str = "declare script: any\ndeclare game: any\ndeclare workspace: any\ndeclare Bag: { capacity: number }\n";
+        let engine = Engine::new(DEFINITIONS_MODULE, DEFS, true, false, true).expect("engine");
+        let a = "local t = { value = 1 }\nfunction t.grow(n: number)\n    t.value += n\nend\nreturn t\n";
+        let b = "local A = require(script.Parent.A)\nlocal x = A.value\nA.grow(2)\nlocal y = Bag.capacity\nreturn x + y\n";
+        engine.set_module("A", a, "game/ReplicatedStorage/Shared/A");
+        engine.set_module("B", b, "game/ReplicatedStorage/Shared/B");
+        let (line, column) = at(b, "A.value", 2);
+        let found = engine.definition("B", line, column);
+        let first = found.first().expect("definition of A.value");
+        assert_eq!(first.module, "A", "{first:?}");
+        assert_eq!(first.range.start_line, 0, "{first:?}");
+        assert_eq!(first.range.start_column, 12, "{first:?}");
+        let (line, column) = at(b, "A.grow(2)", 2);
+        let found = engine.definition("B", line, column);
+        let first = found.first().expect("definition of A.grow");
+        assert_eq!(first.module, "A", "{first:?}");
+        assert_eq!(first.range.start_line, 1, "{first:?}");
+        let (line, column) = at(b, "Bag.capacity", 4);
+        let found = engine.definition("B", line, column);
+        let first = found.first().expect("definition of Bag.capacity");
+        assert_eq!(first.module, DEFINITIONS_MODULE, "{first:?}");
+        assert_eq!(
+            (first.range.start_line, first.range.start_column),
+            (3, 15),
+            "{first:?}"
         );
     }
 

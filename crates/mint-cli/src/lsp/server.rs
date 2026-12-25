@@ -813,6 +813,9 @@ impl Server {
             (Lifecycle::Running, "textDocument/references") => {
                 Some(rpc::response(id, self.references(params)))
             }
+            (Lifecycle::Running, "textDocument/documentHighlight") => {
+                Some(rpc::response(id, self.document_highlight(params)))
+            }
             (Lifecycle::Running, "textDocument/prepareRename") => Some(rpc::response(
                 id,
                 self.prepare_rename(params).unwrap_or(Value::Null),
@@ -927,6 +930,7 @@ impl Server {
             "hoverProvider": true,
             "definitionProvider": true,
             "referencesProvider": true,
+            "documentHighlightProvider": true,
             "renameProvider": {"prepareProvider": true},
             "documentSymbolProvider": true,
             // `@` starts an annotation; `.` and `:` start a member

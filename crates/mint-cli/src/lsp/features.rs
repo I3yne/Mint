@@ -1234,6 +1234,70 @@ impl Server {
         Value::Null
     }
 
+    /// Highlights of the symbol under the cursor inside the current file: a
+    /// class/struct/enum/interface name, and with `luauEngine: "internal"` a
+    /// local, parameter or project member. Kind 3 marks the declaration (a
+    /// write), kind 2 a read.
+    pub(super) fn document_highlight(&self, params: &Value) -> Value {
+        let Some(at) = self.at(params) else {
+            return Value::Null;
+        };
+        let current_uri = self.uri_of(&at.path);
+        let mut highlights: Vec<(Value, u32)> = Vec::new();
+        let mut add = |uri: &str, range: Value, kind: u32| {
+            if uri != current_uri {
+                return;
+            }
+            if let Some((_, known)) = highlights.iter_mut().find(|(other, _)| *other == range) {
+                *known = (*known).max(kind);
+            } else {
+                highlights.push((range, kind));
+            }
+        };
+        if let Some((name, declaration, uri, index)) = self.class_target(&at) {
+            for (entry_uri, range) in self.occurrences(&index, &name) {
+                let kind = if entry_uri == uri && range == declaration {
+                    3
+                } else {
+                    2
+                };
+                add(&entry_uri, range, kind);
+            }
+        } else {
+            #[cfg(feature = "internal-luau")]
+            if self.options.internal_engine
+                && let Some(refs) = self.internal_references_for(&at)
+            {
+                let super::luau::SymbolReferences {
+                    owner,
+                    declaration,
+                    uses,
+                } = refs;
+                let declaration = declaration.or_else(|| {
+                    let starts = text::line_starts(&at.text);
+                    let content = text::line_text(&at.text, &starts, at.line - 1);
+                    let (word, _, _) = word_and_qualifier(content, at.column)?;
+                    self.symbol_declaration(&at, owner.as_deref(), &word)
+                });
+                if let Some((uri, range)) = declaration {
+                    add(&uri, range, 3);
+                }
+                for (uri, range) in uses {
+                    add(&uri, range, 2);
+                }
+            }
+        }
+        if highlights.is_empty() {
+            return Value::Null;
+        }
+        Value::Array(
+            highlights
+                .into_iter()
+                .map(|(range, kind)| json!({"range": range, "kind": kind}))
+                .collect(),
+        )
+    }
+
     /// References for the in-process engine: a local/parameter or member use,
     /// or a cursor on a class member declaration line (matched by class and
     /// member name).
@@ -1285,7 +1349,7 @@ impl Server {
     /// declared in the export type block). `owner` is the owning class name
     /// when the engine gave one; otherwise the current file's class is tried.
     #[cfg(feature = "internal-luau")]
-    fn symbol_declaration(
+    pub(super) fn symbol_declaration(
         &self,
         at: &At,
         owner: Option<&str>,

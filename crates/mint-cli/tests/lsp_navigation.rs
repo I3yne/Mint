@@ -916,5 +916,29 @@ fn references_and_rename_cover_class_declarations_and_uses() {
         word_range(HERO, "extends Base", "Base"),
         "prepareRename covers the whole word"
     );
+
+    // Document highlights: the class name in the declaration and its two uses
+    // in the same file, with the declaration marked as a write.
+    let highlights = ask(
+        &mut stage.client,
+        "textDocument/documentHighlight",
+        &stage.hero,
+        position(HERO, "className Hero", "Hero", 0),
+    );
+    let expected = [
+        (word_range(HERO, "className Hero", "Hero"), 3),
+        (word_range(HERO, "static func Make(): Hero", "Hero"), 2),
+        (word_range(HERO, "return Hero.new()", "Hero"), 2),
+    ];
+    let entries = highlights.as_array().cloned().unwrap_or_default();
+    assert_eq!(entries.len(), expected.len(), "{highlights}");
+    for (range, kind) in &expected {
+        assert!(
+            entries
+                .iter()
+                .any(|entry| &entry["range"] == range && entry["kind"] == json!(kind)),
+            "missing {range} kind {kind}: {highlights}"
+        );
+    }
     assert_eq!(stage.client.shutdown(), 0);
 }
