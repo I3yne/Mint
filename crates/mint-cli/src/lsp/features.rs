@@ -505,6 +505,68 @@ fn keyword(name: &str) -> bool {
     )
 }
 
+/// The package aliases a `.mint` file declares in its `package` header lines:
+/// `package A, B` and the block form `package { A, B, }`.
+pub(super) fn package_aliases(text: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut collect = |code: &str| {
+        for piece in code.split(|ch: char| !is_word(ch)) {
+            if piece.is_empty() || !piece.chars().all(is_word) {
+                continue;
+            }
+            if piece.chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
+                continue;
+            }
+            if !names.iter().any(|known| known == piece) {
+                names.push(piece.to_owned());
+            }
+        }
+    };
+    let mut in_block = false;
+    for raw in text.lines() {
+        let code = raw.split("--").next().unwrap_or(raw).trim();
+        if in_block {
+            match code.split_once('}') {
+                Some((inside, _)) => {
+                    collect(inside);
+                    in_block = false;
+                }
+                None => collect(code),
+            }
+            continue;
+        }
+        let Some(rest) = code
+            .strip_prefix("package")
+            .filter(|rest| rest.starts_with([' ', '\t', '{']))
+            .map(str::trim_start)
+        else {
+            continue;
+        };
+        if let Some(block) = rest.strip_prefix('{') {
+            match block.split_once('}') {
+                Some((inside, _)) => collect(inside),
+                None => {
+                    collect(block);
+                    in_block = true;
+                }
+            }
+        } else {
+            collect(rest);
+        }
+    }
+    names
+}
+
+/// What the semantic token provider may colour: the project's named types,
+/// the packages of the open file, and its own members.
+pub(super) struct SemanticInfo {
+    /// `(name, legend token type)`.
+    pub(super) types: Vec<(String, &'static str)>,
+    pub(super) packages: Vec<String>,
+    /// `(name, legend token type)`.
+    pub(super) members: Vec<(String, &'static str)>,
+}
+
 /// The line of the type/class declaration in a source (`className`, `name`,
 /// `struct`, `enum`, `interface`), else line 1.
 fn class_line(text: &str) -> usize {
@@ -926,6 +988,92 @@ impl Server {
         entries
     }
 
+    /// Where a `package` alias declared by the open file points: the module
+    /// its generated `require(...)` loads (`mint-packages.json` `$path`), or
+    /// the mapping entry when that file is missing.
+    fn package_definition(&self, at: &At, own: &Entry, alias: &str) -> Option<Value> {
+        if !package_aliases(&own.text).iter().any(|name| name == alias) {
+            return None;
+        }
+        let mapping = mint_core::packages::Mapping::load(&at.root).ok().flatten();
+        if let Some(entry) = mapping
+            .as_ref()
+            .and_then(|mapping| mapping.entries.get(alias))
+        {
+            let path = at.root.join(&entry.path);
+            if path.is_file() {
+                return Some(json!({
+                    "uri": self.uri_of(&path),
+                    "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+                }));
+            }
+        }
+        let mapping_path = at.root.join(mint_core::packages::MAPPING_FILE_NAME);
+        let text = std::fs::read_to_string(&mapping_path).ok()?;
+        let needle = format!("\"{alias}\"");
+        let line = text.lines().position(|line| line.contains(&needle))?;
+        let content = text.lines().nth(line)?;
+        let column = content.find(&needle)?;
+        Some(json!({
+            "uri": self.uri_of(&mapping_path),
+            "range": {
+                "start": text::position(line, text::character(content, column + 2, self.encoding)),
+                "end": text::position(line, text::character(content, column + 2 + alias.chars().count(), self.encoding)),
+            },
+        }))
+    }
+
+    /// What the semantic token provider can colour for an open document.
+    pub(super) fn semantic_info(&self, at: &At) -> SemanticInfo {
+        let check = self
+            .projects
+            .get(&at.root)
+            .and_then(|project| project.last.as_ref().or(project.compiled.as_ref()).cloned());
+        let index = self.index(check, at);
+        let mut types: Vec<(String, &'static str)> = Vec::new();
+        for entry in index.iter() {
+            let (name, kind) = match entry.schema.file_kind.as_deref() {
+                Some("enum") => (entry.schema.name.as_str(), "enum"),
+                Some("struct") => (entry.schema.name.as_str(), "struct"),
+                Some("interface") => (entry.schema.name.as_str(), "interface"),
+                _ => (class_name(&entry.schema), "class"),
+            };
+            if !name.is_empty() && !types.iter().any(|(known, _)| known == name) {
+                types.push((name.to_owned(), kind));
+            }
+        }
+        let own = index.iter().find(|entry| entry.path == at.path);
+        let packages = own
+            .map(|entry| package_aliases(&entry.text))
+            .unwrap_or_default();
+        let mut members: Vec<(String, &'static str)> = Vec::new();
+        let mut add = |name: &str, kind: &'static str| {
+            if !name.is_empty() && !members.iter().any(|(known, _)| known == name) {
+                members.push((name.to_owned(), kind));
+            }
+        };
+        if let Some(own) = own {
+            let enum_file = own.schema.file_kind.as_deref() == Some("enum");
+            for field in &own.schema.fields {
+                add(
+                    &field.name,
+                    if enum_file { "enumMember" } else { "property" },
+                );
+            }
+            for method in &own.schema.methods {
+                add(&method.name, "method");
+            }
+            for signal in &own.schema.signals {
+                add(&signal.name, "event");
+            }
+        }
+        SemanticInfo {
+            types,
+            packages,
+            members,
+        }
+    }
+
     /// What Mint's own index says a name refers to. `.0` is certain (a class
     /// name, `Class.member`, `self.member`); `.1` is a member of this class
     /// with the bare name, which a local variable may shadow, so luau-lsp is
@@ -1040,6 +1188,11 @@ impl Server {
                         )),
                         None,
                     );
+                }
+                if let Some(own) = own
+                    && let Some(location) = self.package_definition(at, own, &word)
+                {
+                    return (Some(location), None);
                 }
                 if let Some(class) = class_named(&word) {
                     return (

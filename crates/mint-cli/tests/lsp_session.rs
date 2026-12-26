@@ -45,7 +45,7 @@ fn the_handshake_and_the_ways_a_session_ends() {
     );
     // Methods the server does not know.
     assert_eq!(
-        code(&client.request("textDocument/formatting", json!({}))),
+        code(&client.request("textDocument/documentColor", json!({}))),
         -32601
     );
     client.notify("$/setTrace", json!({"value": "verbose"}));

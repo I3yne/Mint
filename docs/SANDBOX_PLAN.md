@@ -480,6 +480,69 @@ what was not seen in an editor.
   compiler (checks still recompile the whole project; only navigation is
   cached).
 
+### 4.0g Sandbox round 8 (formatting, code actions, semantic tokens, package-alias definition)
+
+- Go-to-definition on a `package` alias (the module a generated `require(...)`
+  loads): both engines answer from Mint's index. `features::package_aliases`
+  reads `package Name` and `package { ... }` header lines of the open file;
+  `mint_definition` then opens `root/<$path>` from `mint-packages.json`, or the
+  alias line of the mapping file when the mapped file is missing (or the
+  mapping is invalid). Cursor on the alias in the header or in code (for
+  example `Greeter` in `Greeter.hello("x")`). The external luau-lsp still
+  resolves `Alias.member` inside the package file; the internal engine holds
+  only generated modules, so `Alias.member` has no target there (documented
+  limit).
+- Formatting (`textDocument/formatting`, `crates/mint-cli/src/lsp/format.rs`):
+  whitespace-only formatter for the open buffer, no check needed. 4-space
+  block indentation (`func`/`on`/`function`/statement `if`/`for ... do`/
+  `while ... do`/`repeat`/`match` open; `end`/`until` close; `else`/`elseif`/
+  `case` stand one level out; the `if ... then ... else` expression is not a
+  block), enum/struct members one level in, interface members at column 0,
+  trailing whitespace removed, one final newline, original line ending kept.
+  Lines inside brackets or long strings keep their text; block depth is still
+  counted on them so lines after a closure in a call line up. An `if`
+  expression on a `return`/`=` line is not counted as a statement. Unit tests
+  include every `.mint` file under `examples/`, which must format to itself
+  (or only change tab indentation) and be idempotent.
+- Code actions (`textDocument/codeAction`, `crates/mint-cli/src/lsp/actions.rs`):
+  one quick fix from the editor's `context.diagnostics` — a
+  `Luau.LocalUnused`/`Luau.ImportUnused` diagnostic whose message quotes the
+  unused name gets `_<name>` when its range starts on that exact word and the
+  name does not start with `_`. Other codes or ranges give `[]`; a repeated
+  diagnostic gives one action. Announced as `codeActionProvider` with
+  `codeActionKinds: ["quickfix"]`.
+- Semantic tokens (`textDocument/semanticTokens/full`,
+  `crates/mint-cli/src/lsp/semantic.rs`): fixed legend `namespace`, `class`,
+  `enum`, `interface`, `struct`, `property`, `method`, `event`, `enumMember`.
+  Colours project class/enum/interface/struct names in code, `package`
+  aliases, and the open file's fields, methods, signals and enum variants
+  (declarations and uses); skips comments, strings and long brackets; encodes
+  with the negotiated position encoding. Announced with `full: true`.
+- Server: capabilities and request dispatch in `server.rs`, modules in
+  `mod.rs`. `lsp_session.rs` now uses `textDocument/documentColor` as its
+  unknown-method example (formatting is supported now).
+- Extension: `registerDocumentFormattingEditProvider` and
+  `registerCodeActionsProvider` (`quickfix`) wired to the server in
+  `extension/src/extension.ts`; the extension keeps its own `mintProperty`
+  field colours and does not register a server semantic-token provider.
+  `extension/README.md`, `docs/LSP.md`, `docs/ZED.md` updated.
+- Tests: new `crates/mint-cli/tests/lsp_extras.rs` (6 default-build sessions:
+  formatting on unsaved text and on every example file, quick fix and its
+  guards, decoded semantic tokens, package definition with and without the
+  mapped file, announced capabilities); unit tests in `format.rs` (4) and
+  `actions.rs` (1); `lsp_extras` passes; default bin unit 135, internal bin
+  unit 142, `lsp_internal` 9, default `cargo test -p mint-cli --tests` exit 0,
+  `mint-core --lib` 370 passed + 1 ignored, clippy default and internal pass,
+  both fmt checks pass, `zed_check.py` 19 passed + 1 skipped (no tree-sitter
+  CLI), extension `npm test` 47 and `npm run package` VSIX 40 KB.
+- Still open: Roblox API docs (no documentation file/source is bundled;
+  `--docs` and the internal engine have none), external/Roblox member
+  references (no type-aware cross-file symbol search for external types), a
+  Mint-wide incremental compiler (checks still recompile the whole project),
+  and live editor sittings for the new formatting/code-action/semantic-token
+  features (must be checked on the owner's machine in Zed/VSCodium; Studio
+  probes stay forbidden on this branch).
+
 ### 4.1 Zed (first)
 
 Current extension already has grammar, highlighting, outline, brackets,

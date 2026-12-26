@@ -820,6 +820,15 @@ impl Server {
             (Lifecycle::Running, "textDocument/documentHighlight") => {
                 Some(rpc::response(id, self.document_highlight(params)))
             }
+            (Lifecycle::Running, "textDocument/formatting") => {
+                Some(rpc::response(id, self.formatting(params)))
+            }
+            (Lifecycle::Running, "textDocument/codeAction") => {
+                Some(rpc::response(id, self.code_actions(params)))
+            }
+            (Lifecycle::Running, "textDocument/semanticTokens/full") => {
+                Some(rpc::response(id, self.semantic_tokens(params)))
+            }
             (Lifecycle::Running, "textDocument/prepareRename") => Some(rpc::response(
                 id,
                 self.prepare_rename(params).unwrap_or(Value::Null),
@@ -935,6 +944,12 @@ impl Server {
             "definitionProvider": true,
             "referencesProvider": true,
             "documentHighlightProvider": true,
+            "documentFormattingProvider": true,
+            "codeActionProvider": {"codeActionKinds": ["quickfix"]},
+            "semanticTokensProvider": {
+                "legend": {"tokenTypes": super::semantic::TOKEN_TYPES, "tokenModifiers": []},
+                "full": true,
+            },
             "renameProvider": {"prepareProvider": true},
             "documentSymbolProvider": true,
             // `@` starts an annotation; `.` and `:` start a member

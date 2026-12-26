@@ -1,6 +1,6 @@
 # Mint Language
 
-Syntax highlighting, snippets, diagnostics, hover, go-to-definition, completion, signature help, inlay hints, references, rename, document highlights and an outline for Mint projects, through the Mint language server (`mint lsp`).
+Syntax highlighting, snippets, diagnostics, hover, go-to-definition, completion, signature help, inlay hints, references, rename, document highlights, formatting, quick fixes and an outline for Mint projects, through the Mint language server (`mint lsp`).
 
 Install the Mint CLI, then open a project containing `mint.config` in VS Code. On the first `.mint` file it starts `mint lsp` (set `mint.executablePath` if `mint` is not on your PATH). The server builds its Rojo-compatible sourcemap and writes any generated module missing from `out/` itself, so no prior `mint build` and no Rojo program are needed for diagnostics, hover, completion or the outline; Rojo is still used by **Mint: Map Roblox Error** and by `rojo build` / Studio sync. Studio sync is the normal Rojo flow: run `mint build --watch` (or **Mint: Watch**) and `rojo serve`, then connect with Rojo's Studio plugin. Nothing in the extension changes the Rojo project or `out/`. Set `mint.useLanguageServer` to `false` to use only the old CLI-based diagnostics. Set `mint.luauEngine` to `internal` to use Mint's in-process Luau engine; the `mint` binary then needs the `internal-luau` Cargo feature, and no `luau-lsp` process is started. The command palette provides **Mint: Build**, **Mint: Watch**, **Mint: Check**, and **Mint: Map Roblox Error**. Saved files are checked by the language server; without it the CLI check runs on save unless `mint.checkOnSave` is disabled. Find References, Rename Symbol and document highlights use the language server: class, struct, enum and interface names always; locals, parameters and project members when the server runs the in-process Luau engine (`luauEngine: "internal"` in an `internal-luau` build).
 
@@ -9,6 +9,14 @@ Type `SignalName:Con` inside a method and choose the Connect completion to inser
 Mapping Roblox paths uses the Rojo sourcemap; ambiguous runtime paths must be pasted as a generated `.luau:line[:column]` location instead.
 
 Input and Component plugin declarations use the project's enabled plugins. Compiler and Studio limitations are documented in the Mint repository's `docs/` directory.
+
+## Formatting and quick fixes
+
+**Format Document** (`Shift+Alt+F`, or format on save when `editor.formatOnSave` is set) asks the language server to format the open `.mint` file: 4-space block indentation, trailing spaces removed, one final newline, the line ending kept. It changes whitespace only; lines inside brackets or long strings keep their text. Formatting works on unsaved text and does not need `luau-lsp`.
+
+**Quick Fix** (the light bulb, or `Ctrl+.`) offers one fix: prefix an unused local or import with `_`, from a `Luau.LocalUnused` / `Luau.ImportUnused` diagnostic. Mint's own diagnostics keep their fix as `help:` text in the message. Both features call the language server, so they need `mint.useLanguageServer` on and a `mint` binary that supports `textDocument/formatting` and `textDocument/codeAction`.
+
+The language server also announces semantic tokens (class, enum, interface and struct names, package aliases, and the file's members). This extension keeps drawing its own field colours (`mintProperty`, see below) so fields stay coloured when the language server is off; the server's tokens are there for editors that ask the server directly.
 
 ## Remote-name completion, and the output channel
 

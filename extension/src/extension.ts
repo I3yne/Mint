@@ -697,6 +697,63 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   }));
 
+  context.subscriptions.push(vscode.languages.registerDocumentFormattingEditProvider({language: 'mint', scheme: 'file'}, {
+    async provideDocumentFormattingEdits(document, options) {
+      const client = await ensureLsp(document.uri); if (!client) return undefined;
+      try {
+        const result = await client.request('textDocument/formatting', {
+          textDocument: {uri: document.uri.toString()},
+          options: {tabSize: options.tabSize, insertSpaces: options.insertSpaces},
+        });
+        if (!Array.isArray(result)) return undefined;
+        return result.map(raw => {
+          const entry = (raw ?? {}) as {range?: unknown; newText?: string};
+          return vscode.TextEdit.replace(lspRange(entry.range), String(entry.newText ?? ''));
+        });
+      } catch { return undefined; }
+    }
+  }));
+
+  context.subscriptions.push(vscode.languages.registerCodeActionsProvider({language: 'mint', scheme: 'file'}, {
+    async provideCodeActions(document, range, context) {
+      const client = await ensureLsp(document.uri); if (!client) return undefined;
+      try {
+        const severity = (value: vscode.DiagnosticSeverity): number => value === vscode.DiagnosticSeverity.Error ? 1
+          : value === vscode.DiagnosticSeverity.Warning ? 2 : value === vscode.DiagnosticSeverity.Information ? 3 : 4;
+        const diagnostics = context.diagnostics.map(diagnostic => ({
+          range: {start: {line: diagnostic.range.start.line, character: diagnostic.range.start.character}, end: {line: diagnostic.range.end.line, character: diagnostic.range.end.character}},
+          severity: severity(diagnostic.severity),
+          code: typeof diagnostic.code === 'object' ? diagnostic.code.value : diagnostic.code,
+          source: diagnostic.source,
+          message: diagnostic.message,
+        }));
+        const result = await client.request('textDocument/codeAction', {
+          textDocument: {uri: document.uri.toString()},
+          range: {start: {line: range.start.line, character: range.start.character}, end: {line: range.end.line, character: range.end.character}},
+          context: {diagnostics, only: context.only ? [context.only.value] : undefined},
+        });
+        if (!Array.isArray(result)) return undefined;
+        const actions: vscode.CodeAction[] = [];
+        for (const raw of result) {
+          const entry = (raw ?? {}) as {title?: string; kind?: string; isPreferred?: boolean; edit?: {changes?: Record<string, {range: unknown; newText: string}[]>}};
+          if (typeof entry.title !== 'string') continue;
+          const action = new vscode.CodeAction(entry.title, entry.kind === 'quickfix' ? vscode.CodeActionKind.QuickFix : undefined);
+          if (entry.isPreferred === true) action.isPreferred = true;
+          const changes = entry.edit?.changes;
+          if (changes) {
+            const edit = new vscode.WorkspaceEdit();
+            for (const [uri, edits] of Object.entries(changes)) {
+              for (const change of edits) edit.replace(vscode.Uri.parse(uri), lspRange(change.range), change.newText);
+            }
+            action.edit = edit;
+          }
+          actions.push(action);
+        }
+        return actions;
+      } catch { return undefined; }
+    }
+  }, {providedCodeActionKinds: [vscode.CodeActionKind.QuickFix]}));
+
   context.subscriptions.push(vscode.languages.registerDocumentSymbolProvider({language: 'mint', scheme: 'file'}, {
     async provideDocumentSymbols(document) {
       const client = await ensureLsp(document.uri); if (!client) return undefined;
