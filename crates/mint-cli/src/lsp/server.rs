@@ -353,6 +353,9 @@ pub struct Server {
     options_text: String,
     pub(super) documents: HashMap<String, Document>,
     pub(super) projects: BTreeMap<PathBuf, Project>,
+    /// The project index last built for each project, reused while the check
+    /// and the open documents do not change (see `features::CachedIndex`).
+    pub(super) index_cache: std::cell::RefCell<HashMap<PathBuf, super::features::CachedIndex>>,
     next_request: i64,
     test_hooks: bool,
     /// Messages already shown with `window/showMessage`, so each is shown once.
@@ -584,6 +587,7 @@ impl Server {
             options_text: String::new(),
             documents: HashMap::new(),
             projects: BTreeMap::new(),
+            index_cache: std::cell::RefCell::new(HashMap::new()),
             next_request: 0,
             test_hooks: std::env::var_os("MINT_LSP_TEST_HOOKS").is_some(),
             shown: Vec::new(),
@@ -1418,6 +1422,7 @@ impl Server {
             idle.sort();
             let root = idle.swap_remove(0).1;
             if let Some(mut project) = self.projects.remove(&root) {
+                self.index_cache.borrow_mut().remove(&root);
                 trace!(
                     "project let go: {} (its compiled text is dropped, luau-lsp is stopped; {} other projects have no document open)",
                     mint_core::paths::display_path(&root),

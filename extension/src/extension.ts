@@ -169,6 +169,8 @@ export function activate(context: vscode.ExtensionContext): void {
     const folder = (uri ? vscode.workspace.getWorkspaceFolder(uri) : undefined) ?? vscode.workspace.workspaceFolders?.[0];
     const cwd = folder?.uri.fsPath ?? process.cwd();
     const executable = vscode.workspace.getConfiguration('mint', uri).get<string>('executablePath') ?? 'mint';
+    const initializationOptions: Record<string, unknown> = {};
+    if (vscode.workspace.getConfiguration('mint', uri).get<string>('luauEngine') === 'internal') initializationOptions.luauEngine = 'internal';
     const client = new LspClient(executable, ['lsp'], {
       cwd,
       onNotification(method, params) {
@@ -190,7 +192,7 @@ export function activate(context: vscode.ExtensionContext): void {
           clientInfo: {name: 'mint-language', version: '0.1.0'},
           rootUri: folderUri,
           workspaceFolders: folder && folderUri ? [{uri: folderUri, name: folder.name}] : null,
-          initializationOptions: {},
+          initializationOptions,
           capabilities: {
             general: {positionEncodings: ['utf-16']},
             workspace: {didChangeWatchedFiles: {dynamicRegistration: false}},
@@ -633,6 +635,67 @@ export function activate(context: vscode.ExtensionContext): void {
       } catch { return undefined; }
     }
   }, '.', ':', '(', ','));
+
+  context.subscriptions.push(vscode.languages.registerSignatureHelpProvider({language: 'mint', scheme: 'file'}, {
+    async provideSignatureHelp(document, position) {
+      const client = await ensureLsp(document.uri); if (!client) return undefined;
+      try {
+        const result = await client.request('textDocument/signatureHelp', {
+          textDocument: {uri: document.uri.toString()}, position: {line: position.line, character: position.character},
+        }) as {signatures?: unknown[]; activeSignature?: number; activeParameter?: number} | null;
+        if (!result || !Array.isArray(result.signatures)) return undefined;
+        const help = new vscode.SignatureHelp();
+        help.signatures = result.signatures.map(raw => {
+          const entry = (raw ?? {}) as Record<string, unknown>;
+          const signature = new vscode.SignatureInformation(String(entry.label ?? ''));
+          const documentation = entry.documentation;
+          if (typeof documentation === 'string') signature.documentation = documentation;
+          else if (documentation && typeof documentation === 'object' && typeof (documentation as {value?: unknown}).value === 'string') signature.documentation = new vscode.MarkdownString((documentation as {value: string}).value);
+          if (Array.isArray(entry.parameters)) {
+            signature.parameters = (entry.parameters as unknown[]).map(parameter => {
+              const item = (parameter ?? {}) as Record<string, unknown>;
+              const label = item.label;
+              const text = typeof label === 'string' ? label : Array.isArray(label) ? label.map(String).join(', ') : '';
+              const info = new vscode.ParameterInformation(text);
+              if (typeof item.documentation === 'string') info.documentation = item.documentation;
+              return info;
+            });
+          }
+          return signature;
+        });
+        if (typeof result.activeSignature === 'number') help.activeSignature = result.activeSignature;
+        if (typeof result.activeParameter === 'number') help.activeParameter = result.activeParameter;
+        return help;
+      } catch { return undefined; }
+    }
+  }, '(', ','));
+
+  context.subscriptions.push(vscode.languages.registerInlayHintsProvider({language: 'mint', scheme: 'file'}, {
+    async provideInlayHints(document: vscode.TextDocument, range: vscode.Range) {
+      const client = await ensureLsp(document.uri); if (!client) return undefined;
+      try {
+        const result = await client.request('textDocument/inlayHint', {
+          textDocument: {uri: document.uri.toString()},
+          range: {start: {line: range.start.line, character: range.start.character}, end: {line: range.end.line, character: range.end.character}},
+        });
+        if (!Array.isArray(result)) return undefined;
+        const hints: vscode.InlayHint[] = [];
+        for (const raw of result) {
+          const entry = (raw ?? {}) as {position?: unknown; label?: unknown; kind?: number; paddingLeft?: boolean; paddingRight?: boolean};
+          const label = typeof entry.label === 'string' ? entry.label
+            : Array.isArray(entry.label) ? entry.label.map(part => typeof part === 'string' ? part : String((part as {value?: unknown} | undefined)?.value ?? '')).join('') : '';
+          if (!label) continue;
+          const kind = entry.kind === 1 ? vscode.InlayHintKind.Type : entry.kind === 2 ? vscode.InlayHintKind.Parameter : undefined;
+          const at = (entry.position ?? {}) as {line?: number; character?: number};
+          const hint = new vscode.InlayHint(new vscode.Position(Math.max(0, Number(at.line) || 0), Math.max(0, Number(at.character) || 0)), label, kind);
+          hint.paddingLeft = entry.paddingLeft === true;
+          hint.paddingRight = entry.paddingRight === true;
+          hints.push(hint);
+        }
+        return hints;
+      } catch { return undefined; }
+    }
+  }));
 
   context.subscriptions.push(vscode.languages.registerDocumentSymbolProvider({language: 'mint', scheme: 'file'}, {
     async provideDocumentSymbols(document) {

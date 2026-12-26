@@ -119,7 +119,13 @@
         "mint.useLanguageServer": {
           "type": "boolean",
           "default": true,
-          "description": "Start `mint lsp` for diagnostics, hover, go-to-definition, completion and the outline. Turn off to use only the CLI-based features of this extension."
+          "description": "Start `mint lsp` for diagnostics, hover, go-to-definition, completion, signature help, inlay hints, references, rename, document highlights and the outline. Turn off to use only the CLI-based features of this extension."
+        },
+        "mint.luauEngine": {
+          "type": "string",
+          "enum": ["luau-lsp", "internal"],
+          "default": "luau-lsp",
+          "description": "Type-checking engine for `mint lsp`. \"internal\" uses Mint's in-process Luau engine (the mint binary must be built with the internal-luau Cargo feature) and starts no luau-lsp process."
         }
       }
     },

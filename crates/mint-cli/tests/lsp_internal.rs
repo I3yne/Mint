@@ -400,6 +400,18 @@ fn internal_engine_answers_member_references_across_files() {
         json!([{"uri": uri(&shop), "range": word_range(SHOP, "var hp: number = 100", "hp")}]),
         "definition of a member declared in another class file"
     );
+    let created = ask(
+        &mut client,
+        "textDocument/definition",
+        &buyer,
+        position(BUYER, "var shop: Shop = Shop.new()", "new", 1),
+        json!({}),
+    );
+    assert_eq!(
+        created,
+        json!({"uri": uri(&shop), "range": word_range(SHOP, "className Shop", "Shop")}),
+        "definition of the generated Class.new is the class declaration"
+    );
 
     let refs = ask(
         &mut client,
@@ -503,6 +515,144 @@ fn internal_engine_answers_member_references_across_files() {
             "missing {wanted_range} in {wanted_uri}: {rename}"
         );
     }
+    assert_eq!(client.shutdown(), 0);
+}
+
+#[test]
+fn internal_engine_finds_inherited_member_references() {
+    const BASE: &str = "className Base\n\nvar level: number = 1\n\nfunc Describe(): string\n    return \"base\"\nend\n";
+    const HERO: &str = "className Hero\nextends Base\n\nfunc Bump(): string\n    level += 1\n    return Describe()\nend\n";
+    const BUYER: &str = "className Buyer\n\nvar hero: Hero = Hero.new()\n\nfunc Read(): number\n    return hero.level\nend\n";
+    let project = TempProject::new(
+        "internal-inherited-refs",
+        "definitions = defs.d.luau\n",
+        &[
+            ("Base.mint", BASE),
+            ("Hero.mint", HERO),
+            ("Buyer.mint", BUYER),
+        ],
+    );
+    std::fs::write(
+        project.0.join("defs.d.luau"),
+        "declare game: any\ndeclare workspace: any\ndeclare script: any\n",
+    )
+    .unwrap();
+    let mut client = Client::start();
+    client.initialize(
+        json!({}),
+        json!({
+            "luauEngine": "internal",
+            "luauDiagnostics": "live",
+            "debounceMs": 20,
+        }),
+    );
+    let base = project.path("Base.mint");
+    let hero = project.path("Hero.mint");
+    let buyer = project.path("Buyer.mint");
+    client.open(&base, BASE);
+    client.open(&hero, HERO);
+    client.open(&buyer, BUYER);
+    client.settle();
+    assert!(
+        client.all_codes().is_empty(),
+        "{:?}: {:?}",
+        client.all_codes(),
+        client.shown(&hero)
+    );
+
+    // A use through the subclass points at the parent's declaration.
+    let definition = ask(
+        &mut client,
+        "textDocument/definition",
+        &hero,
+        position(HERO, "level += 1", "level", 1),
+        json!({}),
+    );
+    assert_eq!(
+        definition,
+        json!([{"uri": uri(&base), "range": word_range(BASE, "var level: number = 1", "level")}]),
+        "definition of an inherited member"
+    );
+
+    // References from the parent's declaration include the subclass and its
+    // caller.
+    let refs = ask(
+        &mut client,
+        "textDocument/references",
+        &base,
+        position(BASE, "var level: number = 1", "level", 1),
+        json!({"context": {"includeDeclaration": true}}),
+    );
+    let entries = refs.as_array().cloned().unwrap_or_default();
+    let expected = [
+        (
+            uri(&base),
+            word_range(BASE, "var level: number = 1", "level"),
+        ),
+        (uri(&hero), word_range(HERO, "level += 1", "level")),
+        (uri(&buyer), word_range(BUYER, "return hero.level", "level")),
+    ];
+    assert_eq!(entries.len(), expected.len(), "{refs}");
+    for (wanted_uri, wanted_range) in &expected {
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry["uri"].as_str() == Some(wanted_uri.as_str())
+                    && &entry["range"] == wanted_range),
+            "missing {wanted_uri} {wanted_range}: {refs}"
+        );
+    }
+    assert_eq!(client.shutdown(), 0);
+}
+
+#[test]
+fn internal_engine_index_follows_unsaved_edits_in_another_file() {
+    const SHOP: &str = "className Shop\n\nvar hp: number = 100\n";
+    const MOVED: &str = "className Shop\n\n-- moved\n\nvar hp: number = 100\n";
+    const BUYER: &str = "className Buyer\n\nvar shop: Shop = Shop.new()\n\nfunc Run(): number\n    return shop.hp\nend\n";
+    let project = TempProject::new(
+        "internal-index-unsaved",
+        "definitions = defs.d.luau\n",
+        &[("Shop.mint", SHOP), ("Buyer.mint", BUYER)],
+    );
+    std::fs::write(
+        project.0.join("defs.d.luau"),
+        "declare game: any\ndeclare workspace: any\ndeclare script: any\n",
+    )
+    .unwrap();
+    let mut client = Client::start();
+    client.initialize(
+        json!({}),
+        json!({
+            "luauEngine": "internal",
+            "luauDiagnostics": "live",
+            "debounceMs": 20,
+        }),
+    );
+    let shop = project.path("Shop.mint");
+    let buyer = project.path("Buyer.mint");
+    client.open(&shop, SHOP);
+    client.open(&buyer, BUYER);
+    client.settle();
+    let definition = |client: &mut Client, shop_text: &str| {
+        let found = ask(
+            client,
+            "textDocument/definition",
+            &buyer,
+            position(BUYER, "return shop.hp", "shop.hp", 6),
+            json!({}),
+        );
+        assert_eq!(
+            found,
+            json!([{"uri": uri(&shop), "range": word_range(shop_text, "var hp: number = 100", "hp")}]),
+            "definition of a member after an edit in another file"
+        );
+    };
+    definition(&mut client, SHOP);
+    // Shop is moved on in the editor, not saved: the cached index must follow.
+    client.change(&shop, 2, MOVED);
+    client.settle();
+    definition(&mut client, MOVED);
     assert_eq!(client.shutdown(), 0);
 }
 

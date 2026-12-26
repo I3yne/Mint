@@ -263,10 +263,23 @@ pub(super) struct At {
 
 /// One class of the project: where it is, what it declares, and the text
 /// the lines refer to.
+#[derive(Clone)]
 struct Entry {
     path: PathBuf,
     schema: ClassSchema,
     text: String,
+}
+
+/// The project index of one project, kept between requests until the check or
+/// an open buffer changes, so a request does not copy every file's text and
+/// schema again.
+pub(super) struct CachedIndex {
+    /// Holds the check the entries came from, so a new check cannot reuse its
+    /// address while the entries are cached.
+    check: Option<Arc<Check>>,
+    /// Hash of the open documents' paths and text in the project.
+    open: u64,
+    entries: Arc<Vec<Entry>>,
 }
 
 fn is_word(ch: char) -> bool {
@@ -784,7 +797,72 @@ impl Server {
     /// latest check failed before indexing `sources`, `check.inputs` and open
     /// project buffers supply the current files without falling back to stale
     /// `project.compiled` names.
-    fn index(&self, check: Option<&Check>, at: &At) -> Vec<Entry> {
+    /// The project index, rebuilt only when the check or the open documents
+    /// of the project change. An open buffer at the cursor that the check has
+    /// not indexed yet is added for this request only.
+    fn index(&self, check: Option<Arc<Check>>, at: &At) -> Arc<Vec<Entry>> {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        let mut open: Vec<(&PathBuf, &str)> = self
+            .documents
+            .values()
+            .filter(|document| document.root.as_deref() == Some(at.root.as_path()))
+            .map(|document| (&document.path, document.text.as_str()))
+            .collect();
+        open.sort_by(|left, right| left.0.cmp(right.0));
+        for (path, text) in &open {
+            path.hash(&mut hasher);
+            text.hash(&mut hasher);
+        }
+        let open = hasher.finish();
+        let cached = {
+            let cache = self.index_cache.borrow();
+            cache.get(&at.root).and_then(|cached| {
+                let same_check = match (&cached.check, &check) {
+                    (Some(known), Some(current)) => Arc::ptr_eq(known, current),
+                    (None, None) => true,
+                    _ => false,
+                };
+                (same_check && cached.open == open).then(|| cached.entries.clone())
+            })
+        };
+        let entries = match cached {
+            Some(entries) => entries,
+            None => {
+                let entries = Arc::new(self.build_index(check.as_deref(), at));
+                self.index_cache.borrow_mut().insert(
+                    at.root.clone(),
+                    CachedIndex {
+                        check,
+                        open,
+                        entries: entries.clone(),
+                    },
+                );
+                entries
+            }
+        };
+        if entries.iter().any(|entry| entry.path == at.path) {
+            return entries;
+        }
+        let mut with_at = (*entries).clone();
+        with_at.push(Self::entry_at(at));
+        Arc::new(with_at)
+    }
+
+    fn entry_at(at: &At) -> Entry {
+        Entry {
+            schema: mint_core::salvage::parse_schema(
+                &at.text,
+                &mint_core::paths::display_path(&at.path),
+                mint_core::config::Side::Shared,
+            ),
+            path: at.path.clone(),
+            text: at.text.clone(),
+        }
+    }
+
+    fn build_index(&self, check: Option<&Check>, at: &At) -> Vec<Entry> {
         let mut entries = Vec::new();
         if let Some(check) = check {
             if !check.sources.is_empty() {
@@ -845,17 +923,6 @@ impl Server {
                 });
             }
         }
-        if !entries.iter().any(|entry| entry.path == at.path) {
-            entries.push(Entry {
-                schema: mint_core::salvage::parse_schema(
-                    &at.text,
-                    &mint_core::paths::display_path(&at.path),
-                    mint_core::config::Side::Shared,
-                ),
-                path: at.path.clone(),
-                text: at.text.clone(),
-            });
-        }
         entries
     }
 
@@ -872,7 +939,7 @@ impl Server {
         let check = self
             .projects
             .get(&at.root)
-            .and_then(|project| project.last.as_deref().or(project.compiled.as_deref()));
+            .and_then(|project| project.last.as_ref().or(project.compiled.as_ref()).cloned());
         let index = self.index(check, at);
         // Only files declaring an explicit class/enum/struct/interface name are
         // addressable across files; unnamed files (such as `Sub/init.mint`)
@@ -1019,7 +1086,20 @@ impl Server {
             Some(qualifier) => (
                 class_named(qualifier)
                     .or_else(|| owned_target(qualifier))
-                    .and_then(|class| member_of(class, &word)),
+                    .and_then(|class| {
+                        member_of(class, &word).or_else(|| {
+                            // `new`, `is` and `cast` are generated on the class
+                            // table; point at the class declaration instead.
+                            matches!(word.as_str(), "new" | "is" | "cast")
+                                .then(|| {
+                                    let name = class_name(&class.schema);
+                                    (!name.is_empty()).then(|| {
+                                        self.location(class, class_line(&class.text), name)
+                                    })
+                                })
+                                .flatten()
+                        })
+                    }),
                 None,
             ),
         }
@@ -1120,7 +1200,7 @@ impl Server {
     /// project's files: only names that resolve to a type declaration are
     /// renamed or listed by references. Members need type-aware resolution
     /// and are deliberately left unsupported.
-    fn class_target(&self, at: &At) -> Option<(String, Value, String, Vec<Entry>)> {
+    fn class_target(&self, at: &At) -> Option<(String, Value, String, Arc<Vec<Entry>>)> {
         let starts = text::line_starts(&at.text);
         let content = text::line_text(&at.text, &starts, at.line - 1);
         let (word, _, qualifier) = word_and_qualifier(content, at.column)?;
@@ -1134,7 +1214,7 @@ impl Server {
         let check = self
             .projects
             .get(&at.root)
-            .and_then(|project| project.last.as_deref().or(project.compiled.as_deref()));
+            .and_then(|project| project.last.as_ref().or(project.compiled.as_ref()).cloned());
         let index = self.index(check, at);
         let entry = index
             .iter()
@@ -1322,7 +1402,7 @@ impl Server {
         let check = self
             .projects
             .get(&at.root)
-            .and_then(|project| project.last.as_deref().or(project.compiled.as_deref()));
+            .and_then(|project| project.last.as_ref().or(project.compiled.as_ref()).cloned());
         let index = self.index(check, at);
         let own = index.iter().find(|entry| entry.path == at.path)?;
         if member_line(&own.schema, word) != Some(at.line) {
@@ -1358,7 +1438,7 @@ impl Server {
         let check = self
             .projects
             .get(&at.root)
-            .and_then(|project| project.last.as_deref().or(project.compiled.as_deref()));
+            .and_then(|project| project.last.as_ref().or(project.compiled.as_ref()).cloned());
         let index = self.index(check, at);
         let from = |entry: &Entry| -> Option<(String, Value)> {
             let line = member_line(&entry.schema, word)?;
