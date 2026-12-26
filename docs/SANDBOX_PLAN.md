@@ -542,6 +542,21 @@ what was not seen in an editor.
   and live editor sittings for the new formatting/code-action/semantic-token
   features (must be checked on the owner's machine in Zed/VSCodium; Studio
   probes stay forbidden on this branch).
+- Real-tool ignored tests on the cloud VM (2026-12-26, luau-lsp 1.70.1, rojo
+  7.7.1, lune, 2 CPUs): `rojo_sourcemap --ignored`, `zed_snippets --ignored`,
+  `lsp_body_real`, `lsp_hints_real`, `type_strict_real` (4), `check_fresh_real`
+  (3), `packages_rojo_mapping` (2), `round15b_real` (6), `round15c_real` (3)
+  and `round15d_real` (3, alone) pass. `round15_real::m5_real_*` passes alone
+  (20.5 s) after the helper waits past luau-lsp definitions load instead of
+  stopping 3 s after `workspace/configuration`; in the full suite the cold
+  second luau-lsp child is not ready within `body.rs` `ASK_PATIENCE` (5 s)
+  and completion is empty. `round15d_real::r15d_step3_*` first failed at
+  5005 ms against its 5000 ms cold-start budget. `lsp_cost` fails at
+  `lsp_cost.rs:195` (hover null) in the loaded with-luau-lsp 1,000-class
+  session in debug and release: the idle hover max on this VM was 5.6 s
+  (2.9 s in `docs/PROGRESS.md`), and loaded goes past `luau.rs`
+  `REQUEST_PATIENCE` (10 s). Hover/luau paths did not change in round 8.
+  Rerun these three on a faster machine.
 
 ### 4.1 Zed (first)
 
