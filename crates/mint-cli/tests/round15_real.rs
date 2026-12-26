@@ -942,10 +942,9 @@ fn run_standalone_luau_lsp(
     let mut config_answered = false;
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline {
-        let Ok(msg) = rx.recv_timeout(Duration::from_millis(3000)) else {
-            if config_answered {
-                break;
-            }
+        // Keep waiting: luau-lsp can take several seconds to load the
+        // definitions before it reports the sourcemap or diagnostics.
+        let Ok(msg) = rx.recv_timeout(Duration::from_millis(1000)) else {
             continue;
         };
         if msg.get("id") == Some(&json!(1)) && !initialized_sent {
