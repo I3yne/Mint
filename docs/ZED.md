@@ -76,7 +76,7 @@ The language server's id in Zed's settings is `mint-lsp`. All settings are optio
 - `binary.path`: the `mint` program to run. Without it the extension looks for `mint` on the `PATH` of the project's shell environment.
 - `binary.arguments`: replaces the default arguments, which are `lsp`.
 - `binary.env`: an object of environment variables, added on top of the project's shell environment. Useful when `rojo` is not on the `PATH` Zed sees: set `PATH` here.
-- `initialization_options`: passed to the server unchanged. The server reads these nine keys and ignores any other:
+- `initialization_options`: passed to the server unchanged. The server reads these ten keys and ignores any other:
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -86,6 +86,7 @@ The language server's id in Zed's settings is `mint-lsp`. All settings are optio
 | `luauLsp` | `true` | start luau-lsp |
 | `luauDiagnostics` | `"on-save"` | when diagnostics from `luau-lsp` (`source: "luau-lsp"`) are shown: `"on-save"` (withhold on unsaved edits until save; Mint's own errors still show as you type), `"live"` (show on unsaved edits too), or `"build-only"` (report only in `mint check` and `mint build`); an invalid value warns once and falls back to `"on-save"` |
 | `bodyCompletion` | `true` | ask luau-lsp for completion and signature help inside function bodies (a second luau-lsp process per project, started at the first such request) |
+| `luauEngine` | not set | `"internal"` uses Mint's in-process Luau engine instead of starting `luau-lsp` (the `mint` binary must be built with the `internal-luau` Cargo feature); see [LSP.md](LSP.md#options-initializationoptions) |
 | `inlayHints` | `true` | answer Zed's requests for inlay hints with Mint's declaration hints and luau-lsp's body hints; accepts `true`, `false`, or an object of per-kind switches (`enabled`, `variableTypes`, `fieldTypes`, `parameterNames`, `parameterTypes`, `functionReturnTypes`, `typeHintMaxLength`) (Zed asks only when its own `inlay_hints` setting is on; see [Inlay hints](#inlay-hints)) |
 | `rojo` | `"internal"` | how the Rojo sourcemap is built: `"internal"` builds it inside Mint with no `rojo` program; any other value is the Rojo program to run for `rojo sourcemap` |
 | `trace` | not set | a file the server writes a trace to: what Zed sent and what the server did with it (see [Logs](#logs)) |
@@ -106,7 +107,7 @@ Zed does not show signature help by itself. Press `ctrl-i` inside the brackets o
 
 ### References and rename
 
-Zed's `editor: find references` and `editor: rename` work on `className`, `struct`, `enum` and `interface` names through `mint lsp`. Put the cursor on the declaration or any reference in a `.mint` file (for example `Base` in `extends Base`), then run the action or press its key. Rename updates the declaration and every whole-word code reference in the project's `.mint` files, including open unsaved buffers, and skips strings and comments; an invalid new name is refused with an error. Members, locals and types are not renamed yet, and Zed may still show its own rename prompt before the server refuses an unsupported position. No Zed-side setting is needed: the extension only passes `initializationOptions`, and Zed reads the server's capabilities.
+Zed's `editor: find references` and `editor: rename` work on `className`, `struct`, `enum` and `interface` names through `mint lsp`. Put the cursor on the declaration or any reference in a `.mint` file (for example `Base` in `extends Base`), then run the action or press its key. Rename updates the declaration and every whole-word code reference in the project's `.mint` files, including open unsaved buffers, and skips strings and comments; an invalid new name is refused with an error. Without the in-process engine (`luauEngine: "internal"` in an `internal-luau` build), members, locals and types are not renamed yet; with it, project locals, parameters and members are renamed too (external/Roblox members stay unsupported). Zed may still show its own rename prompt before the server refuses an unsupported position. No Zed-side setting is needed: the extension only passes `initializationOptions`, and Zed reads the server's capabilities.
 
 ### Avoiding the Luau extension's `sourcemap.json` popup
 

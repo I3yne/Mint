@@ -30,7 +30,8 @@
 - **แก้บั๊ก/คุณภาพอื่น**
   - แก้ clippy 3 จุดใน `mint-core/src/rojo_sourcemap.rs`
   - แก้ unit test เก่า `setup::tests::required_summary_counts_are_right` (rojo เป็น optional แล้ว)
-  - อัปเดต `docs/LSP.md`, `docs/SANDBOX_PLAN.md` (§4.0d–§4.0f), `extension/README.md`, รายงานนี้
+  - รอบ 7: แก้ `zed_extension` test ที่พังอยู่ (`luauEngine` ไม่อยู่ใน `INITIALIZATION_OPTION_KEYS` ของ `zed/src/logic.rs` และตารางใน `docs/ZED.md`), เพิ่มคีย์ให้ครบ 10 และแก้ข้อความ rename ใน `docs/ZED.md` ที่ล้าสมัย
+  - อัปเดต `docs/LSP.md`, `docs/ZED.md`, `docs/SANDBOX_PLAN.md` (§4.0d–§4.0f), `extension/README.md`, รายงานนี้
 
 ## ผลการตรวจ (headless, cloud VM)
 
@@ -42,10 +43,13 @@
 | default `lsp_session` / `lsp_hints` / `lsp_body` / `lsp_diagnostics` / `lsp_luau` | 10 / 7 / 27 / 6 / 17 passed |
 | `cargo test -p mint-core --lib` (+ ignored Rojo parity) (ทำในรอบ 5) | 370 passed, 1 ignored; parity passed |
 | `cargo test -p mint-cli --bin mint` | 130 passed |
+| `cargo test -p mint-cli --test zed_extension` | 13 passed |
+| default `lsp_completion` / `lsp_load` / `lsp_paused` / `lsp_step3` / `lsp_trace` / `lsp_fuzz` | 12 / 2 / 11 / 11 / 7 / 2 passed |
+| default `zed_snippets` | 5 passed, 1 ignored |
 | `cargo clippy -p mint-cli --bin mint -- -D warnings` (มี/ไม่มี `internal-luau`) | ผ่านทั้งคู่ |
 | `cargo fmt --all -- --check` | ผ่าน |
 | extension: `npm test`, `npm run package` | 47 passed; VSIX 39.03 KB |
-| `scripts/zed_check.py` (ทำในรอบ 6) | 19 passed, 1 skipped (ไม่มี tree-sitter CLI สำหรับ regenerate parser) |
+| `scripts/zed_check.py` | 19 passed, 1 skipped (ไม่มี tree-sitter CLI สำหรับ regenerate parser) |
 
 หมายเหตุสภาพแวดล้อม: ติดตั้ง `cmake` ผ่าน pip ที่ `/tmp/cmake-pip` (symlink `tools/cmake`, gitignored), tree-sitter Python binding ผ่าน `scripts/setup-zed-tools.sh` (ใน `tools/python`), รัน Zed checks ด้วย `MINT_BIN=/tmp/mint-target/debug/mint` + `GIT_CONFIG_GLOBAL` ชั่วคราว (`safe.directory`) — ไม่ได้แก้ config ของ repo หรือ global git config
 

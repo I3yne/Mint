@@ -457,11 +457,23 @@ what was not seen in an editor.
   kinds) and has a `mint.luauEngine` setting (`luau-lsp` or `internal`) that
   sends `initializationOptions.luauEngine: "internal"` when selected. Docs
   updated (`docs/LSP.md`, `extension/README.md`).
+- Defect found by running the then-untested `zed_extension` suite: the round-4
+  option `luauEngine` was missing from `INITIALIZATION_OPTION_KEYS`
+  (`zed/src/logic.rs`) and from the `docs/ZED.md` option table, so
+  `the_documented_option_keys_are_the_ones_the_server_reads` failed (the
+  server read the key, the Zed list and docs did not name it). Added
+  `luauEngine` to the list (10 keys), the docs table and both tests' option
+  objects; the stale "members, locals and types are not renamed yet" sentence in
+  `docs/ZED.md` now names the internal-engine exception.
 - Checks (2026-12-26, cloud VM, headless): `lsp::analysis` 7; `lsp_internal` 9;
   default `lsp_navigation` 13; `lsp_session` 10; `lsp_hints` 7;
-  `lsp_diagnostics` 6; `lsp_body` 27; `lsp_luau` 17; clippy both with and
-  without `internal-luau`; `cargo fmt --all -- --check`; extension `npm test`
-  47 and `npm run package` (VSIX 39.03 KB).
+  `lsp_diagnostics` 6; `lsp_body` 27; `lsp_luau` 17; `zed_extension` 13;
+  `lsp_completion` 12; `lsp_load` 2; `lsp_paused` 11; `lsp_step3` 11;
+  `lsp_trace` 7; `lsp_fuzz` 2; `zed_snippets` 5 passed + 1 ignored;
+  clippy both with and without `internal-luau`; `cargo fmt --all -- --check`
+  and `cargo fmt --manifest-path zed/Cargo.toml -- --check`;
+  extension `npm test` 47 and `npm run package` (VSIX 39.03 KB);
+  `scripts/zed_check.py` 19 passed, 1 skipped (no tree-sitter CLI).
 - Still open: formatting, code actions, Roblox API docs, semantic tokens and
   extension wiring for formatting/code actions; external/Roblox member
   references; go-to-definition on `require(...)`; a Mint-wide incremental
