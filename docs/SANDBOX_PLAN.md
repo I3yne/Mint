@@ -539,9 +539,11 @@ what was not seen in an editor.
   `--docs` and the internal engine have none), external/Roblox member
   references (no type-aware cross-file symbol search for external types), a
   Mint-wide incremental compiler (checks still recompile the whole project),
-  and live editor sittings for the new formatting/code-action/semantic-token
-  features (must be checked on the owner's machine in Zed/VSCodium; Studio
-  probes stay forbidden on this branch).
+  and the live editor checks for the new formatting/code-action/semantic-token
+  features were started locally on 2026-12-28 in Zed 1.33.0 and VSCodium
+  1.143 (below); what is left there: theme colours of semantic tokens, the
+  `internal-luau` engine in a live editor, and anything in Roblox Studio
+  (left for the owner).
 - Real-tool ignored tests on the cloud VM (2026-12-26, luau-lsp 1.70.1, rojo
   7.7.1, lune, 2 CPUs): `rojo_sourcemap --ignored`, `zed_snippets --ignored`,
   `lsp_body_real`, `lsp_hints_real`, `type_strict_real` (4), `check_fresh_real`
@@ -557,6 +559,45 @@ what was not seen in an editor.
   (2.9 s in `docs/PROGRESS.md`), and loaded goes past `luau.rs`
   `REQUEST_PATIENCE` (10 s). Hover/luau paths did not change in round 8.
   Rerun these three on a faster machine.
+- Real-tool ignored tests on the local machine (2026-12-28, Linux, luau-lsp
+  1.70.1, rojo 7.7.1, lune 0.11.1, 4 CPUs): `rojo_sourcemap` (1),
+  `zed_snippets` (1), `lsp_body_real` (1), `lsp_hints_real` (1),
+  `type_strict_real` (4), `check_fresh_real` (3), `packages_rojo_mapping` (2),
+  `round15c_real` (3) and `round15d_real` (3) pass. `round15_real` and
+  `round15b_real` failed on the cold second luau-lsp: completion came back
+  empty (`isIncomplete: false, items: []`) because it needed more than 5 s
+  to load the Roblox definitions. `body.rs` `ASK_PATIENCE` is now 10 s (the
+  same as `REQUEST_PATIENCE`); after that, `lsp_body` (27), `lsp_body` unit
+  (8), `round15_real` (9) and `round15b_real` (6) pass on that machine.
+  `lsp_cost --release --ignored` (with `MINT_COST_LUAU_LSP=$HOME/.rokit/bin/luau-lsp`,
+  `MINT_COST_ROJO=$HOME/.rokit/bin/rojo`, `MINT_COST_DEFINITIONS=spikes/analyze/globalTypes.d.luau`)
+  still fails at `lsp_cost.rs:195` (`hover answered nothing`) in the
+  1,000-class "with luau-lsp, debounce 0, loaded" session, as on the VM;
+  the "idle" session of the same project passed (open 10.0 s, hover
+  median 1.9 ms, max 5.9 s). Not fixed in this round.
+- Live editor checks on that machine (isolated profiles; `mint`, the Zed
+  extension and `extension/mint-language-0.1.0.vsix` built from this branch):
+  - Zed 1.33.0: `mint lsp` starts and publishes diagnostics; `editor: format`
+    indents an unsaved file; the `Luau.LocalUnused` quick fix (`Prefix unused
+    variable 'unused' with '_'`) applies and clears the diagnostic; go to
+    definition on `Greeter` in `package Greeter` and `Greeter.hello("x")`
+    opens `lib/Greeter.luau`; `textDocument/semanticTokens/full` is requested
+    and answered once `languages.Mint.semantic_tokens` is `"combined"` in
+    the project's `.zed/settings.json` (Zed's default is `"off"`, so the
+    capability alone is not enough; `docs/ZED.md` now says so). With
+    `binary.path` set, Zed starts that program itself with
+    `binary.arguments`: a `binary` block without `arguments` ran `mint` with
+    `args: []`, `mint` printed its usage and Zed reported `Server reset the
+    connection`; with `"arguments": ["lsp"]` it works (`docs/ZED.md`).
+  - VSCodium 1.143 (`extension/mint-language-0.1.0.vsix`): `mint lsp`
+    starts; the saved-file `Luau.LocalUnused` diagnostic shows; Format
+    Document indents the buffer; the quick fix applies (`_unused`, warning
+    gone); Find Definition (F12) on `Greeter` opens `lib/Greeter.luau`. The
+    extension registers no server semantic-token provider (it keeps its own
+    `mintProperty` colours), as documented.
+  - Not looked at in either editor: the colours a theme gives the semantic
+    tokens, and `luauEngine: "internal"` (this local `mint` is the default
+    build).
 
 ### 4.1 Zed (first)
 

@@ -73,8 +73,8 @@ The language server's id in Zed's settings is `mint-lsp`. All settings are optio
 }
 ```
 
-- `binary.path`: the `mint` program to run. Without it the extension looks for `mint` on the `PATH` of the project's shell environment.
-- `binary.arguments`: replaces the default arguments, which are `lsp`.
+- `binary.path`: the `mint` program to run. When it is set, Zed starts that program itself with `binary.arguments` and does not ask the extension for the command, so keep `"arguments": ["lsp"]` next to it. Seen in Zed 1.33.0: `binary.path` without `arguments` ran `mint` with `args: []`; `mint` printed its usage and exited, and Zed said `Server reset the connection`. Without `binary.path` the extension looks for `mint` on the `PATH` of the project's shell environment and runs it with `lsp`.
+- `binary.arguments`: the arguments for `mint`. For a `binary.path` program these are the arguments Zed uses, and `["lsp"]` is what `mint lsp` needs; when the extension starts `mint` from `PATH`, they replace the default `lsp`.
 - `binary.env`: an object of environment variables, added on top of the project's shell environment. Useful when `rojo` is not on the `PATH` Zed sees: set `PATH` here.
 - `initialization_options`: passed to the server unchanged. The server reads these ten keys and ignores any other:
 
@@ -107,14 +107,26 @@ Zed does not show signature help by itself. Press `ctrl-i` inside the brackets o
 
 ### Formatting, quick fixes and semantic tokens
 
-The server announces `documentFormattingProvider`, `codeActionProvider` (quick fixes) and `semanticTokensProvider`, and Zed uses the capabilities a server announces, so no Zed-side setting is added for them:
+The server announces `documentFormattingProvider`, `codeActionProvider` (quick fixes) and `semanticTokensProvider`. Formatting and quick fixes need no Zed-side setting: Zed asks when the server announces them. Semantic tokens need one setting, because Zed has them `"off"` by default:
+
+```json
+{
+  "languages": {
+    "Mint": {
+      "semantic_tokens": "combined"
+    }
+  }
+}
+```
+
+`"combined"` draws the server's tokens over the grammar's colours; `"full"` uses only the server's tokens. Put the block in Zed's settings (the top level `"semantic_tokens": "combined"` turns it on for every language) or in the project's `.zed/settings.json`, then run `editor: restart language server`. Seen in Zed 1.33.0: with `languages.Mint.semantic_tokens` in the project's `.zed/settings.json`, `mint lsp` got `textDocument/semanticTokens/full` and answered it; without it, Zed sent no such request, although it advertised the capability and the server announced `semanticTokensProvider`.
 
 - **Formatting** (`editor: format`, or format on save when `format_on_save` is set in Zed): whitespace only — 4-space block indentation, trailing spaces removed, one final newline, line ending kept. Lines inside brackets or long strings keep their text. Works on unsaved text; no `luau-lsp` needed.
 - **Quick fixes** (the code-action menu on a diagnostic): prefix an unused local or import with `_` when the diagnostic is `Luau.LocalUnused` or `Luau.ImportUnused`. Mint's own diagnostics still show their fix as `help:` text in the message.
 - **Semantic tokens**: project class, enum, interface and struct names named in code, `package` aliases, and the current file's fields, methods, signals and enum variants. Keywords, comments, strings, locals and parameters stay with the grammar and theme.
 - **Go to definition on a `package` alias** opens the module its generated `require(...)` loads (`$path` in `mint-packages.json`), or the alias line of the mapping file when that file is missing.
 
-These four were checked with scripted sessions against `mint lsp` (`crates/mint-cli/tests/lsp_extras.rs`, `lsp_session.rs`) and the formatter's unit tests; they have not yet been tried in a live Zed window. See [LSP.md](LSP.md) for the exact behaviour and limits.
+Tried in a live Zed 1.33.0 on Linux (isolated profile, `mint` built from this branch, the Mint extension built from `zed/`): formatting (`editor: format` indented the lines of an unsaved file), the quick fix (`Prefix unused variable 'unused' with '_'` applied, `unused` became `_unused`, and the diagnostic went away), go to definition on `Greeter` in `package Greeter` / `Greeter.hello("x")` opened `lib/Greeter.luau`, and the semantic-token request above was logged and answered. Not compared by eye: the colours the theme gives the semantic tokens. Also checked with scripted sessions against `mint lsp` (`crates/mint-cli/tests/lsp_extras.rs`, `lsp_session.rs`) and the formatter's unit tests. See [LSP.md](LSP.md) for the exact behaviour and limits.
 
 ### References and rename
 
@@ -834,5 +846,7 @@ Reinstall `mint` (`cargo install --path crates/mint-cli --locked`), rebuild the 
   - **Status:** Verified (`round15d_red::r15d_step5_missing_rojo_mentions_mint_setup_in_cli_and_lsp`).
 
 **Owner verification summary (Rounds 15, 15B, 15C, and 15D):** After `cargo install` of `arena/2610c88b-mint` and rebuilding the Zed dev extension on the owner's machine, the full gate (`scripts/check-all.sh`) and Zed checks `R15-01`–`R15-08`, `R15B-01`–`R15B-05`, `R15C-01`–`R15C-04`, and `R15D-01`–`R15D-13` all passed, with one accepted observation on `R15D-12` (`const` and `phase` highlight in plain text colour until `tree-sitter-cli@0.25.10` grammar regeneration; see `docs/PROGRESS.md`, "Round 15D owner verification").
+
+**Local check on Zed 1.33.0 (2026-12-28, Linux, isolated profile, `mint` and the extension built from this branch):** `mint lsp` starts (with `binary.path` and `"arguments": ["lsp"]`; see [Settings](#settings)), diagnostics publish, `editor: format` indents an unsaved file, the `Luau.LocalUnused` quick fix (`Prefix unused variable 'unused' with '_'`) applies and the diagnostic goes away, go to definition on `Greeter` in `package Greeter` and `Greeter.hello("x")` opens `lib/Greeter.luau`, and `textDocument/semanticTokens/full` is requested and answered when `languages.Mint.semantic_tokens` is `"combined"` (see [Formatting, quick fixes and semantic tokens](#formatting-quick-fixes-and-semantic-tokens)). Seen in Zed's log with `binary.path` set and no `arguments`: `args: []`, `mint` prints its usage and exits, and Zed reports `Server reset the connection`. Not looked at: the colours a theme gives the semantic tokens, and the `internal-luau` engine in Zed.
 
 

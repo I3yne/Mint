@@ -788,7 +788,7 @@ fn a_luau_lsp_that_exits_is_started_again_three_times_and_then_left() {
 }
 
 #[test]
-fn a_luau_lsp_that_does_not_answer_costs_five_seconds_once() {
+fn a_luau_lsp_that_does_not_answer_costs_ten_seconds_once() {
     let mut stage = Stage::new("body-hang");
     let lines = "    le\n    local CompletionHangHere = 1";
     let text = Stage::hero_with(lines);
@@ -799,8 +799,8 @@ fn a_luau_lsp_that_does_not_answer_costs_five_seconds_once() {
     has(&result, &["local", "hp"]);
     lacks(&result, &["left", "print"]);
     assert_eq!(result["isIncomplete"], false);
-    assert!(took >= Duration::from_secs(4), "{took:?}");
-    assert!(took < Duration::from_secs(12), "{took:?}");
+    assert!(took >= Duration::from_secs(9), "{took:?}");
+    assert!(took < Duration::from_secs(15), "{took:?}");
     // luau-lsp is told the answer is not wanted any more.
     let cancelled = stage.sent_soon("$/cancelRequest", 1);
     assert_eq!(cancelled.len(), 1);
@@ -1078,14 +1078,14 @@ fn signature_help_and_completion_wait_side_by_side() {
 }
 
 #[test]
-fn signature_help_that_gets_no_answer_is_nothing_after_five_seconds() {
+fn signature_help_that_gets_no_answer_is_nothing_after_ten_seconds() {
     let mut stage = Stage::new("sign-hang");
     let started = Instant::now();
     let result = stage.signature("    Damage(|\n    local CompletionHangHere = 1");
     let took = started.elapsed();
     assert_eq!(result, Value::Null);
-    assert!(took >= Duration::from_secs(4), "{took:?}");
-    assert!(took < Duration::from_secs(12), "{took:?}");
+    assert!(took >= Duration::from_secs(9), "{took:?}");
+    assert!(took < Duration::from_secs(15), "{took:?}");
     let cancelled = stage.sent_soon("$/cancelRequest", 1);
     assert_eq!(cancelled.len(), 1);
     assert_eq!(

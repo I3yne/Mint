@@ -217,10 +217,10 @@ luau-lsp's items are missing, and Mint's own are still offered, when:
 
 - **No copy compiles.** Up to three repairs of the line are tried. If the file has another error, or another file of the project does, nothing is generated and luau-lsp has nothing to read. The Mint diagnostic says where.
 - **luau-lsp is missing, the sourcemap cannot be built, the output folder cannot be written, or `luauLsp` or `bodyCompletion` is `false`.** The message for the missing program is the one from "When something is missing"; it is not repeated.
-- **luau-lsp does not answer within 5 seconds, or exits.** After three exits within a minute it is not started again for the project until the server restarts; one log line says so.
+- **luau-lsp does not answer within 10 seconds, or exits.** After three exits within a minute it is not started again for the project until the server restarts; one log line says so.
 - **A newer request arrives.** The older one is answered with Mint's items at once.
 
-The first request in a project starts the second luau-lsp process and waits for it (2.2 s measured, on the two-file test project); later requests took 17 to 85 ms (the long ones are the full list of names, 115 items). If the start takes longer than 5 seconds the answer is Mint's items with `isIncomplete: true`, so that the editor asks again at the next keystroke.
+The first request in a project starts the second luau-lsp process and waits for it (2.2 s measured on the two-file test project; 4 to 6 seconds on a slower machine, while it loads the Roblox definitions); later requests took 17 to 85 ms (the long ones are the full list of names, 115 items). A request waits up to 10 seconds for luau-lsp (the same as the first process); if the process is still starting after that, the answer is Mint's items with `isIncomplete: true`, so that the editor asks again at the next keystroke.
 
 The text for completion goes to a **second luau-lsp process**, never to the one that checks types: a half-typed line must not appear in the diagnostics, and the diagnostics must not wait for completion. It reads the same sourcemap and definitions and costs the same memory again (143 MB measured on the test project). It is started at the first request in a function body, not before, and is stopped with the server or when its project is let go.
 

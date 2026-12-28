@@ -81,17 +81,46 @@ Ignored real-tool tests (รันบน VM นี้ด้วย `tools/luau-ls
 
 หมายเหตุสภาพแวดล้อม: ติดตั้ง `cmake` ผ่าน pip ที่ `/tmp/cmake-pip` (symlink `tools/cmake`, gitignored), tree-sitter Python binding ผ่าน `scripts/setup-zed-tools.sh` (ใน `tools/python`), รัน Zed checks ด้วย `MINT_BIN=/tmp/mint-target/debug/mint` + `GIT_CONFIG_GLOBAL` ชั่วคราว (`safe.directory`) — ไม่ได้แก้ config ของ repo หรือ global git config
 
+## ผลการตรวจบนเครื่องเรา (local, 2026-12-28 UTC / 2026-12-29 +07)
+
+เครื่อง: Linux, luau-lsp 1.70.1, rojo 7.7.1, lune 0.11.1, 4 CPUs, Zed 1.33.0, VSCodium 1.143 — ใช้ isolated profile ชั่วคราว (`--user-data-dir`/`--extensions-dir`/`XDG_CONFIG_HOME`) ไม่แตะ profile หรือ clone ของผู้ใช้; ไม่ได้รัน Roblox Studio
+
+### แก้ `ASK_PATIENCE` 5 s → 10 s (`crates/mint-cli/src/lsp/body.rs`)
+
+- อาการเดียวกับที่เคย fail บน VM เกิดบนเครื่องนี้: `round15_real::m5_real_*` และ `round15b_real::r15b_step2_*` ได้ completion ว่าง (`isIncomplete: false, items: []`) เพราะ luau-lsp ตัวที่สอง (โหลด Roblox definitions แบบ cold) ใช้ 3.8–>5.5 s เกิน `ASK_PATIENCE` 5 s
+- เปลี่ยนเป็น 10 s เท่ากับ `REQUEST_PATIENCE`; แก้ 2 tests ใน `crates/mint-cli/tests/lsp_body.rs` (คาด 9–15 s) และข้อความใน `docs/LSP.md`
+- หลังแก้: `lsp_body` 27 passed, `lsp_body` unit 8 passed, `round15_real --ignored --test-threads=1` 9 passed, `round15b_real --ignored` 6 passed
+- real-tool ignored tests อื่นผ่านบนเครื่องนี้: `rojo_sourcemap` (1), `zed_snippets` (1), `lsp_body_real` (1), `lsp_hints_real` (1), `type_strict_real` (4), `check_fresh_real` (3), `packages_rojo_mapping` (2), `round15c_real` (3), `round15d_real` (3; รอบนี้ `r15d_step3` ผ่านใน budget 5 s)
+- `lsp_cost --release --ignored` (ใส่ `MINT_COST_LUAU_LSP=$HOME/.rokit/bin/luau-lsp`, `MINT_COST_ROJO=$HOME/.rokit/bin/rojo`, `MINT_COST_DEFINITIONS=spikes/analyze/globalTypes.d.luau`): **ยัง fail ที่ `lsp_cost.rs:195`** (`hover answered nothing; the round trip was not measured`) ใน session "generated (1000 classes): with luau-lsp, debounce 0, loaded" — เหมือนบน VM; session "idle" ของ 1,000 classes ผ่าน (open 10.0 s, didChange median 5.4 s, hover median 1.9 ms / max 5.9 s) — ไม่ได้แก้ hover/luau path ในรอบนี้
+
+### Zed 1.33.0 (ทดสอบสดด้วย Hyprland IPC + screenshot; extension wasm สร้างจาก `zed/` แบบ offline)
+
+- `mint lsp` เริ่มได้และ publish diagnostics (เช่น `src/shared/Messy.mint: Luau.LocalUnused line 7`)
+- **Formatting**: `editor: format` เยื้องบรรทัด `local left = hp + amount`, `local unused = 1`, `hp = left` เป็น 4 ช่อง, buffer dirty
+- **Quick fix**: `Ctrl+.` ที่ `unused` → `Prefix unused variable 'unused' with '_'` → Enter → `local _unused = 1`, diagnostic หาย
+- **Go to definition บน package alias**: `Greeter` ใน `package Greeter` / `Greeter.hello("x")` (`Shop.mint`) → เปิด `lib/Greeter.luau` (proxy log เห็น `REQ textDocument/definition Shop.mint:7:11` และ `1:8`)
+- **Semantic tokens**: Zed 1.33.0 ไม่ส่ง `textDocument/semanticTokens/full` ถ้า `semantic_tokens` ยังเป็น default `"off"` (ถึงแม้ Zed จะ advertise capability และ server ประกาศ `semanticTokensProvider` ครบ); เมื่อใส่ `"languages": {"Mint": {"semantic_tokens": "combined"}}` ใน `.zed/settings.json` ของ project แล้ว restart language server → proxy log เห็น `REQ textDocument/semanticTokens/full` และ server ตอบ; บันทึกใน `docs/ZED.md` แล้ว (ของเดิมเขียนว่าไม่ต้องตั้งค่าฝั่ง Zed — ไม่จริงสำหรับ Zed 1.33.0)
+- **กับดัก `binary.path`**: ถ้าตั้ง `lsp.mint-lsp.binary.path` อย่างเดียวโดยไม่มี `arguments` Zed 1.33.0 จะสั่ง `mint` ด้วย `args: []` → `mint` พิมพ์ usage แล้ว exit → "Server reset the connection" (Zed เริ่ม program เอง ไม่ผ่าน extension); เมื่อใส่ `"arguments": ["lsp"]` ทำงานได้ (trace ของ `mint lsp` มี `initialize` และ `didOpen` ปกติ) — แก้ `docs/ZED.md` ให้บอกว่าต้องตั้งคู่กัน; ไม่ได้แก้โค้ด extension (พฤติกรรมนี้อยู่ใน Zed เอง)
+- ไม่ได้ดูด้วยตา: สีที่ theme ให้ semantic token, `luauEngine: "internal"` ใน Zed
+
+### VSCodium 1.143 (ติดตั้ง `extension/mint-language-0.1.0.vsix` ใน isolated profile)
+
+- `mint lsp` เริ่มจาก extension (`mint.executablePath` = debug build ของ branch นี้)
+- diagnostic `Luau.LocalUnused` ที่ `local unused = 1` แสดงหลัง save (ค่า default `luauDiagnostics = on-save`)
+- **Format Document** (command palette) เยื้องบรรทัดใน buffer เป็น 4 ช่อง (tab dirty) และมี inlay hint `: number` ที่ `local left`
+- **Quick fix**: `Ctrl+.` → `Prefix unused variable 'unused' with '_'` → Enter → `local _unused`; warning count 0
+- **Find Definition (F12)** บน `Greeter` (`Shop.mint` บรรทัด 8) → เปิด `lib/Greeter.luau` บรรทัด 1
+- extension นี้ไม่ลงทะเบียน semantic token provider ของ server (ใช้สี `mintProperty` เดิมของ extension ตามที่ออกแบบ) — ไม่ได้ตรวจ semantic token ของ server ใน VSCodium
+- ไม่ได้ดูด้วยตา: hover / completion / signature help ครบทุกชนิด / inlay hints / document highlight / rename / `mint.luauEngine = internal`
+
 ## ยังไม่ได้ตรวจ — ต้องตรวจบนเครื่องเรา (editor จริง / Studio)
 
-- **VS Code / VSCodium จริง** (ติดตั้ง `extension/mint-language-0.1.0.vsix` ใหม่): ยังไม่เคยเปิดดูหน้าจอจริงสำหรับ format document, quick fix (`Luau.LocalUnused`/`Luau.ImportUnused` → `_name`), semantic token colours จาก server (class/enum/interface/struct/field/method/signal/enumMember) ว่าไม่ชนกับสี `mintProperty` เดิม, package alias go-to-definition, hover / completion / signature help / inlay hints / document highlight / rename และ `mint.luauEngine = internal`
-- **Zed จริง**: ยังไม่เคยเปิดดูด้วยตาสำหรับ format, quick fix, package alias definition, hover / signature help / inlay hints / highlight / rename และการตั้งค่าตาม `docs/ZED.md` (semantic tokens: Zed ไม่ใช้ LSP semantic tokens จาก server — ยังใช้ tree-sitter เดิม)
-- **Roblox Studio**: ตามกฎของ branch นี้ห้ามรัน Studio probe — ไม่มีการทดสอบใด ๆ กับ Studio; ถ้าจะตรวจ build/plugin/runtime ต้องทำบนเครื่องเราเอง
-- **Real-tool tests ที่ผูกกับความเร็วเครื่อง**: `round15_real` (`m5_real_*` cold second luau-lsp 5 s) และ `lsp_cost` (hover timeout 10 s ใน loaded session) ต้อง rerun บนเครื่องเรา:
-  - `cargo test -p mint-cli --release --test lsp_cost -- --ignored --nocapture`
-  - `cargo test -p mint-cli --test round15_real -- --ignored --test-threads=1`
-  - `cargo test -p mint-cli --test round15d_real -- --ignored`
+- **VSCodium จริง (ยังไม่ครบ)**: ที่ตรวจแล้วบนเครื่องนี้ — `mint lsp` เริ่ม, diagnostic `Luau.LocalUnused` หลัง save, Format Document, quick fix → `_unused`, package alias definition → `lib/Greeter.luau`; **ยังไม่ได้ดูด้วยตา**: semantic token ของ server (extension ไม่ได้ลงทะเบียน provider นี้), hover / completion / signature help / inlay hints ครบทุกชนิด / document highlight / rename, และ `mint.luauEngine = internal`
+- **Zed จริง (ยังไม่ครบ)**: ที่ตรวจแล้วบน Zed 1.33.0 — `mint lsp` เริ่ม, diagnostics, format, quick fix, package alias definition, `semanticTokens/full` ถูก request และตอบเมื่อเปิด `languages.Mint.semantic_tokens`; **ยังไม่ได้ดูด้วยตา**: สีที่ theme ให้ semantic token, hover / signature help / inlay hints / highlight / rename, `luauEngine: "internal"`, และ Zed เวอร์ชันอื่น
+- **Roblox Studio**: ตามกฎของ branch นี้ห้ามรัน Studio probe — ไม่มีการทดสอบใด ๆ กับ Studio; เว้นไว้ให้เจ้าของทดสอบเอง
+- **Real-tool tests ที่ยังไม่ผ่านบนเครื่องนี้**: `lsp_cost --release --ignored` ยัง fail ที่ `lsp_cost.rs:195` (hover timeout 10 s ใน 1,000-class loaded session ที่ทุก CPU ถูกใช้เต็มที่) — `round15_real`, `round15b_real`, `round15d_real` ผ่านแล้วหลังเพิ่ม `ASK_PATIENCE` เป็น 10 s
 - **ยังไม่ได้ทำทางเทคนิค (documented limits)**: Roblox API docs (ไม่มี docs file/source; `--docs` และ internal engine ไม่มี), external/Roblox member references (ไม่มี type-aware cross-file symbol search สำหรับ external types), Mint-wide incremental compiler (check ยัง compile ทั้ง project; cache แค่ navigation index), internal engine `Alias.member` definition (มีแค่ generated modules — package alias jump ได้)
 
 ## ข้อที่ทำไม่ได้ / ต้องให้ local agent ทำต่อ
 
-ไม่มี blocker — งานที่เหลือเป็นงานต่อยอดตาม `docs/SANDBOX_PLAN.md` §4.0g ("Still open") และการตรวจด้วย editor จริง/Studio บนเครื่องเรา ตามรายการข้างบน
+ไม่มี blocker — งานที่เหลือเป็นงานต่อยอดตาม `docs/SANDBOX_PLAN.md` §4.0g ("Still open") และการตรวจด้วย editor จริง/Studio ที่ยังเหลือตามรายการข้างบน

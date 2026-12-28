@@ -42,8 +42,10 @@ use std::sync::mpsc::{Sender, SyncSender};
 use std::time::{Duration, Instant};
 
 /// A request that has no answer from luau-lsp after this long is answered
-/// with Mint's own items.
-const ASK_PATIENCE: Duration = Duration::from_secs(5);
+/// with Mint's own items. Same as the first luau-lsp's `REQUEST_PATIENCE`:
+/// the first completion of a new process waits for it to load the Roblox
+/// definitions, which took 4 to 6 seconds on a slower machine.
+const ASK_PATIENCE: Duration = Duration::from_secs(10);
 /// luau-lsp must answer `initialize` within this long.
 const START_PATIENCE: Duration = Duration::from_secs(30);
 /// Three unexpected exits within this window end the starts.
