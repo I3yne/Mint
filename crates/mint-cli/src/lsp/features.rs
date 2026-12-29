@@ -1023,6 +1023,75 @@ impl Server {
         }))
     }
 
+    /// Where a member of a `package` alias is declared in its module file:
+    /// `function Alias.member(`, `function Alias:member(` or `Alias.member =`.
+    /// Both engines use it, so `Alias.member` jumps into the package source
+    /// even when the in-process engine holds only generated modules.
+    fn package_member_definition(
+        &self,
+        at: &At,
+        own: &Entry,
+        alias: &str,
+        member: &str,
+    ) -> Option<Value> {
+        if !package_aliases(&own.text).iter().any(|name| name == alias) {
+            return None;
+        }
+        let mapping = mint_core::packages::Mapping::load(&at.root)
+            .ok()
+            .flatten()?;
+        let entry = mapping.entries.get(alias)?;
+        let path = at.root.join(&entry.path);
+        let text = std::fs::read_to_string(&path).ok()?;
+        let needles = [format!("{alias}.{member}"), format!("{alias}:{member}")];
+        for (number, raw) in text.lines().enumerate() {
+            let code = raw.split("--").next().unwrap_or(raw);
+            for needle in &needles {
+                let mut from = 0;
+                while let Some(offset) = code[from..].find(needle.as_str()) {
+                    let start = from + offset;
+                    let end = start + needle.len();
+                    let before = code[..start].trim_end();
+                    let after = &code[end..];
+                    let word_end = after.chars().next().is_none_or(|ch| !is_word(ch));
+                    let declares = before.strip_suffix("function").is_some_and(|rest| {
+                        rest.is_empty()
+                            || rest
+                                .chars()
+                                .last()
+                                .is_some_and(|ch| ch.is_whitespace() || ch == ';')
+                    });
+                    let assigns = !before.ends_with('.')
+                        && !before.ends_with(':')
+                        && after.trim_start().starts_with('=')
+                        && !after.trim_start().starts_with("==");
+                    if word_end && (declares || assigns) {
+                        let begin = code[..start].chars().count() + alias.chars().count() + 1;
+                        return Some(json!({
+                            "uri": self.uri_of(&path),
+                            "range": {
+                                "start": text::position(
+                                    number,
+                                    text::character(raw, begin + 1, self.encoding),
+                                ),
+                                "end": text::position(
+                                    number,
+                                    text::character(
+                                        raw,
+                                        begin + 1 + member.chars().count(),
+                                        self.encoding,
+                                    ),
+                                ),
+                            },
+                        }));
+                    }
+                    from = end;
+                }
+            }
+        }
+        None
+    }
+
     /// What the semantic token provider can colour for an open document.
     pub(super) fn semantic_info(&self, at: &At) -> SemanticInfo {
         let check = self
@@ -1236,25 +1305,35 @@ impl Server {
                 }),
                 None,
             ),
-            Some(qualifier) => (
-                class_named(qualifier)
-                    .or_else(|| owned_target(qualifier))
-                    .and_then(|class| {
-                        member_of(class, &word).or_else(|| {
-                            // `new`, `is` and `cast` are generated on the class
-                            // table; point at the class declaration instead.
-                            matches!(word.as_str(), "new" | "is" | "cast")
-                                .then(|| {
-                                    let name = class_name(&class.schema);
-                                    (!name.is_empty()).then(|| {
-                                        self.location(class, class_line(&class.text), name)
+            Some(qualifier) => {
+                if class_named(qualifier).is_none()
+                    && owned_target(qualifier).is_none()
+                    && let Some(own) = own
+                    && let Some(location) =
+                        self.package_member_definition(at, own, qualifier, &word)
+                {
+                    return (Some(location), None);
+                }
+                (
+                    class_named(qualifier)
+                        .or_else(|| owned_target(qualifier))
+                        .and_then(|class| {
+                            member_of(class, &word).or_else(|| {
+                                // `new`, `is` and `cast` are generated on the class
+                                // table; point at the class declaration instead.
+                                matches!(word.as_str(), "new" | "is" | "cast")
+                                    .then(|| {
+                                        let name = class_name(&class.schema);
+                                        (!name.is_empty()).then(|| {
+                                            self.location(class, class_line(&class.text), name)
+                                        })
                                     })
-                                })
-                                .flatten()
-                        })
-                    }),
-                None,
-            ),
+                                    .flatten()
+                            })
+                        }),
+                    None,
+                )
+            }
         }
     }
 

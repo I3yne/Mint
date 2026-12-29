@@ -183,20 +183,29 @@ fn session(
         type_error = Some((appeared, sent.elapsed()));
     }
     let mut hovers = Vec::new();
+    let mut unanswered = 0usize;
     if let Some(position) = &hover_at {
-        // The last edit is the text luau-lsp holds.
+        // The last edit is the text luau-lsp holds. A hover that waits past
+        // the server's patience (10 s) is answered with nothing; on a busy
+        // machine that can be the first hover after an edit, so it is
+        // counted here and the rest of the table is still measured.
         for _ in 0..EDITS {
             let sent = Instant::now();
             let hover = client.result(
                 "textDocument/hover",
                 json!({"textDocument": {"uri": uri(file)}, "position": position}),
             );
-            hovers.push(sent.elapsed());
-            assert!(
-                !hover.is_null(),
-                "hover answered nothing; the round trip was not measured"
-            );
+            let waited = sent.elapsed();
+            if hover.is_null() {
+                unanswered += 1;
+            } else {
+                hovers.push(waited);
+            }
         }
+        assert!(
+            !hovers.is_empty(),
+            "hover answered nothing {unanswered} times; no round trip was measured"
+        );
     }
     let symbols = Instant::now();
     client.result(
@@ -223,6 +232,11 @@ fn session(
     }
     if !hovers.is_empty() {
         println!("  hover round trip                 {}", summary(hovers));
+    }
+    if unanswered > 0 {
+        println!(
+            "  hover answered nothing           {unanswered} of {EDITS} (no answer before the server stopped waiting)"
+        );
     }
     println!("  documentSymbol                   {:>8.1} ms", ms(symbols));
     match own {

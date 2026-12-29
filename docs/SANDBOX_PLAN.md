@@ -488,10 +488,12 @@ what was not seen in an editor.
   `mint_definition` then opens `root/<$path>` from `mint-packages.json`, or the
   alias line of the mapping file when the mapped file is missing (or the
   mapping is invalid). Cursor on the alias in the header or in code (for
-  example `Greeter` in `Greeter.hello("x")`). The external luau-lsp still
-  resolves `Alias.member` inside the package file; the internal engine holds
-  only generated modules, so `Alias.member` has no target there (documented
-  limit).
+  example `Greeter` in `Greeter.hello("x")`). Both engines also jump from
+  `Alias.member` to its declaration line in the mapped package file
+  (`function Alias.member(`, `function Alias:member(` or `Alias.member =`)
+  through `features::package_member_definition`; a re-exported or
+  dynamically added member has no target from Mint's index (the external
+  luau-lsp may still resolve it).
 - Formatting (`textDocument/formatting`, `crates/mint-cli/src/lsp/format.rs`):
   whitespace-only formatter for the open buffer, no check needed. 4-space
   block indentation (`func`/`on`/`function`/statement `if`/`for ... do`/
@@ -528,8 +530,8 @@ what was not seen in an editor.
   `extension/README.md`, `docs/LSP.md`, `docs/ZED.md` updated.
 - Tests: new `crates/mint-cli/tests/lsp_extras.rs` (6 default-build sessions:
   formatting on unsaved text and on every example file, quick fix and its
-  guards, decoded semantic tokens, package definition with and without the
-  mapped file, announced capabilities); unit tests in `format.rs` (4) and
+  guards, decoded semantic tokens, package and package-member definition
+  with and without the mapped file, announced capabilities); unit tests in `format.rs` (4) and
   `actions.rs` (1); `lsp_extras` passes; default bin unit 135, internal bin
   unit 142, `lsp_internal` 9, default `cargo test -p mint-cli --tests` exit 0,
   `mint-core --lib` 370 passed + 1 ignored, clippy default and internal pass,
@@ -539,11 +541,11 @@ what was not seen in an editor.
   `--docs` and the internal engine have none), external/Roblox member
   references (no type-aware cross-file symbol search for external types), a
   Mint-wide incremental compiler (checks still recompile the whole project),
-  and the live editor checks for the new formatting/code-action/semantic-token
-  features were started locally on 2026-12-28 in Zed 1.33.0 and VSCodium
-  1.143 (below); what is left there: theme colours of semantic tokens, the
-  `internal-luau` engine in a live editor, and anything in Roblox Studio
-  (left for the owner).
+  and a live editor comparison of the colours a theme gives semantic tokens
+  (VSCodium's extension keeps its own `mintProperty` colours and does not
+  register the server's tokens) and anything in Roblox Studio (left for the
+  owner). The live editor checks done locally on 2026-12-28 to 2026-12-30 in
+  Zed 1.33.0 and VSCodium 1.143 are below, including both engines.
 - Real-tool ignored tests on the cloud VM (2026-12-26, luau-lsp 1.70.1, rojo
   7.7.1, lune, 2 CPUs): `rojo_sourcemap --ignored`, `zed_snippets --ignored`,
   `lsp_body_real`, `lsp_hints_real`, `type_strict_real` (4), `check_fresh_real`
@@ -571,10 +573,15 @@ what was not seen in an editor.
   (8), `round15_real` (9) and `round15b_real` (6) pass on that machine.
   `lsp_cost --release --ignored` (with `MINT_COST_LUAU_LSP=$HOME/.rokit/bin/luau-lsp`,
   `MINT_COST_ROJO=$HOME/.rokit/bin/rojo`, `MINT_COST_DEFINITIONS=spikes/analyze/globalTypes.d.luau`)
-  still fails at `lsp_cost.rs:195` (`hover answered nothing`) in the
-  1,000-class "with luau-lsp, debounce 0, loaded" session, as on the VM;
-  the "idle" session of the same project passed (open 10.0 s, hover
-  median 1.9 ms, max 5.9 s). Not fixed in this round.
+  failed on 2026-12-28 at `lsp_cost.rs:195` (`hover answered nothing`) in
+  the 1,000-class "with luau-lsp, debounce 0, loaded" session, as on the
+  VM; the "idle" session of the same project passed (open 10.0 s, hover
+  median 1.9 ms, max 5.9 s). The test now counts a hover the server answers
+  with nothing (no answer before its 10-second wait ends) in its own row
+  and asserts that at least one hover was answered; a run on 2026-12-30
+  passed (426.7 s): loaded session hover median 1.2 ms, max 1092.1 ms
+  (n=11), `hover answered nothing 1 of 12`; idle session hover median
+  2.2 ms, max 6009.0 ms (n=12).
 - Live editor checks on that machine (isolated profiles; `mint`, the Zed
   extension and `extension/mint-language-0.1.0.vsix` built from this branch):
   - Zed 1.33.0: `mint lsp` starts and publishes diagnostics; `editor: format`
@@ -595,9 +602,25 @@ what was not seen in an editor.
     gone); Find Definition (F12) on `Greeter` opens `lib/Greeter.luau`. The
     extension registers no server semantic-token provider (it keeps its own
     `mintProperty` colours), as documented.
+  - Internal engine (`mint` built with `--features internal-luau`,
+    `luauEngine: "internal"`, `mint.executablePath` / `binary.path` set to
+    that build; no `luau-lsp` child process): a headless session over pipes
+    against both builds answered hover, definition (including
+    `Alias.member`), document highlight, prepare-rename, references and
+    rename, inlay hints, signature help, semantic tokens and completion. In
+    VSCodium's UI with the internal engine: inlay hints, a hover popup,
+    document highlights on `hp`, F2 rename (`hp` to `health` in `Hero.mint`
+    and `Buyer.mint` on disk), a `.` completion list and a signature popup
+    for `combine` were seen. In Zed's UI with the internal engine: `mint lsp`
+    started with the internal option, diagnostics published, inlay hints
+    showed after `editor: toggle inlay hints`, hover on `health` showed
+    `number`, and F12 on `Greeter.hello` opened `lib/Greeter.luau` at
+    `hello`; the trace showed inlay hint requests and no `luau-lsp` child.
   - Not looked at in either editor: the colours a theme gives the semantic
-    tokens, and `luauEngine: "internal"` (this local `mint` is the default
-    build).
+    tokens (VSCodium's extension keeps its own `mintProperty` colours and
+    does not register the server's tokens); in Zed's UI: completion,
+    signature help, document highlight and rename; and anything in Roblox
+    Studio (left for the owner).
 
 ### 4.1 Zed (first)
 

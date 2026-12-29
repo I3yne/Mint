@@ -383,6 +383,20 @@ fn definition_of_a_package_alias_opens_its_module_or_the_mapping_entry() {
         uri(&project.0.join("lib/Greeter.luau")),
         "{header:?}"
     );
+    // Cursor on the member `hello` of the alias (`Greeter.hello`): the
+    // declaration line in the package file, same in both engines.
+    let member = locations(client.result("textDocument/definition", at(&uri(&shop), 6, 27)));
+    assert_eq!(member.len(), 1, "{member:?}");
+    assert_eq!(
+        member[0]["uri"],
+        uri(&project.0.join("lib/Greeter.luau")),
+        "{member:?}"
+    );
+    assert_eq!(
+        member[0]["range"],
+        json!({"start": {"line": 1, "character": 17}, "end": {"line": 1, "character": 22}}),
+        "{member:?}"
+    );
 
     // When the mapped file is missing, the definition opens the mapping entry.
     std::fs::write(
