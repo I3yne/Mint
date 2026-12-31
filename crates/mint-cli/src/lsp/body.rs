@@ -108,6 +108,9 @@ struct Ask {
     line: usize,
     column: usize,
     source_line: String,
+    original_line: String,
+    canonical_text: String,
+    map: Option<mint_core::syntax::SyntaxMap>,
     /// Every word of the buffer.
     words: HashSet<String>,
     deadline: Instant,
@@ -570,9 +573,18 @@ fn keep_item(
         if generated != source {
             return None;
         }
+        let (out_line, out_from, out_to, out_text) = match &ask.map {
+            Some(map) => {
+                let (first_line, from) =
+                    map.original_position(&ask.canonical_text, ask.line, source_from);
+                let (_, to) = map.original_position(&ask.canonical_text, ask.line, source_to);
+                (first_line, from, to, ask.original_line.as_str())
+            }
+            None => (ask.line, source_from, source_to, ask.source_line.as_str()),
+        };
         kept["textEdit"]["range"] = json!({
-            "start": text::position(ask.line - 1, text::character(&ask.source_line, source_from, editor)),
-            "end": text::position(ask.line - 1, text::character(&ask.source_line, source_to, editor)),
+            "start": text::position(out_line - 1, text::character(out_text, out_from, editor)),
+            "end": text::position(out_line - 1, text::character(out_text, out_to, editor)),
         });
     }
     if let Some(fields) = kept.as_object_mut() {
@@ -815,6 +827,13 @@ impl Server {
             probe.copies.len()
         );
         let starts = text::line_starts(&at.text);
+        let original_line = text::line_text(
+            &at.original_text,
+            &text::line_starts(&at.original_text),
+            at.line - 1,
+        )
+        .to_owned();
+        let canonical_text = at.text.clone();
         let mut words = HashSet::new();
         let mut word = String::new();
         for ch in at.text.chars().chain(std::iter::once(' ')) {
@@ -835,6 +854,9 @@ impl Server {
             line: at.line,
             column: at.column,
             source_line: text::line_text(&at.text, &starts, at.line - 1).to_owned(),
+            original_line,
+            canonical_text,
+            map: at.map.clone(),
             words,
             deadline: Instant::now() + ASK_PATIENCE,
             asked: None,

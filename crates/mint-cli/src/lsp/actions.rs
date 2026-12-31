@@ -35,7 +35,12 @@ impl Server {
         let Some(document) = self.documents.get(uri) else {
             return Value::Null;
         };
-        let text = mint_core::paths::normalise_text(&document.text);
+        let original = mint_core::paths::normalise_text(&document.text);
+        let text = super::syntax::canonical_text(
+            &document.root.clone().unwrap_or_default(),
+            &document.path,
+            &original,
+        );
         let starts = text::line_starts(&text);
         let mut actions: Vec<Value> = Vec::new();
         let mut seen: Vec<(u64, u64, String)> = Vec::new();

@@ -255,8 +255,12 @@ fn scan_top_level_decls(text: &str) -> Vec<(usize, String, u8, String, &'static 
 pub(super) struct At {
     pub(super) root: PathBuf,
     pub(super) path: PathBuf,
-    /// The document's text as the compiler reads it.
+    /// The document's text as the compiler reads it (canonical Mint).
     pub(super) text: String,
+    /// The editor's text, in the project's own syntax.
+    pub(super) original_text: String,
+    /// Maps canonical positions back to the editor's syntax.
+    pub(super) map: Option<mint_core::syntax::SyntaxMap>,
     pub(super) line: usize,
     pub(super) column: usize,
 }
@@ -268,6 +272,8 @@ struct Entry {
     path: PathBuf,
     schema: ClassSchema,
     text: String,
+    original_text: String,
+    map: Option<mint_core::syntax::SyntaxMap>,
 }
 
 /// The project index of one project, kept between requests until the check or
@@ -284,6 +290,24 @@ pub(super) struct CachedIndex {
 
 fn is_word(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_'
+}
+
+/// Scalar 1-based columns of whole word `name` on a 1-based line, with the
+/// end column exclusive (the position just after the word).
+fn name_columns(text: &str, line: usize, name: &str) -> Option<(usize, usize)> {
+    let starts = text::line_starts(text);
+    let content = text::line_text(text, &starts, line.checked_sub(1)?);
+    let chars: Vec<char> = content.chars().collect();
+    let wanted: Vec<char> = name.chars().collect();
+    if wanted.is_empty() || wanted.len() > chars.len() {
+        return None;
+    }
+    let at = (0..=chars.len() - wanted.len()).find(|&at| {
+        chars[at..].starts_with(&wanted)
+            && (at == 0 || !is_word(chars[at - 1]))
+            && !chars.get(at + wanted.len()).copied().is_some_and(is_word)
+    })?;
+    Some((at + 1, at + wanted.len() + 1))
 }
 
 /// Words of the language that are never a name. `true`, `false` and `nil`
@@ -587,16 +611,26 @@ impl Server {
         let uri = params["textDocument"]["uri"].as_str()?;
         let document = self.documents.get(uri)?;
         let root = document.root.clone()?;
-        let text = mint_core::paths::normalise_text(&document.text);
+        let original = mint_core::paths::normalise_text(&document.text);
+        let canonical = super::syntax::canonicalize(&root, &document.path, &original);
         let line = usize::try_from(params["position"]["line"].as_u64()?).ok()?;
         let character = params["position"]["character"].as_u64()?;
-        let starts = text::line_starts(&text);
-        let content = text::line_text(&text, &starts, line);
-        let column = text::column(content, character, self.encoding);
+        let starts = text::line_starts(&original);
+        let content = text::line_text(&original, &starts, line);
+        let original_column = text::column(content, character, self.encoding);
+        let column = match &canonical.map {
+            Some(map) => {
+                map.canonical_position(&canonical.text, line + 1, original_column)
+                    .1
+            }
+            None => original_column,
+        };
         Some(At {
             root,
             path: document.path.clone(),
-            text,
+            text: canonical.text,
+            original_text: original,
+            map: canonical.map,
             line: line + 1,
             column,
         })
@@ -613,22 +647,58 @@ impl Server {
     /// The range of `name` where it is written as a whole word on a 1-based
     /// line of `text`.
     pub(super) fn find_name(&self, text: &str, line: usize, name: &str) -> Option<Value> {
+        let (at, end) = name_columns(text, line, name)?;
         let starts = text::line_starts(text);
-        let content = text::line_text(text, &starts, line.checked_sub(1)?);
-        let chars: Vec<char> = content.chars().collect();
-        let wanted: Vec<char> = name.chars().collect();
-        if wanted.is_empty() || wanted.len() > chars.len() {
-            return None;
-        }
-        let at = (0..=chars.len() - wanted.len()).find(|&at| {
-            chars[at..].starts_with(&wanted)
-                && (at == 0 || !is_word(chars[at - 1]))
-                && !chars.get(at + wanted.len()).copied().is_some_and(is_word)
-        })?;
+        let content = text::line_text(text, &starts, line - 1);
         Some(json!({
-            "start": text::position(line - 1, text::character(content, at + 1, self.encoding)),
-            "end": text::position(line - 1, text::character(content, at + wanted.len() + 1, self.encoding)),
+            "start": text::position(line - 1, text::character(content, at, self.encoding)),
+            "end": text::position(line - 1, text::character(content, end, self.encoding)),
         }))
+    }
+
+    /// Map canonical scalar columns on a line back to an LSP range in the
+    /// author's syntax.
+    pub(super) fn mapped_range(
+        &self,
+        map: Option<&mint_core::syntax::SyntaxMap>,
+        canonical: &str,
+        original: &str,
+        line: usize,
+        start: usize,
+        end: usize,
+    ) -> Value {
+        let (line, start, end) = match map {
+            Some(map) => {
+                let (first_line, start) = map.original_position(canonical, line, start);
+                let (_, end) = map.original_position(canonical, line, end);
+                (first_line, start, end)
+            }
+            None => (line, start, end),
+        };
+        let starts = text::line_starts(original);
+        let content = text::line_text(original, &starts, line.saturating_sub(1));
+        json!({
+            "start": text::position(line.saturating_sub(1), text::character(content, start, self.encoding)),
+            "end": text::position(line.saturating_sub(1), text::character(content, end, self.encoding)),
+        })
+    }
+
+    /// A range on a canonical line, mapped back to the author's syntax.
+    pub(super) fn range_at(&self, at: &At, line: usize, start: usize, end: usize) -> Value {
+        self.mapped_range(at.map.as_ref(), &at.text, &at.original_text, line, start, end)
+    }
+
+    /// The range of `name` in an index entry, mapped to the author's syntax.
+    fn find_name_entry(&self, entry: &Entry, line: usize, name: &str) -> Option<Value> {
+        let (start, end) = name_columns(&entry.text, line, name)?;
+        Some(self.mapped_range(
+            entry.map.as_ref(),
+            &entry.text,
+            &entry.original_text,
+            line,
+            start,
+            end,
+        ))
     }
 
     /// The range of `name` on a line; the line without its indentation when
@@ -649,7 +719,7 @@ impl Server {
 
     /// The schema of an open document: from the last check when the text is
     /// the text that was checked, else recovered from the buffer as it is.
-    fn schema_of(&self, root: &Path, path: &Path, text: &str) -> ClassSchema {
+    pub(super) fn schema_of(&self, root: &Path, path: &Path, text: &str) -> ClassSchema {
         let checked = self
             .projects
             .get(root)
@@ -673,9 +743,11 @@ impl Server {
         let Some(document) = self.documents.get(uri) else {
             return Value::Null;
         };
-        let text = mint_core::paths::normalise_text(&document.text);
+        let original = mint_core::paths::normalise_text(&document.text);
         let path = document.path.clone();
         let root = document.root.clone().unwrap_or_default();
+        let canonical = super::syntax::canonicalize(&root, &path, &original);
+        let text = canonical.text;
         let schema = self.schema_of(&root, &path, &text);
         let lines = text.lines().count().max(1);
         let symbol = |name: &str,
@@ -685,8 +757,27 @@ impl Server {
                       line: usize|
          -> Value {
             let line = line.clamp(1, lines);
-            let selection = self.name_range(&text, line, select_name);
-            let mut whole = self.name_range(&text, line, "");
+            let selection = match name_columns(&text, line, select_name) {
+                Some((start, end)) => self.mapped_range(
+                    canonical.map.as_ref(),
+                    &text,
+                    &original,
+                    line,
+                    start,
+                    end,
+                ),
+                None => self.name_range(&text, line, select_name),
+            };
+            let mut whole = self.mapped_range(
+                canonical.map.as_ref(),
+                &text,
+                &original,
+                line,
+                1,
+                text.lines()
+                    .nth(line.saturating_sub(1))
+                    .map_or(1, |line| line.chars().count() + 1),
+            );
             // The symbol's range must contain its selection range.
             whole["start"]["character"] = json!(0);
             let mut value =
@@ -836,15 +927,19 @@ impl Server {
             _ => CLASS,
         };
         let header = class_line(&text);
-        let last = text.lines().last().unwrap_or("");
+        let last = original.lines().last().unwrap_or("");
+        let original_lines = original.lines().count().max(1);
         let mut class = json!({
             "name": if name.is_empty() { "(unnamed)" } else { name.as_str() },
             "kind": kind,
             "range": {
                 "start": text::position(0, 0),
-                "end": text::position(lines - 1, text::character(last, last.chars().count() + 1, self.encoding)),
+                "end": text::position(original_lines - 1, text::character(last, last.chars().count() + 1, self.encoding)),
             },
-            "selectionRange": self.name_range(&text, header, &name),
+            "selectionRange": match name_columns(&text, header, &name) {
+                Some((start, end)) => self.mapped_range(canonical.map.as_ref(), &text, &original, header, start, end),
+                None => self.name_range(&text, header, &name),
+            },
             "children": children.into_iter().map(|(_, child)| child).collect::<Vec<_>>(),
         });
         if !schema.parent.is_empty() && schema.parent != "Object" {
@@ -921,6 +1016,8 @@ impl Server {
             ),
             path: at.path.clone(),
             text: at.text.clone(),
+            original_text: at.original_text.clone(),
+            map: at.map.clone(),
         }
     }
 
@@ -929,33 +1026,56 @@ impl Server {
         if let Some(check) = check {
             if !check.sources.is_empty() {
                 for source in &check.sources {
-                    let current = self
-                        .open_document(&source.path)
-                        .map(|(_, document)| mint_core::paths::normalise_text(&document.text))
-                        .filter(|text| *text != source.text);
+                    let current = self.open_document(&source.path).map(|(_, document)| {
+                        let original = mint_core::paths::normalise_text(&document.text);
+                        let canonical =
+                            super::syntax::canonicalize(&at.root, &source.path, &original);
+                        (original, canonical)
+                    });
+                    let current = current.filter(|(_, canonical)| canonical.text != source.text);
                     match current {
-                        Some(text) => entries.push(Entry {
+                        Some((original, canonical)) => entries.push(Entry {
                             schema: mint_core::salvage::parse_schema(
-                                &text,
+                                &canonical.text,
                                 &mint_core::paths::display_path(&source.path),
                                 source.schema.side,
                             ),
                             path: source.path.clone(),
-                            text,
+                            text: canonical.text,
+                            original_text: original,
+                            map: canonical.map,
                         }),
-                        None => entries.push(Entry {
-                            path: source.path.clone(),
-                            schema: source.schema.clone(),
-                            text: source.text.clone(),
-                        }),
+                        None => {
+                            let (original, map) = super::syntax::original_for(
+                                &at.root,
+                                &source.path,
+                                &source.text,
+                            );
+                            entries.push(Entry {
+                                path: source.path.clone(),
+                                schema: source.schema.clone(),
+                                text: source.text.clone(),
+                                original_text: original,
+                                map,
+                            })
+                        }
                     }
                 }
             } else {
                 for (path, input_text) in &check.inputs {
-                    let text = self
-                        .open_document(path)
-                        .map(|(_, document)| mint_core::paths::normalise_text(&document.text))
-                        .unwrap_or_else(|| input_text.clone());
+                    let (text, original, map) = match self.open_document(path) {
+                        Some((_, document)) => {
+                            let original = mint_core::paths::normalise_text(&document.text);
+                            let canonical =
+                                super::syntax::canonicalize(&at.root, path, &original);
+                            (canonical.text, original, canonical.map)
+                        }
+                        None => {
+                            let (original, map) =
+                                super::syntax::original_for(&at.root, path, input_text);
+                            (input_text.clone(), original, map)
+                        }
+                    };
                     entries.push(Entry {
                         schema: mint_core::salvage::parse_schema(
                             &text,
@@ -964,6 +1084,8 @@ impl Server {
                         ),
                         path: path.clone(),
                         text,
+                        original_text: original,
+                        map,
                     });
                 }
             }
@@ -973,15 +1095,19 @@ impl Server {
             if document.root.as_deref() == Some(&at.root)
                 && !entries.iter().any(|entry| entry.path == document.path)
             {
-                let text = mint_core::paths::normalise_text(&document.text);
+                let original = mint_core::paths::normalise_text(&document.text);
+                let canonical =
+                    super::syntax::canonicalize(&at.root, &document.path, &original);
                 entries.push(Entry {
                     schema: mint_core::salvage::parse_schema(
-                        &text,
+                        &canonical.text,
                         &mint_core::paths::display_path(&document.path),
                         mint_core::config::Side::Shared,
                     ),
                     path: document.path.clone(),
-                    text,
+                    text: canonical.text,
+                    original_text: original,
+                    map: canonical.map,
                 });
             }
         }
@@ -1338,7 +1464,10 @@ impl Server {
     }
 
     fn location(&self, entry: &Entry, line: usize, name: &str) -> Value {
-        json!({"uri": self.uri_of(&entry.path), "range": self.name_range(&entry.text, line, name)})
+        let range = self
+            .find_name_entry(entry, line, name)
+            .unwrap_or_else(|| self.name_range(&entry.text, line, name));
+        json!({"uri": self.uri_of(&entry.path), "range": range})
     }
 
     /// Send a request about a source position to luau-lsp. `Err` when the
@@ -1458,7 +1587,7 @@ impl Server {
         if declared != word || class_name(&entry.schema) != word {
             return None;
         }
-        let declaration = self.find_name(&entry.text, line, &word)?;
+        let declaration = self.find_name_entry(entry, line, &word)?;
         Some((word, declaration, uri, index))
     }
 
@@ -1477,10 +1606,14 @@ impl Server {
                         && (at == 0 || !is_word(chars[at - 1]))
                         && !chars.get(at + wanted.len()).copied().is_some_and(is_word)
                     {
-                        let range = json!({
-                            "start": text::position(line_index, text::character(line, at + 1, self.encoding)),
-                            "end": text::position(line_index, text::character(line, at + wanted.len() + 1, self.encoding)),
-                        });
+                        let range = self.mapped_range(
+                            entry.map.as_ref(),
+                            &entry.text,
+                            &entry.original_text,
+                            line_index + 1,
+                            at + 1,
+                            at + wanted.len() + 1,
+                        );
                         out.push((uri.clone(), range));
                         at += wanted.len();
                     } else {
@@ -1712,12 +1845,8 @@ impl Server {
                 return None;
             }
         };
-        // `start` is the 1-based scalar column of the word; `character` takes
-        // a 1-based column and gives the LSP offset before it.
-        let range = json!({
-            "start": text::position(at.line - 1, text::character(content, start, self.encoding)),
-            "end": text::position(at.line - 1, text::character(content, start + name.chars().count(), self.encoding)),
-        });
+        // `start` is the 1-based scalar column of the word in canonical text.
+        let range = self.range_at(&at, at.line, start, start + name.chars().count());
         Some(json!({"range": range, "placeholder": name}))
     }
 
@@ -1817,13 +1946,7 @@ impl Server {
         let (word, start, qualifier) = word_and_qualifier(line, cursor + 1)?;
         let code_line = line.split("--").next().unwrap_or(line).trim();
         let word_range = || {
-            json!({
-                "start": text::position(at.line - 1, text::character(line, start, self.encoding)),
-                "end": text::position(
-                    at.line - 1,
-                    text::character(line, start + word.chars().count(), self.encoding)
-                ),
-            })
+            self.range_at(at, at.line, start, start + word.chars().count())
         };
 
         // 1. `@annotation` names (preceded immediately by `@`).

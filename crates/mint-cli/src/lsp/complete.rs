@@ -29,6 +29,26 @@ const ENUM: u8 = 13;
 const STRUCT: u8 = 22;
 const TYPE_PARAMETER: u8 = 25;
 
+/// Rewrite a Mint keyword or annotation offered by completion to the
+/// project's `mint.toml` spelling. Luau words are never in the table of
+/// Mint keywords, so they stay unchanged.
+fn renamed_keyword(syntax: &mint_core::syntax::SyntaxConfig, text: &str) -> String {
+    let (prefix, rest) = text
+        .strip_prefix('@')
+        .map_or(("", text), |rest| ("@", rest));
+    let end = rest
+        .find(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+        .unwrap_or(rest.len());
+    let word = &rest[..end];
+    if mint_core::syntax::MINT_KEYWORDS.contains(&word)
+        && syntax.keywords.contains_key(word)
+    {
+        format!("{prefix}{}{}", syntax.alias(word), &rest[end..])
+    } else {
+        text.to_owned()
+    }
+}
+
 fn kind(kind: ItemKind) -> u8 {
     match kind {
         ItemKind::Keyword => KEYWORD,
@@ -62,7 +82,7 @@ fn nothing() -> Value {
 
 /// Every `.mint` file under `directory`, as the compiler would read it. A
 /// file or directory that cannot be read is left out.
-fn read_sources(directory: &Path, files: &mut Vec<(PathBuf, String)>) {
+fn read_sources(root: &Path, directory: &Path, files: &mut Vec<(PathBuf, String)>) {
     let Ok(entries) = std::fs::read_dir(directory) else {
         return;
     };
@@ -72,14 +92,18 @@ fn read_sources(directory: &Path, files: &mut Vec<(PathBuf, String)>) {
             continue;
         };
         if kind.is_dir() {
-            read_sources(&path, files);
+            read_sources(root, &path, files);
         } else if kind.is_file()
             && path
                 .extension()
                 .is_some_and(|extension| extension == "mint")
             && let Ok(text) = std::fs::read_to_string(&path)
         {
-            files.push((path, mint_core::paths::normalise_text(&text)));
+            let original = mint_core::paths::normalise_text(&text);
+            files.push((
+                path.clone(),
+                super::syntax::canonical_text(root, &path, &original),
+            ));
         }
     }
 }
@@ -100,16 +124,17 @@ impl Server {
         let mut files: Vec<(PathBuf, String)> = vec![];
         match inputs {
             Some(list) => files.extend(list.iter().cloned()),
-            None => read_sources(&at.root.join(src), &mut files),
+            None => read_sources(&at.root, &at.root.join(src), &mut files),
         }
         files.retain(|(path, _)| *path != at.path && self.open_document(path).is_none());
         // Open documents: the text as it is now, also for a file that no
         // check has seen yet.
         for document in self.documents.values() {
             if document.root.as_deref() == Some(at.root.as_path()) && document.path != at.path {
+                let original = mint_core::paths::normalise_text(&document.text);
                 files.push((
                     document.path.clone(),
-                    mint_core::paths::normalise_text(&document.text),
+                    super::syntax::canonical_text(&at.root, &document.path, &original),
                 ));
             }
         }
@@ -187,9 +212,7 @@ impl Server {
             ));
         };
         // The buffer as the editor has it, which the probe puts back.
-        let buffer = self
-            .open_document(&at.path)
-            .map_or_else(|| at.text.clone(), |(_, document)| document.text.clone());
+        let buffer = at.text.clone();
         self.body_ask(id, &at, buffer, probe, items, Want::Completion)
             .map(|items| rpc::response(id, json!({"isIncomplete": false, "items": items})))
     }
@@ -206,9 +229,7 @@ impl Server {
         let (_, _, Some(probe), _) = self.own_items(&at, Want::Signature) else {
             return nothing();
         };
-        let buffer = self
-            .open_document(&at.path)
-            .map_or_else(|| at.text.clone(), |(_, document)| document.text.clone());
+        let buffer = at.text.clone();
         self.body_ask(id, &at, buffer, probe, Vec::new(), Want::Signature)
             .map(|_| rpc::response(id, Value::Null))
     }
@@ -287,28 +308,40 @@ impl Server {
         let Some(answer) = complete::complete(&request) else {
             return (Vec::new(), false, probe, probe_skip);
         };
-        let starts = text::line_starts(&at.text);
-        let content = text::line_text(&at.text, &starts, at.line - 1);
         // The typed word, from its first character to its end.
-        let range = json!({
-            "start": text::position(at.line - 1, text::character(content, answer.start, self.encoding)),
-            "end": text::position(at.line - 1, text::character(content, answer.end, self.encoding)),
-        });
+        let range = self.range_at(&at, at.line, answer.start, answer.end);
+        let syntax = mint_core::syntax::SyntaxConfig::load(&at.root).unwrap_or_default();
         let items: Vec<Value> = answer
             .items
             .iter()
             .enumerate()
             .map(|(index, item)| {
+                let rename = matches!(
+                    item.kind,
+                    ItemKind::Keyword
+                        | ItemKind::ClassAnnotation
+                        | ItemKind::MemberAnnotation
+                );
+                let label = if rename {
+                    renamed_keyword(&syntax, &item.label)
+                } else {
+                    item.label.clone()
+                };
+                let insert = if rename {
+                    renamed_keyword(&syntax, &item.insert)
+                } else {
+                    item.insert.clone()
+                };
                 json!({
-                    "label": item.label,
+                    "label": label,
                     "kind": kind(item.kind),
                     "detail": item.detail,
                     // The order of the list is the order to show.
                     "sortText": format!("{index:04}"),
-                    "filterText": item.label,
+                    "filterText": label,
                     // 1 = plain text
                     "insertTextFormat": 1,
-                    "textEdit": {"range": range, "newText": item.insert},
+                    "textEdit": {"range": range, "newText": insert},
                 })
             })
             .collect();

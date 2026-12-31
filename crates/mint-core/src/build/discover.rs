@@ -143,7 +143,19 @@ pub(crate) fn run(ctx: &mut BuildContext) -> Result<()> {
                 None => crate::memo::source(&path, read_source),
             };
             match text {
-                Ok(source) => inputs.push((path, source)),
+                Ok(source) => {
+                    let canonical = ctx.config.syntax.canonicalize(&path, &source);
+                    if !canonical.diagnostics.0.is_empty() {
+                        unreadable.extend(canonical.diagnostics);
+                        missing.extend(crate::project_loader::declared_names(&path, &source));
+                        continue;
+                    }
+                    if let Some(map) = canonical.map {
+                        ctx.syntax_maps
+                            .insert(crate::paths::display_path(&path), map);
+                    }
+                    inputs.push((path, canonical.text));
+                }
                 Err(found) => {
                     unreadable.extend(found);
                     missing.extend(crate::project_loader::declared_names(&path, ""));

@@ -110,6 +110,10 @@ pub struct Config {
     /// serialized: it changes what is reported, not what is generated.
     #[serde(skip)]
     pub type_strict: bool,
+    /// Per-project syntax customisation from `mint.toml` (keyword renames and
+    /// the block style). Serialized: it changes generated Luau, so it is part
+    /// of the build cache key.
+    pub syntax: crate::syntax::SyntaxConfig,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -150,6 +154,7 @@ impl Default for Config {
             lints: crate::lints::Settings::default(),
             analyzer_flags: Vec::new(),
             type_strict: false,
+            syntax: crate::syntax::SyntaxConfig::default(),
         }
     }
 }
@@ -167,7 +172,9 @@ impl Config {
                 "run mint init or select a project containing mint.config",
             ))
         })?;
-        Self::parse(&path, &text)
+        let (mut config, diagnostics) = Self::parse(&path, &text)?;
+        config.syntax = crate::syntax::SyntaxConfig::load(root)?;
+        Ok((config, diagnostics))
     }
     pub fn parse(path: &Path, text: &str) -> Result<(Self, Diagnostics)> {
         let mut c = Self::default();

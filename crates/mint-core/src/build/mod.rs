@@ -186,6 +186,15 @@ pub fn build_report_with_mode(
 /// * `emit_project` and `persist` run only when there is no error at all, so
 ///   nothing is written on a failed build.
 fn run_stages(ctx: &mut BuildContext) -> Result<()> {
+    let outcome = run_stages_inner(ctx);
+    crate::syntax::map_diagnostic_list(&mut ctx.warnings, &ctx.syntax_maps);
+    outcome.map_err(|mut errors| {
+        crate::syntax::map_diagnostics(&mut errors, &ctx.syntax_maps);
+        errors
+    })
+}
+
+fn run_stages_inner(ctx: &mut BuildContext) -> Result<()> {
     stage(ctx, "validate_paths", |ctx| validate::paths(ctx))?;
     stage(ctx, "discover", discover::run)?;
     let mut errors = Diagnostics::default();
@@ -285,6 +294,10 @@ pub(crate) struct BuildContext {
     pub write: bool,
     /// Editor buffers that stand in for files under `src`, by absolute path.
     pub overlays: BTreeMap<PathBuf, String>,
+    /// Position maps for `.mint` sources translated by `mint.toml` syntax
+    /// customisation, keyed by display path. Diagnostics are mapped back
+    /// through them after every stage.
+    pub syntax_maps: BTreeMap<String, crate::syntax::SyntaxMap>,
     // `discover` outputs.
     pub inputs: Vec<(PathBuf, String)>,
     pub index: crate::project::ProjectIndex,
@@ -376,6 +389,7 @@ impl BuildContext {
             compiler_hash,
             write: true,
             overlays: BTreeMap::new(),
+            syntax_maps: BTreeMap::new(),
             facade_maps: Vec::new(),
             inputs: Vec::new(),
             index: crate::project::ProjectIndex::default(),

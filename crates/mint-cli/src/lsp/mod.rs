@@ -17,6 +17,7 @@ mod map;
 mod rpc;
 mod semantic;
 mod server;
+mod syntax;
 mod text;
 mod trace;
 

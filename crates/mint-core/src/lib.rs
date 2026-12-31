@@ -36,6 +36,7 @@ pub mod rojo_sourcemap;
 pub mod sides;
 pub mod sourcemap;
 pub mod storage;
+pub mod syntax;
 
 pub mod runtime_assets;
 

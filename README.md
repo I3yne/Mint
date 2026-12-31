@@ -184,6 +184,7 @@ The documents below are the project's working documents; the site is written fro
 |---|---|
 | [GETTING_STARTED.md](docs/GETTING_STARTED.md) | Build from source, run the examples, create a project |
 | [LANGUAGE.md](docs/LANGUAGE.md) | The full language and configuration reference |
+| [SYNTAX.md](docs/SYNTAX.md) | Per-project renamed keywords and `{ ... }` blocks with `mint.toml` |
 | [REPLICATION.md](docs/REPLICATION.md) | `@remote`: the design, the IR and the security checklist |
 | [ERRORS.md](docs/ERRORS.md) | Diagnostic codes and how to fix them |
 | [LSP.md](docs/LSP.md) | `mint lsp`, the language server: how to run it, what it answers, its limits |

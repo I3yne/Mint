@@ -164,10 +164,13 @@ impl Server {
         let Some(root) = document.root.clone() else {
             return empty;
         };
+        let canonical = super::syntax::canonicalize(&root, &document.path, &text);
         let at = At {
             root,
             path: document.path.clone(),
-            text: text.clone(),
+            text: canonical.text,
+            original_text: text.clone(),
+            map: canonical.map,
             line: 1,
             column: 1,
         };

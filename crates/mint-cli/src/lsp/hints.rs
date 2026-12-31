@@ -713,7 +713,8 @@ impl Server {
             return nothing;
         };
         let path = document.path.clone();
-        let text = mint_core::paths::normalise_text(&document.text);
+        let original = mint_core::paths::normalise_text(&document.text);
+        let text = super::syntax::canonical_text(&root, &path, &original);
         let span = Span::of(&text, &params["range"], self.encoding);
         // With the in-process engine there are no Luau body hints yet; Mint's
         // own declaration hints do not depend on the engine and are shown for

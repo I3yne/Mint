@@ -313,6 +313,10 @@ Words in comments, strings and long brackets are skipped. A word the index does 
 
 The VS Code extension does not register this provider: VS Code uses only one semantic-token provider per document (the best-matching one), and the extension keeps its own `mintProperty` provider for fields. Zed uses the server's tokens when `languages.Mint.semantic_tokens` is `"combined"` or `"full"` (see [ZED.md](ZED.md#formatting-quick-fixes-and-semantic-tokens)).
 
+## Per-project syntax
+
+If the project root has a `mint.toml`, the editor buffer keeps the project's own keywords and brace blocks while Mint translates it to canonical Mint for diagnostics, completion, symbols, hover, definitions, references, rename, semantic tokens and formatting. Positions and edits are mapped back to the editor's text, and completion offers the renamed keywords and annotations. An invalid `mint.toml` is shown as a `MINT0001` diagnostic on that file. See [SYNTAX.md](SYNTAX.md).
+
 ## Limits
 
 - **Inlay hints follow the last check and stay conservative.** While the text does not compile (or on a line with an active error diagnostic) there are none, and after an edit they come back with the next check. Empty tables `{}`, `nil`, mixed-type arrays, `table.freeze({...})`, untyped `func` parameters (`func F(n = 1)`, which accepts `any?`), `signal` lines, and unannotated value-returning `func` declarations have no inlay hints.

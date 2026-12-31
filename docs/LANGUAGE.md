@@ -569,6 +569,21 @@ The message after the code is the text Mint printed before Round 9. `mint explai
 
 Verified in Lune: `MINT2101`, `MINT2102`, `MINT2103` and `MINT2109` at every level on code built by `mint`; `MINT2104`, `MINT2106`, `MINT2107`, `MINT2108` and `MINT2113` at every level, and `MINT2114` at `allow` and `warn`, against the runtime module with stand-in services. `MINT2105`, `MINT2110`, `MINT2111` and `MINT2112` go through the same call and are tested only for the message they print as written. Seen in Studio (the owner's Round 9 sitting, a server in Run mode): `MINT2101` at `deny`, raised at the caller, and `MINT2102` at `warn`, one orange entry for two reads. No other runtime lint and no other level has been seen in Studio.
 
+## Per-project syntax
+
+A project can rename Mint's own keywords and use `{ ... }` blocks for Mint declarations through `mint.toml` next to `mint.config`; Luau syntax never changes. For example:
+
+```toml
+[syntax]
+blocks = "braces"
+[syntax.keywords]
+className = "kind"
+var = "field"
+func = "fn"
+```
+
+The configuration applies only to that project root, keeps line numbers 1:1 with generated Luau, and is used by both the compiler and `mint lsp`. Renaming a keyword to a Luau reserved word or another Mint keyword is an error on `mint.toml` (`MINT0001`). See [SYNTAX.md](SYNTAX.md) for the full format, the renamable keywords, the brace rules and diagnostics.
+
 ## Configuration and diagnostics
 
 `mint.config` uses `key = value`, comma-separated lists and `--` comments. Paths (`src`, `out`, `project`, `cache`), mode, default side, registry behavior, bootstrap, tag policy, analyzer, definitions, `typeStrict` (see "Nil safety") and plugins are configured there; `mint init` writes defaults. `defaultSide = shared | none` is the side of a class without `@server` or `@client`; with `none` every class must name its side (`MINT0905`). `registryName` (default `Classes`) names the generated registry module of each side and must be a valid identifier. `allowFakeVendor` is accepted and read by no code. `clientWaitForChild`, `useReadModifier` and `nativeScheduler` are opt-in. **Leave `useReadModifier = false`:** it emits Luau's `read` property modifier, which Studio's analyzer rejects with `read keyword is illegal here` (only luau-lsp's new solver accepts it). `clientWaitForChild = false` is the Studio-verified default; turning it on makes client requires use `:WaitForChild` chains. `nativeScheduler = true` emits `--!native` on the generated Scheduler module only (D051): Studio measured ~17–26% faster release dispatch and ~13% in debug, but it is off by default because the gain is modest, shrinks at 50k instances, and native code costs extra compile time per platform. Turn it on when profiling shows scheduler dispatch is hot. Warnings normally do not fail; use `--deny-warnings` to make them errors. See [ERRORS.md](ERRORS.md) and `mint explain CODE` for fixes. See [DECISIONS.md](DECISIONS.md) for supported limits and upstream vendor warnings.

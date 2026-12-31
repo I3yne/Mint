@@ -316,7 +316,12 @@ impl Server {
             return Value::Null;
         };
         let original = &document.text;
-        let formatted = format_text(original);
+        let formatted = super::syntax::format_text(
+            &document.root.clone().unwrap_or_default(),
+            &document.path,
+            original,
+            format_text,
+        );
         if &formatted == original {
             return json!([]);
         }
