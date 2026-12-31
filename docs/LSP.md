@@ -311,6 +311,8 @@ Mint's own diagnostics keep their fix as text (`help: ...` in the message); no s
 
 Words in comments, strings and long brackets are skipped. A word the index does not know is not sent, so the editor's grammar keeps colouring it. Keywords, comments, strings and numbers are not sent; the grammar's scopes and the editor's theme own them. Tokens use the negotiated position encoding; a file outside a project gets an empty list.
 
+The VS Code extension does not register this provider: VS Code uses only one semantic-token provider per document (the best-matching one), and the extension keeps its own `mintProperty` provider for fields. Zed uses the server's tokens when `languages.Mint.semantic_tokens` is `"combined"` or `"full"` (see [ZED.md](ZED.md#formatting-quick-fixes-and-semantic-tokens)).
+
 ## Limits
 
 - **Inlay hints follow the last check and stay conservative.** While the text does not compile (or on a line with an active error diagnostic) there are none, and after an edit they come back with the next check. Empty tables `{}`, `nil`, mixed-type arrays, `table.freeze({...})`, untyped `func` parameters (`func F(n = 1)`, which accepts `any?`), `signal` lines, and unannotated value-returning `func` declarations have no inlay hints.

@@ -859,7 +859,7 @@ fn references_and_rename_cover_class_declarations_and_uses() {
         &stage.hero,
         position(HERO, "extends Base", "Base", 0),
     );
-    let entries = refs.as_array().expect(&format!("{refs}"));
+    let entries = refs.as_array().unwrap_or_else(|| panic!("{refs}"));
     assert_eq!(entries.len(), 3, "{refs}");
     assert!(
         entries
@@ -883,7 +883,9 @@ fn references_and_rename_cover_class_declarations_and_uses() {
             "newName": "Root",
         }),
     );
-    let changes = rename["changes"].as_object().expect(&format!("{rename}"));
+    let changes = rename["changes"]
+        .as_object()
+        .unwrap_or_else(|| panic!("{rename}"));
     assert_eq!(changes.len(), 2, "{rename}");
     let hero = changes
         .iter()

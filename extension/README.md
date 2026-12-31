@@ -16,7 +16,7 @@ Input and Component plugin declarations use the project's enabled plugins. Compi
 
 **Quick Fix** (the light bulb, or `Ctrl+.`) offers one fix: prefix an unused local or import with `_`, from a `Luau.LocalUnused` / `Luau.ImportUnused` diagnostic. Mint's own diagnostics keep their fix as `help:` text in the message. Both features call the language server, so they need `mint.useLanguageServer` on and a `mint` binary that supports `textDocument/formatting` and `textDocument/codeAction`.
 
-The language server also announces semantic tokens (class, enum, interface and struct names, package aliases, and the file's members). This extension keeps drawing its own field colours (`mintProperty`, see below) so fields stay coloured when the language server is off; the server's tokens are there for editors that ask the server directly.
+The language server also announces semantic tokens (class, enum, interface and struct names, package aliases, and the file's members). This extension keeps drawing its own field colours (`mintProperty`, see below) so fields stay coloured when the language server is off; the server's tokens are there for editors that ask the server directly. VS Code uses only one semantic-token provider per document (the best-matching one), so this extension cannot register the server's provider next to its own `mintProperty` provider.
 
 ## Remote-name completion, and the output channel
 

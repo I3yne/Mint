@@ -541,11 +541,15 @@ what was not seen in an editor.
   `--docs` and the internal engine have none), external/Roblox member
   references (no type-aware cross-file symbol search for external types), a
   Mint-wide incremental compiler (checks still recompile the whole project),
-  and a live editor comparison of the colours a theme gives semantic tokens
-  (VSCodium's extension keeps its own `mintProperty` colours and does not
-  register the server's tokens) and anything in Roblox Studio (left for the
-  owner). The live editor checks done locally on 2026-12-28 to 2026-12-30 in
-  Zed 1.33.0 and VSCodium 1.143 are below, including both engines.
+  and anything in Roblox Studio (left for the owner). VSCodium's extension
+  keeps its own `mintProperty` colours and does not register the server's
+  tokens: VS Code uses only one semantic-token provider per document (the
+  best-matching one). The live editor checks done locally on 2026-12-28 to
+  2026-12-31 in Zed 1.33.0 and VSCodium 1.143 are below, including both
+  engines.
+- The two pre-existing `clippy::expect_fun_call` lints in
+  `crates/mint-cli/tests/lsp_navigation.rs` are fixed (`unwrap_or_else(||
+  panic!(...))`), so `cargo clippy -p mint-cli --tests -- -D warnings` passes.
 - Real-tool ignored tests on the cloud VM (2026-12-26, luau-lsp 1.70.1, rojo
   7.7.1, lune, 2 CPUs): `rojo_sourcemap --ignored`, `zed_snippets --ignored`,
   `lsp_body_real`, `lsp_hints_real`, `type_strict_real` (4), `check_fresh_real`
@@ -616,11 +620,27 @@ what was not seen in an editor.
     showed after `editor: toggle inlay hints`, hover on `health` showed
     `number`, and F12 on `Greeter.hello` opened `lib/Greeter.luau` at
     `hello`; the trace showed inlay hint requests and no `luau-lsp` child.
-  - Not looked at in either editor: the colours a theme gives the semantic
-    tokens (VSCodium's extension keeps its own `mintProperty` colours and
-    does not register the server's tokens); in Zed's UI: completion,
-    signature help, document highlight and rename; and anything in Roblox
-    Studio (left for the owner).
+  - Zed 1.33.0, 2026-12-31 (One Dark theme; internal engine for the UI
+    features): semantic-token colours compared by screenshot in `Shop.mint`:
+    with `languages.Mint.semantic_tokens` `"combined"`, `Died` changed from
+    the grammar blue (`#73ADE9`) to the theme's teal event colour
+    (`#6EB4BF`) compared with `"off"`; with `"full"` the words the server
+    colours kept a syntax colour (`Greeter` namespace `#AC9987`, `stock`
+    property `#AC4A3A`, `Died` event `#6EB4BF`, `Sell` method `#63ADD4`) and
+    words without a server token fell back to plain text. In Zed's UI: `.`
+    after `values` offered `a`/`b` with detail `number`, Ctrl+I on `combine(`
+    showed `function combine(first: number, second: string): number` with
+    `first: number` active, the cursor on `hp` highlighted its declaration
+    and both uses, and F2 rename `hp` → `health` showed a
+    `Rename: hp → health` tab with the rewritten `Hero.mint` and
+    `Buyer.mint` lines (buffers unsaved; disk unchanged). Inlay hints showed
+    after the first edit/check refresh with `languages.Mint.inlay_hints.enabled`
+    in the project's `.zed/settings.json`. No `luau-lsp` child process.
+  - Not looked at: anything in Roblox Studio (left for the owner), and other
+    Zed versions. VSCodium does not show the server's semantic tokens because
+    VS Code uses one semantic-token provider per document (the best-matching
+    one) and the extension keeps its own `mintProperty` provider (stated in
+    `docs/LSP.md` and `extension/README.md`).
 
 ### 4.1 Zed (first)
 
